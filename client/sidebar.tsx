@@ -55,7 +55,7 @@ export function AssistantSidebar({ theme, host, layout, openScreen, currentScree
   }
 
   return <>
-    <View style={{ gap: 4 }}>
+    <View style={{ gap: 4, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
       <View style={{ ...row, justifyContent: "space-between", marginHorizontal: 8,
         minHeight: 36, paddingLeft: 8, paddingRight: 4 }}>
         <Text style={{ flex: 1, color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "400" }}>{t("assistants")}</Text>
@@ -65,7 +65,7 @@ export function AssistantSidebar({ theme, host, layout, openScreen, currentScree
       {botList.isPending && <Muted {...{ theme }}>{t("loading")}</Muted>}
       {botList.isError && <Button {...{ theme }} label={t("retry")} onPress={() => void botList.refetch()} />}
       {botList.data?.bots?.map((bot) => (
-        <NavigationRow key={bot.id} {...{ theme }} label={bot.name} icon={<Portrait bot={bot} size={16} />}
+        <NavigationRow key={bot.id} {...{ theme }} label={bot.name} icon={<Portrait bot={bot} size={30} />}
           active={currentScreen?.params.agentId === bot.agentId}
           onPress={() => {
             if (pending) return;
