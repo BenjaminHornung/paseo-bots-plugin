@@ -1,0 +1,127 @@
+import { strict as assert } from "node:assert";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, resolve } from "node:path";
+import { test } from "node:test";
+import * as query from "@tanstack/react-query";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import ts from "typescript";
+
+const { QueryClient, QueryClientProvider } = query;
+const require = createRequire(import.meta.url);
+const opened = { kind: "agent", id: "agent", hostId: "host", key: '["host","agent"]' };
+const pressHandlers = new Map();
+const pressStyles = new Map();
+const requests = [];
+const fixture = { id: "primary", name: "Ally", portrait: "pebble", color: "#80B9E8" };
+const layouts = { compact: false, platform: "web" };
+const theme = { colors: { foreground: "#282828", foregroundMuted: "#555", surface0: "#fff" } };
+const translator = (key) => key;
+const element = (tag) => ({ children, accessibilityLabel }) => createElement(tag, { "aria-label": accessibilityLabel }, children);
+const cache = new QueryClient();
+cache.setQueryData(["assistants", "list", "host"], { bots: [fixture] });
+const stubs = {
+  "@tanstack/react-query": query,
+  "@getpaseo/plugin/client": {
+    defineTranslations: () => ({ message: translator }),
+    useTranslation: () => ({ t: translator, locale: "en" }),
+    useRpc: () => async (request) => {
+      requests.push(request);
+      return request.op === "open" ? { agent: opened } : { bots: [fixture] };
+    },
+    useSubscription: () => ({ status: "live" }),
+  },
+  "@getpaseo/plugin/client/ui": {
+    ScrollView: element("section"),
+    Icon: () => null,
+    // The host's kit calls useSidebarItemFrame, which throws in a sidebar view or screen.
+    SidebarRow: () => { throw new Error("SidebarRow must render inside a sidebar item"); },
+    SidebarSeparator: () => { throw new Error("SidebarSeparator must render inside a sidebar item"); },
+  },
+  "react-native": { View: element("div"), Text: element("span"), Pressable: ({ onPress, ...props }) => {
+    pressHandlers.set(props.accessibilityLabel, onPress);
+    const style = typeof props.style === "function" ? props.style({pressed: false}) : props.style;
+    pressStyles.set(props.accessibilityLabel, style);
+    return element("button")(props);
+  } },
+};
+const modules = new Map();
+function loadModule(path) {
+  const file = [path, path + ".ts", path + ".tsx"].find((candidate) => ts.sys.fileExists(candidate));
+  if (!file) throw new Error("Missing plugin source: " + path);
+  if (modules.has(file)) return modules.get(file).exports;
+  const module = { exports: {} };
+  modules.set(file, module);
+  const { outputText } = ts.transpileModule(readFileSync(file, "utf8"), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+    fileName: file,
+  });
+  const resolveImport = (name) => name.startsWith(".") ? loadModule(resolve(dirname(file), name)) : stubs[name] ?? require(name);
+  new Function("require", "module", "exports", outputText)(resolveImport, module, module.exports);
+  return module.exports;
+}
+
+test("registers the assistant list in the default sidebar", () => {
+  const contribute = loadModule(resolve(import.meta.dirname, "../index.client")).default;
+  const registered = [];
+  const client = new Proxy({}, { get: (_, name) => (contribution) => { registered.push([name, contribution.id]); } });
+  contribute(client);
+  assert.deepEqual(registered, [["addSidebarHeaderItem", "assistants"], ["addScreen", "open-chat"]]);
+});
+
+function renderSidebar(options = {}) {
+  const { AssistantSidebar } = loadModule(resolve(import.meta.dirname, "../client/sidebar"));
+  return renderToStaticMarkup(createElement(QueryClientProvider, { client: cache },
+    createElement(AssistantSidebar, {
+      theme, layout: layouts, host: { id: "host", label: "Host" }, currentScreen: null, openScreen() {}, ...options,
+    }),
+  ));
+}
+
+test("renders the Bot list inline inside the default sidebar item", () => {
+  assert.match(renderSidebar(), /Ally/);
+});
+
+test("a Bot row requests native chat navigation by agent reference", async () => {
+  const events = [];
+  renderSidebar({ openScreen: (request) => events.push(request) });
+  pressHandlers.get("Ally")();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(requests.at(-1), { op: "open", id: fixture.id });
+  assert.deepEqual(events, [{ screenId: "open-chat", params: { agentId: "agent", serverId: "host" } }]);
+});
+
+
+test("desktop conceals each Bot's settings at rest and touch layouts keep it visible", () => {
+  const settings = "Ally · settings";
+  renderSidebar();
+  assert.equal(pressStyles.get(settings).opacity, 0);
+  assert.equal(pressStyles.get("add").opacity, 1);
+  for (const platform of ["ios", "android", "web"]) {
+    renderSidebar({ layout: { compact: true, platform } });
+    assert.equal(pressStyles.get(settings).opacity, 1);
+  }
+});
+
+test("Bot groups get an expand control only after seven visible rows", () => {
+  const key = ["assistants", "list", "host"];
+  const extra = Array.from({ length: 7 }, (_, index) => ({
+    ...fixture, id: "bot-" + index, name: "Bot " + (index + 2),
+  }));
+  try {
+    cache.setQueryData(key, { bots: [fixture, ...extra.slice(0, 6)] });
+    const shortList = renderSidebar();
+    assert.match(shortList, /Bot 7/);
+    assert.doesNotMatch(shortList, /showMore/);
+
+    cache.setQueryData(key, { bots: [fixture, ...extra] });
+    const longList = renderSidebar();
+    assert.match(longList, /Ally/);
+    assert.match(longList, /Bot 7/);
+    assert.doesNotMatch(longList, /Bot 8/);
+    assert.match(longList, /showMore/);
+  } finally {
+    cache.setQueryData(key, { bots: [fixture] });
+  }
+});

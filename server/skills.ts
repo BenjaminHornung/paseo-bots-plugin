@@ -1,0 +1,245 @@
+import { execFile } from "node:child_process";
+import { cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { promisify } from "node:util";
+import { parseDocument } from "yaml";
+import type { Skill } from "../shared/bots";
+
+const exec = promisify(execFile);
+const validName = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const linkPart = /^[\w.-]+$/;
+type SkillLink = { repo: string; name?: string; ref?: string; path?: string };
+
+export function parseSkillLink(source: string): SkillLink {
+  const url = new URL(source);
+  const parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+  const [owner, repository, action, ref, ...path] = parts;
+  if (url.protocol !== "https:" || url.username || url.password || url.port ||
+      !owner || !repository || parts.some((part) => !linkPart.test(part) || part === "." || part === "..")) {
+    throw new Error("INVALID_SKILL_SOURCE");
+  }
+  const repo = "https://github.com/" + owner + "/" + repository.replace(/\.git$/, "") + ".git";
+  if (url.hostname === "skills.sh" && parts.length === 3 && validName.test(action)) return { repo, name: action };
+  if (url.hostname !== "github.com") throw new Error("INVALID_SKILL_SOURCE");
+  if (parts.length === 2) return { repo };
+  if ((action === "tree" || action === "blob") && ref && path.length) {
+    if (path.at(-1) === "SKILL.md") path.pop();
+    return { repo, ref, path: path.join("/") };
+  }
+  throw new Error("INVALID_SKILL_SOURCE");
+}
+
+async function exists(path: string) {
+  try {
+    return await lstat(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+function metadata(markdown: string) {
+  const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(markdown);
+  const document = parseDocument(header?.[1] ?? "{}");
+  const field = (key: string) => {
+    const value = document.get(key);
+    return typeof value === "string" ? value.trim() : "";
+  };
+  return { id: field("name"), description: field("description"), body: markdown.slice(header?.[0].length ?? 0).trim(), document };
+}
+
+async function discover(path: string, depth = 0): Promise<string[]> {
+  if (depth > 8) return [];
+  if (!(await lstat(path)).isDirectory()) throw new Error("INVALID_SKILL_SOURCE");
+  if ((await exists(join(path, "SKILL.md")))?.isFile()) return [path];
+  const entries = await readdir(path, { withFileTypes: true });
+  const matches: string[] = [];
+  for (const entry of entries) {
+    if (entry.isDirectory() && entry.name !== "node_modules" && !entry.name.startsWith(".")) {
+      matches.push(...await discover(join(path, entry.name), depth + 1));
+      if (matches.length > 200) throw new Error("TOO_MANY_SKILLS");
+    }
+  }
+  return matches;
+}
+
+async function withSource<T>(source: string, protectedRoot: string | undefined, pinnedRevision: string | undefined, handle: (items: { path: string; skill: Skill }[]) => Promise<T>) {
+  const local = isAbsolute(source);
+  const root = local ? null : await realpath(await mkdtemp(join(tmpdir(), "paseo-skill-import-")));
+  try {
+    const link = root ? parseSkillLink(source) : undefined;
+    const checkout = root ? join(root, "repo") : undefined;
+    let revision: string | undefined;
+    if (link && checkout) {
+      const env = { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1",
+        GIT_TERMINAL_PROMPT: "0" };
+      await exec("git", ["-c", "http.followRedirects=false", "-c", "credential.helper=",
+        "init", "--quiet", checkout], { env, timeout: 15_000 });
+      await exec("git", ["-c", "http.followRedirects=false", "-c", "credential.helper=",
+        "fetch", "--quiet", "--depth=1", "--", link.repo, pinnedRevision ?? link.ref ?? "HEAD"], { cwd: checkout, env, timeout: 45_000 });
+      await exec("git", ["checkout", "--quiet", "--detach", "FETCH_HEAD"], { cwd: checkout, env, timeout: 25_000 });
+      revision = (await exec("git", ["rev-parse", "HEAD"], { cwd: checkout, env })).stdout.trim();
+    }
+    const directory = checkout ? join(checkout, link?.path ?? "") : await realpath(source);
+    if (local && protectedRoot) {
+      const fromRoot = relative(protectedRoot, directory);
+      const toRoot = relative(directory, protectedRoot);
+      const outside = (path: string) => path === ".." || path.startsWith(".." + sep) || isAbsolute(path);
+      if (!outside(fromRoot) || !outside(toRoot)) throw new Error("INVALID_SKILL_SOURCE");
+    }
+    if (pinnedRevision && revision !== pinnedRevision) throw new Error("INVALID_SKILL_SOURCE");
+    if (checkout && relative(checkout, await realpath(directory)).startsWith("..")) throw new Error("INVALID_SKILL_SOURCE");
+    const items = [];
+    for (const path of await discover(directory)) {
+      const { id, description, body } = metadata(await readFile(join(path, "SKILL.md"), "utf8"));
+      if (!validName.test(id) || id.length > 64 || (link?.name && id !== link.name)) continue;
+      const skill: Skill = { id, description, body, enabled: true, source: local ? "local" : source.startsWith("https://skills.sh/") ? "skills.sh" : "github",
+        ...(local ? {} : { url: source, revision }) };
+      items.push({ path, skill });
+    }
+    if (!items.length) throw new Error("NO_SKILLS_FOUND");
+    return await handle(items);
+  } finally {
+    if (root) await rm(root, { recursive: true, force: true });
+  }
+}
+
+export function createSkills(workspace: string, protectedRoot?: string) {
+  const activePath = join(workspace, ".agents", "skills");
+  const inactivePath = join(dirname(workspace), "disabled-skills");
+  const provenancePath = join(dirname(workspace), "skill-sources");
+  const backupPath = join(dirname(workspace), "skill-versions");
+  function check(id: string) {
+    if (!validName.test(id) || id.length > 64) throw new Error("INVALID_SKILL_NAME");
+    return id;
+  }
+  async function locate(id: string) {
+    const active = join(activePath, check(id));
+    const inactive = join(inactivePath, id);
+    for (const path of [active, inactive]) {
+      const info = await exists(path);
+      if (info && (!info.isDirectory() || await realpath(path) !== path)) throw new Error("INVALID_SKILL_SOURCE");
+      if (info) return path;
+    }
+    return null;
+  }
+  async function ensureDestination(path: string) {
+    await mkdir(path, { recursive: true, mode: 0o700 });
+    if (await realpath(path) !== path) throw new Error("INVALID_SKILL_SOURCE");
+  }
+  async function saveSource(id: string, info: Pick<Skill, "source" | "url" | "revision">) {
+    await ensureDestination(provenancePath);
+    await writeFile(join(provenancePath, check(id) + ".json"), JSON.stringify(info), { mode: 0o600 });
+  }
+  async function readSkill(path: string, id: string, enabled: boolean): Promise<Skill | null> {
+    const file = join(path, "SKILL.md");
+    if (!(await exists(file))?.isFile()) return null;
+    const { description, body } = metadata(await readFile(file, "utf8"));
+    const originFile = join(provenancePath, id + ".json");
+    const origin = (await exists(originFile))?.isFile() ? JSON.parse(await readFile(originFile, "utf8")) : { source: "bot" };
+    const canRestore = Boolean((await exists(join(backupPath, id + ".md")))?.isFile());
+    return { ...origin, id, description, body, enabled, canRestore };
+  }
+  async function list() {
+    const skills: Skill[] = [];
+    for (const directory of [activePath, inactivePath]) {
+      if (!(await exists(directory))?.isDirectory()) continue;
+      if (await realpath(directory) !== directory) throw new Error("INVALID_SKILL_SOURCE");
+      for (const entry of await readdir(directory, { withFileTypes: true })) {
+        if (!entry.isDirectory() || !validName.test(entry.name) || entry.name.length > 64) continue;
+        const skill = await readSkill(join(directory, entry.name), entry.name, directory === activePath);
+        if (skill) skills.push(skill);
+      }
+    }
+    return skills.sort((a, b) => a.id.localeCompare(b.id));
+  }
+  return {
+    list,
+    preview: (source: string) => withSource(source, protectedRoot, undefined, async (items) => items.map(({ skill }) => skill)),
+    import: (source: string, selected?: string[], revision?: string) => withSource(source, protectedRoot, revision, async (items) => {
+      const picked = selected ? items.filter(({ skill }) => selected.includes(skill.id)) : items;
+      const ids = new Set(picked.map(({ skill }) => skill.id));
+      if (ids.size !== picked.length || (selected && ids.size !== new Set(selected).size)) throw new Error("AMBIGUOUS_SKILL_SOURCE");
+      for (const id of ids) if (await locate(id)) throw new Error("SKILL_EXISTS");
+      await ensureDestination(activePath);
+      const stage = await mkdtemp(join(dirname(workspace), "skill-import-"));
+      const moved: string[] = [];
+      try {
+        for (const { path, skill } of picked) {
+          await cp(path, join(stage, skill.id), { recursive: true, filter: async (entry) => {
+            if (entry.split("/").at(-1) === ".git") return false;
+            const stat = await lstat(entry);
+            if (!stat.isDirectory() && !stat.isFile()) throw new Error("INVALID_SKILL_RESOURCE");
+            return true;
+          } });
+        }
+        for (const { skill } of picked) {
+          const { source: origin, url, revision } = skill;
+          await saveSource(skill.id, { source: origin, url, revision });
+          await rename(join(stage, skill.id), join(activePath, skill.id));
+          moved.push(skill.id);
+        }
+      } catch (error) {
+        await Promise.all(moved.map((id) => rm(join(activePath, id), { recursive: true, force: true })));
+        throw error;
+      } finally {
+        await rm(stage, { recursive: true, force: true });
+      }
+      return list();
+    }),
+    write: async (input: { id: string; description: string; body: string }, source: "bot" | "user", creating: boolean) => {
+      const existing = await locate(input.id);
+      if (creating && existing) throw new Error("SKILL_EXISTS");
+      if (!creating && !existing) throw new Error("SKILL_NOT_FOUND");
+      const path = existing ?? join(activePath, input.id);
+      await ensureDestination(path);
+      const before = existing ? await readSkill(path, input.id, dirname(path) === activePath) : null;
+      if (before && source === "bot" && before.source !== "bot") throw new Error("SKILL_USER_OWNED");
+      const file = join(path, "SKILL.md");
+      const original = before ? await readFile(file, "utf8") : "";
+      const { document } = metadata(original);
+      document.set("name", input.id);
+      document.set("description", input.description.replace(/\s+/g, " "));
+      const temp = join(path, ".SKILL.md.tmp");
+      if (before) {
+        await ensureDestination(backupPath);
+        await writeFile(join(backupPath, input.id + ".md"), original, { mode: 0o600 });
+      }
+      await rm(temp, { force: true });
+      await writeFile(temp, `---\n${document.toString()}---\n\n${input.body}\n`, { mode: 0o600, flag: "wx" });
+      await rename(temp, file);
+      if (creating) await saveSource(input.id, { source });
+      return list();
+    },
+    restore: async (id: string, source: "bot" | "user") => {
+      const path = await locate(id);
+      if (!path) throw new Error("SKILL_NOT_FOUND");
+      await ensureDestination(path);
+      const skill = await readSkill(path, id, dirname(path) === activePath);
+      if (source === "bot" && skill?.source !== "bot") throw new Error("SKILL_USER_OWNED");
+      if (!skill?.canRestore) throw new Error("SKILL_NO_HISTORY");
+      await rename(join(backupPath, id + ".md"), join(path, "SKILL.md"));
+      return list();
+    },
+    toggle: async (id: string, enabled: boolean) => {
+      const path = await locate(id);
+      if (!path) throw new Error("SKILL_NOT_FOUND");
+      const directory = enabled ? activePath : inactivePath;
+      if (dirname(path) !== directory) {
+        await ensureDestination(directory);
+        await rename(path, join(directory, id));
+      }
+      return list();
+    },
+    remove: async (id: string) => {
+      const path = await locate(id);
+      if (!path) throw new Error("SKILL_NOT_FOUND");
+      if (await realpath(path) !== path) throw new Error("INVALID_SKILL_SOURCE");
+      await rm(path, { recursive: true });
+      await rm(join(provenancePath, id + ".json"), { force: true });
+      await rm(join(backupPath, id + ".md"), { force: true });
+      return list();
+    },
+  };
+}

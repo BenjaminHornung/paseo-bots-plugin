@@ -1,0 +1,26 @@
+{
+  "id": "personal-assistants",
+  "requirements": {
+    "paseo": ">=0.17.5 <0.18.0"
+  },
+  "name": "Paseo Bots",
+  "description": "Create personal bots in your Paseo sidebar with native chat, independent memory, private Skills, and recurring tasks.",
+  "icon": "assets/icon.png",
+  "build": [
+    [
+      "npm",
+      "ci",
+      "--omit=dev",
+      "--ignore-scripts",
+      "--no-audit",
+      "--no-fund"
+    ]
+  ],
+  "media": [
+    "assets/screenshots/sidebar-and-chat.png",
+    "assets/screenshots/bot-profile.png",
+    "assets/screenshots/bot-memory.png",
+    "assets/screenshots/bot-skills.png",
+    "assets/screenshots/bot-schedules.png"
+  ]
+}

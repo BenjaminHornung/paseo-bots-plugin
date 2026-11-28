@@ -1,0 +1,42 @@
+import { strict as assert } from "node:assert";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+test("initializes one protected assistant and persists its edited name", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "paseo-bots-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { createStore } = await import("../server/store.ts");
+  const store = createStore(root);
+  const [primary] = await store.list();
+  assert.equal(primary.name, "Ally");
+  assert.equal(primary.primary, true);
+  await store.update(primary.id, { name: "小爱" });
+  await assert.rejects(store.remove(primary.id), /PRIMARY_ASSISTANT/);
+  assert.deepEqual((await createStore(root).list()).map((bot) => bot.name), ["小爱"]);
+});
+
+test("serializes creation and keeps memory scoped to its assistant", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "paseo-bots-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { createStore } = await import("../server/store.ts");
+  const store = createStore(root);
+  const [first, second] = await Promise.all([store.create({ name: "周报" }), store.create({ name: "研究" })]);
+  await store.memory(first.id, { text: "周报使用中文" });
+  assert.equal((await store.get(first.id)).memories[0].text, "周报使用中文");
+  assert.equal((await store.get(second.id)).memories.length, 0);
+  assert.equal((await store.list()).length, 3);
+});
+
+test("a stale edit cannot overwrite a newer memory", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "paseo-bots-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { createStore } = await import("../server/store.ts");
+  const store = createStore(root);
+  const { id: botId } = (await store.list())[0];
+  const [initial] = await store.memory(botId, { text: "First" });
+  await store.memory(botId, { id: initial.id, revision: initial.revision, text: "Newer" }, "bot");
+  await assert.rejects(store.memory(botId, { id: initial.id, revision: initial.revision, text: "Stale" }), /MEMORY_CONFLICT/);
+  assert.equal((await store.get(botId)).memories[0].text, "Newer");
+});
