@@ -42,3 +42,23 @@ test("a stale edit cannot overwrite a newer memory", async (t) => {
   await assert.rejects(store.memory(botId, { id: initial.id, revision: initial.revision, text: "Stale" }), /MEMORY_CONFLICT/);
   assert.equal((await store.get(botId)).memories[0].text, "Newer");
 });
+
+test("keeps a completed turn unread until that result is viewed", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "paseo-bots-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { createStore } = await import("../server/store.ts");
+  const store = createStore(root);
+  await store.bind("primary", "chat");
+  await store.recordResult("primary", "chat", false);
+  const { unread: first } = await createStore(root).get("primary");
+  assert.ok(first);
+  await store.recordResult("primary", "chat", true);
+  await store.markViewed("primary", "chat", first.id);
+  const { unread: latest } = await store.get("primary");
+  assert.ok(latest?.failed);
+  await store.markViewed("primary", "chat", latest.id);
+  assert.equal((await store.get("primary")).unread, undefined);
+  await store.bind("primary", "new-chat");
+  await store.recordResult("primary", "chat", false);
+  assert.equal((await store.get("primary")).unread, undefined);
+});

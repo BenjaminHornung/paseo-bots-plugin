@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { Bot } from "../shared/bots";
 
 export type Portrait = "bean" | "square" | "sprout" | "pebble";
 export type Profile = { name: string; role: string; portrait: Portrait; color: string };
@@ -11,6 +12,7 @@ export type Assistant = Profile & {
   agentId: string | null;
   history: string[];
   memories: Memory[];
+  unread?: Bot["unread"];
 };
 
 const initial: Profile = { name: "Ally", role: "", portrait: "square", color: "#89D3AE" };
@@ -73,9 +75,24 @@ export function createStore(root: string) {
     }),
     bind: (id: string, agentId: string) => mutate((bots) => {
       const bot = find(bots, id);
-      if (bot.agentId && bot.agentId !== agentId) bot.history.unshift(bot.agentId);
+      if (bot.agentId && bot.agentId !== agentId) {
+        bot.history.unshift(bot.agentId);
+        delete bot.unread;
+      }
       bot.agentId = agentId;
       return bot;
+    }),
+    recordResult: (id: string, agentId: string, failed: boolean) => mutate((bots) => {
+      const bot = bots.find((item) => item.id === id);
+      if (bot?.agentId !== agentId) return false;
+      bot.unread = { id: randomUUID(), failed };
+      return true;
+    }),
+    markViewed: (id: string, agentId: string, resultId: string) => mutate((bots) => {
+      const bot = find(bots, id);
+      if (bot.agentId !== agentId || bot.unread?.id !== resultId) return false;
+      delete bot.unread;
+      return true;
     }),
     memory: (id: string, input: { id?: string; text?: string; revision?: number }, source: Memory["source"] = "user") => mutate((bots) => {
       const bot = find(bots, id);

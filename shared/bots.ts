@@ -1,6 +1,8 @@
 import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
 
+export const BOT_METADATA_KEY = "personal-assistants.bot-id";
+
 export const portrait = z.enum(["bean", "square", "sprout", "pebble"]);
 const botId = z.string().regex(/^(?:primary|[0-9a-f-]{36})$/);
 const id = z.string().min(1).max(160);
@@ -12,7 +14,10 @@ export const profile = z.object({ name, role: role.optional(), portrait: portrai
 const profileResult = z.object({ name, role, portrait, color });
 export const agentRef = z.object({ kind: z.literal("agent"), id, key: z.string(), hostId: id });
 const memory = z.object({ id, text: z.string(), source: z.enum(["bot", "user"]), updated: z.string(), revision: z.number().int().positive() });
-const bot = profileResult.extend({ id: botId, primary: z.boolean(), agentId: id.nullable(), history: z.array(id) });
+const bot = profileResult.extend({ id: botId, primary: z.boolean(), agentId: id.nullable(), history: z.array(id),
+  unread: z.object({ id, failed: z.boolean() }).optional(),
+  running: z.boolean().optional(),
+});
 const skillId = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(64);
 const skill = z.object({
   id: skillId, description: z.string(), body: z.string(), enabled: z.boolean(),
@@ -51,7 +56,8 @@ export const assistantRpc = defineRpc({
     z.object({ op: z.literal("update"), id: botId, profile }),
     z.object({ op: z.literal("get"), id: botId }),
     z.object({ op: z.literal("delete"), id: botId }),
-    z.object({ op: z.literal("open"), id: botId, newChat: z.boolean().optional(), history: id.optional() }),
+    z.object({ op: z.literal("open"), id: botId, history: id.optional() }),
+    z.object({ op: z.literal("viewed"), id: botId, agentId: id, resultId: id }),
     z.object({ op: z.literal("memory"), id: botId, change: memoryAction }),
     z.object({ op: z.literal("skills"), id: botId, change: skillAction }),
     z.object({ op: z.literal("tasks"), id: botId, change: taskAction }),

@@ -33,14 +33,23 @@ export function useAssistantData() {
     setError("");
     try {
       const result = await mutation.mutateAsync(input);
-      void cache.invalidateQueries({ queryKey: ["assistants"] });
+      const updatedList = (input.op === "tasks" && result.tasks !== undefined) ||
+        (input.op === "memory" && result.memories !== undefined) ||
+        (input.op === "skills" && input.change.action !== "preview" && result.skills !== undefined);
+      if (updatedList && "id" in input) {
+        const queryKey = ["assistants", input.id, input.op];
+        await cache.cancelQueries({ queryKey, exact: true });
+        cache.setQueryData(queryKey, result);
+      } else {
+        void cache.invalidateQueries({ queryKey: ["assistants"] });
+      }
       return result;
     } catch (failure) {
       setError(label(failure));
       return null;
     }
   }
-  return { call, change, label, error, setError, pending: mutation.isPending, t };
+  return { call, change, label, error, setError, pending: mutation.isPending, pendingInput: mutation.isPending ? mutation.variables : undefined, t };
 }
 
 export type AssistantData = ReturnType<typeof useAssistantData>;

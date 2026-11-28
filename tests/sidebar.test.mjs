@@ -10,15 +10,19 @@ import ts from "typescript";
 
 const { QueryClient, QueryClientProvider } = query;
 const require = createRequire(import.meta.url);
+let agentStatus = null;
+let focusedComposers = [];
 const opened = { kind: "agent", id: "agent", hostId: "host", key: '["host","agent"]' };
 const pressHandlers = new Map();
 const pressStyles = new Map();
 const requests = [];
 const fixture = { id: "primary", name: "Ally", portrait: "pebble", color: "#80B9E8" };
 const layouts = { compact: false, platform: "web" };
-const theme = { colors: { foreground: "#282828", foregroundMuted: "#555", surface0: "#fff" } };
+const theme = { colors: { foreground: "#282828", foregroundMuted: "#555", surface0: "#fff", surface1: "#eee", surface2: "#ddd" } };
 const translator = (key) => key;
-const element = (tag) => ({ children, accessibilityLabel }) => createElement(tag, { "aria-label": accessibilityLabel }, children);
+const element = (tag) => ({ children, accessibilityLabel, accessibilityState, testID }) => createElement(tag, {
+  "aria-label": accessibilityLabel, "aria-selected": accessibilityState?.selected, "data-testid": testID,
+}, children);
 const cache = new QueryClient();
 cache.setQueryData(["assistants", "list", "host"], { bots: [fixture] });
 const stubs = {
@@ -30,6 +34,8 @@ const stubs = {
       requests.push(request);
       return request.op === "open" ? { agent: opened } : { bots: [fixture] };
     },
+    useAgent: (id, select) => id === opened.id && agentStatus ? select({ status: agentStatus }) : null,
+    useComposers: () => focusedComposers,
     useSubscription: () => ({ status: "live" }),
   },
   "@getpaseo/plugin/client/ui": {
@@ -39,7 +45,7 @@ const stubs = {
     SidebarRow: () => { throw new Error("SidebarRow must render inside a sidebar item"); },
     SidebarSeparator: () => { throw new Error("SidebarSeparator must render inside a sidebar item"); },
   },
-  "react-native": { View: element("div"), Text: element("span"), Pressable: ({ onPress, ...props }) => {
+  "react-native": { View: element("div"), Text: element("span"), ActivityIndicator: element("span"), Pressable: ({ onPress, ...props }) => {
     pressHandlers.set(props.accessibilityLabel, onPress);
     const style = typeof props.style === "function" ? props.style({pressed: false}) : props.style;
     pressStyles.set(props.accessibilityLabel, style);
@@ -83,12 +89,31 @@ test("renders the Bot list inline inside the default sidebar item", () => {
   assert.match(renderSidebar(), /Ally/);
 });
 
+test("shows running, then unread completion, then no badge after viewing", () => {
+  const key = ["assistants", "list", "host"];
+  const bot = { ...fixture, agentId: opened.id, unread: { id: "turn", failed: false } };
+  try {
+    cache.setQueryData(key, { bots: [bot] });
+    agentStatus = "running";
+    assert.match(renderSidebar(), /paseo-bot-status-running/);
+    assert.doesNotMatch(renderSidebar(), /paseo-bot-status-finished/);
+    agentStatus = "idle";
+    assert.match(renderSidebar(), /paseo-bot-status-finished/);
+    cache.setQueryData(key, { bots: [{ ...bot, unread: undefined }] });
+    assert.doesNotMatch(renderSidebar(), /paseo-bot-status-/);
+  } finally {
+    cache.setQueryData(key, { bots: [fixture] });
+    agentStatus = null;
+  }
+});
+
 test("a Bot row requests native chat navigation by agent reference", async () => {
   const events = [];
+  const previousRequests = requests.length;
   renderSidebar({ openScreen: (request) => events.push(request) });
   pressHandlers.get("Ally")();
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(requests.at(-1), { op: "open", id: fixture.id });
+  assert.deepEqual(requests.slice(previousRequests), [{ op: "open", id: fixture.id }, { op: "list" }]);
   assert.deepEqual(events, [{ screenId: "open-chat", params: { agentId: "agent", serverId: "host" } }]);
 });
 
@@ -122,6 +147,28 @@ test("Bot groups get an expand control only after seven visible rows", () => {
     assert.doesNotMatch(longList, /Bot 8/);
     assert.match(longList, /showMore/);
   } finally {
+    cache.setQueryData(key, { bots: [fixture] });
+  }
+});
+
+
+test("the sidebar selects the bot whose native chat is focused", () => {
+  const key = ["assistants", "list", "host"];
+  const second = { ...fixture, id: "second", name: "Launch Desk", agentId: "launch-agent" };
+  cache.setQueryData(key, { bots: [{ ...fixture, agentId: "main-agent" }, second] });
+  try {
+    focusedComposers = [{ agent: { metadata: { "personal-assistants.bot-id": fixture.id } } }];
+    assert.match(renderSidebar(), /aria-label="Ally" aria-selected="true"/);
+
+    focusedComposers = [{ agent: { metadata: { "personal-assistants.bot-id": second.id } } }];
+    const otherBot = renderSidebar();
+    assert.match(otherBot, /aria-label="Launch Desk" aria-selected="true"/);
+    assert.match(otherBot, /aria-label="Ally" aria-selected="false"/);
+
+    focusedComposers = [{ agent: { metadata: {} } }];
+    assert.doesNotMatch(renderSidebar(), /aria-selected="true"/);
+  } finally {
+    focusedComposers = [];
     cache.setQueryData(key, { bots: [fixture] });
   }
 });
