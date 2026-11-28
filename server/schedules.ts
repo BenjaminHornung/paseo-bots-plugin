@@ -21,10 +21,7 @@ async function localEndpoint(home: string) {
     if (error.code !== "ENOENT" || process.platform !== "darwin") throw error;
     return exec("/Applications/Paseo.app/Contents/Resources/bin/paseo", args, options);
   });
-  const status = JSON.parse(stdout) as { listen?: unknown; daemonVersion?: unknown };
-  if (typeof status.daemonVersion !== "string" || !status.daemonVersion.startsWith("0.17.")) {
-    throw new Error("SCHEDULE_HOST_VERSION");
-  }
+  const status = JSON.parse(stdout) as { listen?: unknown };
   if (typeof status.listen !== "string") throw new Error("SCHEDULE_HOST_UNAVAILABLE");
   let connection = status.listen;
   if (/^(0\.0\.0\.0|localhost):\d+$/.test(connection)) connection = connection.replace(/^[^:]+/, "127.0.0.1");

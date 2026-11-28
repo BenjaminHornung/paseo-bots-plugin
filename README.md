@@ -28,7 +28,7 @@ Launch Studio settings: [Profile](assets/screenshots/bot-profile.png), [Memory](
 
 ## Local development
 
-Use Node.js 22 and a Paseo host running version 0.17.5 or later in the 0.17 series. From the repository root on that host:
+Use Node.js 22 and a Paseo host running version 0.17.5 or later. From the repository root on that host:
 
 ```sh
 npm ci
