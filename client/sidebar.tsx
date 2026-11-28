@@ -24,16 +24,16 @@ function SidebarAction({ theme, label, icon, onPress, visible = true }: {
   );
 }
 
-function NavigationRow({ theme, label, active, icon, onPress, settingsLabel, onSettings, alwaysShowSettings }: {
+function NavigationRow({ theme, label, active, icon, onPress, settingsLabel, onSettings, touchLayout }: {
   theme: Theme; label: string; active: boolean; icon: ReactNode; onPress(): void;
-  settingsLabel: string; onSettings(): void; alwaysShowSettings: boolean;
+  settingsLabel: string; onSettings(): void; touchLayout: boolean;
 }) {
   const [hovered, setHovered] = useState(false);
   return <View onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}
     style={{ ...row, gap: 0, borderRadius: 9, paddingRight: 12, backgroundColor: active ? theme.colors.surface2 : "transparent" }}>
     <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: active }}
       onPress={onPress} style={({ pressed }) => ({
-        ...row, flex: 1, minWidth: 0, minHeight: 44, borderRadius: 9, paddingLeft: 16, paddingRight: 8,
+        ...row, flex: 1, minWidth: 0, minHeight: touchLayout ? 44 : 40, borderRadius: 9, paddingLeft: 20, paddingRight: 8,
         backgroundColor: pressed ? theme.colors.surface2 : "transparent",
       })}>
       {icon}
@@ -41,7 +41,7 @@ function NavigationRow({ theme, label, active, icon, onPress, settingsLabel, onS
         fontWeight: active ? "600" : "400" }}>{label}</Text>
     </Pressable>
     <SidebarAction {...{ theme }} label={settingsLabel} icon="Settings2" onPress={onSettings}
-      visible={alwaysShowSettings || hovered} />
+      visible={touchLayout || hovered} />
   </View>;
 }
 
@@ -55,7 +55,7 @@ export function AssistantSidebar({ theme, host, layout, openScreen, currentScree
   }
 
   return <>
-    <View style={{ gap: 4, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
+    <View style={{ borderTopWidth: 1, borderTopColor: theme.colors.border }}>
       <View style={{ ...row, justifyContent: "space-between", marginHorizontal: 8,
         minHeight: 36, paddingLeft: 8, paddingRight: 4 }}>
         <Text style={{ flex: 1, color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "400" }}>{t("assistants")}</Text>
@@ -75,7 +75,7 @@ export function AssistantSidebar({ theme, host, layout, openScreen, currentScree
           }}
           settingsLabel={bot.name + " · " + t("settings")}
           onSettings={() => setSettings({ id: bot.id, title: t("settings") })}
-          alwaysShowSettings={layout.compact || layout.platform !== "web"} />
+          touchLayout={layout.compact || layout.platform !== "web"} />
       ))}
     </View>
     {settings && <Modal open title={settings.title} onOpenChange={(open) => { if (!open) setSettings(null); }}>
