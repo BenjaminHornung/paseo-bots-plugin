@@ -1,9 +1,9 @@
-import { useRef, useState, type ReactNode } from "react";
-import { useAgent, useComposers, type AgentRef, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useAgent, useComposers, type AgentRef, type PluginComposer, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { Icon, Modal } from "@getpaseo/plugin/client/ui";
 import { ActivityIndicator, Pressable, Text, View, type PressableStateCallbackType } from "react-native";
 import { BOT_METADATA_KEY, type Bot } from "../shared/bots";
-import { useAssistantData, useAssistantList, type AssistantData } from "./data";
+import { useAssistantChanges, useAssistantData, useAssistantList, type AssistantData } from "./data";
 import { AssistantSettings } from "./settings";
 import { Button, Muted, Portrait, Status, row, useUiMetrics, type Theme } from "./ui";
 
@@ -77,8 +77,20 @@ function NavigationRow({ theme, label, active, icon, onPress, settingsLabel, onS
   </View>;
 }
 
+function AcknowledgeBotResult({ botId, agentId, resultId, focused, call }: {
+  botId: string; agentId: string; resultId: string; focused: PluginComposer; call: AssistantData["call"];
+}) {
+  const [composer] = useComposers({ agentId });
+  const viewed = composer === focused;
+  useEffect(() => {
+    if (viewed) void call({ op: "viewed", id: botId, agentId, resultId }).catch(() => {});
+  }, [viewed, call, botId, agentId, resultId]);
+  return null;
+}
+
 export function AssistantSidebar({ theme, host, layout, openScreen }: PluginSidebarItemProps) {
   const data = useAssistantData();
+  const live = useAssistantChanges();
   const { t } = data;
   const { fontSize, target } = useUiMetrics();
   const [focusedComposer] = useComposers({ focused: true });
@@ -92,12 +104,15 @@ export function AssistantSidebar({ theme, host, layout, openScreen }: PluginSide
   const visibleBots = expanded ? bots : bots.slice(0, COLLAPSED_BOT_LIMIT);
   const touchLayout = layout.compact || layout.platform !== "web";
   const toggleLabel = t(expanded ? "showLess" : "showMore");
-  function openAgent(ref: AgentRef, bot?: Bot) {
-    const viewed: Record<string, string> = bot?.agentId === ref.id && bot.unread ? { botId: bot.id, resultId: bot.unread.id } : {};
-    openScreen({ screenId: "open-chat", params: { agentId: ref.id, serverId: ref.hostId, ...viewed } });
+  const activeBot = bots.find((bot) => bot.id === activeBotId);
+  function openAgent(ref: AgentRef) {
+    openScreen({ screenId: "open-chat", params: { agentId: ref.id, serverId: ref.hostId } });
   }
 
   return <>
+    {!settings && focusedComposer && activeBot?.agentId && activeBot.unread &&
+      <AcknowledgeBotResult botId={activeBot.id} agentId={activeBot.agentId} resultId={activeBot.unread.id}
+        focused={focusedComposer} call={data.call} />}
     <View style={{ marginTop: 8, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
       <View style={{ ...row, justifyContent: "space-between", marginHorizontal: 8,
         minHeight: Math.max(36, target), paddingLeft: 8, paddingRight: 4 }}>
@@ -120,7 +135,7 @@ export function AssistantSidebar({ theme, host, layout, openScreen }: PluginSide
             data.setError("");
             void data.call({ op: "open", id: bot.id }).then(({ agent }) => {
               if (!agent || request !== latestOpen.current) return;
-              openAgent(agent, bot);
+              openAgent(agent);
               if (agent.id !== bot.agentId) void botList.refetch();
             }).catch((error) => {
               if (request === latestOpen.current) data.setError(data.label(error));
@@ -148,7 +163,7 @@ export function AssistantSidebar({ theme, host, layout, openScreen }: PluginSide
       icon={settingsBot ? <Portrait bot={settingsBot} size={24} /> : undefined}
       onOpenChange={(open) => { if (!open) setSettings(null); }}>
       <Modal.Content contentContainerStyle={{ padding: 16 }}>
-        <AssistantSettings key={settings.id ?? "new"} id={settings.id} theme={theme} onClose={() => setSettings(null)} />
+        <AssistantSettings key={settings.id ?? "new"} id={settings.id} live={live} theme={theme} onClose={() => setSettings(null)} />
       </Modal.Content>
     </Modal>}
   </>;

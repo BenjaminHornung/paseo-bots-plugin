@@ -4,10 +4,10 @@ import { isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { defineAgentTool, type PluginServerContext } from "@getpaseo/plugin/server";
 import { z } from "zod";
-import { BOT_METADATA_KEY, assistantChanges, assistantRpc, memoryAction, profile, skillAction, taskAction } from "./shared/bots";
+import { BOT_METADATA_KEY, assistantChanges, assistantRpc, memoryAction, profile, skillAction, taskAction, type ChangeTarget } from "./shared/bots";
 import { createStore, type Assistant } from "./server/store";
 import { createSkills } from "./server/skills";
-import { editTask, moveTasks, removeTasks, withLocalDaemon } from "./server/schedules";
+import { editTask, localDaemon, moveTasks, removeTasks } from "./server/schedules";
 
 type Paseo = Parameters<Parameters<PluginServerContext["addHook"]>[1]>[1]["paseo"];
 const readableErrors = new Set([
@@ -19,10 +19,11 @@ const readableErrors = new Set([
 
 export default function contribute(server: PluginServerContext) {
   const home = process.env.PASEO_HOME || join(homedir(), ".paseo");
+  const withLocalDaemon = localDaemon(home);
   const root = join(home, "plugin-data", "personal-assistants");
   const dataPath = mkdir(root, { recursive: true, mode: 0o700 }).then(() => realpath(root));
   const ready = dataPath.then(createStore);
-  const listeners = new Set<() => Promise<void>>();
+  const listeners = new Set<(target: ChangeTarget) => Promise<void>>();
   let queue = Promise.resolve();
   const lifetime = new AbortController();
   const pendingRuns = new Set<string>();
@@ -35,8 +36,8 @@ export default function contribute(server: PluginServerContext) {
     return result;
   }
 
-  function notify() {
-    for (const listener of listeners) void listener().catch(() => undefined);
+  function notify(target: ChangeTarget = "list") {
+    for (const listener of listeners) void listener(target).catch(() => undefined);
   }
 
   async function archiveEmptyLegacyWorkspace(paseo: Paseo, oldId: string, cwd: string) {
@@ -57,7 +58,7 @@ export default function contribute(server: PluginServerContext) {
     const projectRoot = join(await dataPath, "bots");
     const projects = await paseo.projects.list();
     const knownProject = projects.projects.find((project) => project.projectRootPath === projectRoot);
-    const projectId = knownProject?.projectId ?? await withLocalDaemon(home, async (client) => {
+    const projectId = knownProject?.projectId ?? await withLocalDaemon(async (client) => {
       const { project, error } = await client.addProject(projectRoot);
       if (!project || error) throw new Error(error ?? "Could not register the Paseo Bots project");
       if (!project.projectCustomName) await client.renameProject(project.projectId, "Paseo Bots");
@@ -109,7 +110,7 @@ export default function contribute(server: PluginServerContext) {
       const workspace = await createBotWorkspace(paseo, bot, cwd);
       const original = legacy.workspaceId;
       const persistence = legacy.persistence;
-      await withLocalDaemon(home, async (client) => {
+      await withLocalDaemon(async (client) => {
         const fields = { cwd, providerId: persistence.provider, providerHandleId: persistence.nativeHandle ?? persistence.sessionId };
         await existing.archive();
         try {
@@ -140,7 +141,7 @@ export default function contribute(server: PluginServerContext) {
     });
     if (bot.agentId && bot.agentId !== handle.id) {
       const from = bot.agentId;
-      await withLocalDaemon(home, (client) => moveTasks(client, from, handle.id, async () => {
+      await withLocalDaemon((client) => moveTasks(client, from, handle.id, async () => {
         await store.bind(bot.id, handle.id);
       }));
     } else {
@@ -175,7 +176,7 @@ export default function contribute(server: PluginServerContext) {
   async function manageTasks(paseo: Paseo, bot: Assistant, input: z.infer<typeof taskAction>) {
     if (!bot.agentId && input.action === "list") return [];
     const agentId = bot.agentId ?? (await open(paseo, bot)).id;
-    return withLocalDaemon(home, (client) => editTask(client, agentId, input));
+    return withLocalDaemon((client) => editTask(client, agentId, input));
   }
 
   function errorCode(error: unknown) {
@@ -186,7 +187,7 @@ export default function contribute(server: PluginServerContext) {
   }
 
   server.handle(assistantChanges, (_, { push, signal }) => {
-    const listener = () => push({ changed: true });
+    const listener = (target: ChangeTarget) => push({ changed: true, target });
     listeners.add(listener);
     signal.addEventListener("abort", () => listeners.delete(listener), { once: true });
   });
@@ -212,40 +213,35 @@ export default function contribute(server: PluginServerContext) {
           }
           case "update": {
             const updated = await store.update(bot.id, input.profile);
-            notify();
+            notify({ id: bot.id, area: "profile" });
             return { bot: updated };
           }
           case "delete": {
             if (bot.primary) throw new Error("PRIMARY_ASSISTANT");
             if (bot.agentId) {
               const currentId = bot.agentId;
-              await withLocalDaemon(home, async (client) => {
-                for (const id of [currentId, ...bot.history]) await removeTasks(client, id);
-              });
-              for (const id of [currentId, ...bot.history]) await paseo.agents.ref(id).archive();
+              const agentIds = [currentId, ...bot.history];
+              await withLocalDaemon((client) => removeTasks(client, agentIds));
+              for (const id of agentIds) await paseo.agents.ref(id).archive();
             }
             await store.remove(bot.id);
             notify();
             return {};
           }
-          case "open": {
-            if (input.history && !bot.history.includes(input.history)) throw new Error("AGENT_NOT_FOUND");
-            const handle = input.history ? paseo.agents.ref(input.history) : await open(paseo, bot);
-            return agentResult(handle);
-          }
+          case "open": return agentResult(await open(paseo, bot));
           case "memory": {
             const memories = await store.memory(bot.id, input.change);
-            notify();
+            notify({ id: bot.id, area: "details" });
             return { memories };
           }
           case "skills": {
             const skills = await manageSkills(bot.id, input.change, "user");
-            if (input.change.action !== "list" && input.change.action !== "preview") notify();
+            if (input.change.action !== "list" && input.change.action !== "preview") notify({ id: bot.id, area: "skills" });
             return { skills };
           }
           case "tasks": {
             const tasks = await manageTasks(paseo, bot, input.change);
-            if (input.change.action !== "list") notify();
+            if (input.change.action !== "list") notify({ id: bot.id, area: "tasks" });
             return { tasks };
           }
         }
@@ -253,16 +249,12 @@ export default function contribute(server: PluginServerContext) {
         return { error: errorCode(error) };
       }
     }
-    if (input.op === "list" || input.op === "get" ||
+    if (input.op === "list" || input.op === "get" || input.op === "viewed" ||
         (input.op === "tasks" && (input.change.action === "list" || input.change.action === "run")) ||
         (input.op === "skills" && (input.change.action === "list" || input.change.action === "preview"))) return execute();
     if (input.op === "open") {
       try {
         const bot = await (await ready).get(input.id);
-        if (input.history) {
-          if (!bot.history.includes(input.history)) throw new Error("AGENT_NOT_FOUND");
-          return agentResult(paseo.agents.ref(input.history));
-        }
         const existing = await reuseChat(paseo, bot);
         if (existing) return agentResult(existing);
       } catch (error) {
@@ -305,13 +297,13 @@ export default function contribute(server: PluginServerContext) {
       memoryAction, async (bot, value) => {
         if (!value.id && !value.text) return { role: bot.role, memories: bot.memories };
         const memories = await (await ready).memory(bot.id, value, "bot");
-        notify();
+        notify({ id: bot.id, area: "details" });
         return { memories };
       }),
     botTool("bot_skills", "Manage your own workspace Skills. Create a Skill from a proven reusable workflow. For a user-supplied URL, preview first, then import only the selected Skills. Never run imported scripts as part of import.",
       z.object({ change: skillAction }), async (bot, { change }) => {
         const skills = await manageSkills(bot.id, change, "bot");
-        if (change.action !== "list" && change.action !== "preview") notify();
+        if (change.action !== "list" && change.action !== "preview") notify({ id: bot.id, area: "skills" });
         return { skills };
       }),
     botTool("bot_tasks", "List, create, edit, pause, resume, run or delete your recurring Paseo Heartbeats. A task runs a prompt in this chat. Use a five-field cron and the user's IANA timezone. For a clear request such as a weekly report, create the task and confirm its actual cadence.",
@@ -332,7 +324,7 @@ export default function contribute(server: PluginServerContext) {
                 if (!snapshot || snapshot.archivedAt) break;
                 if (snapshot.status === "idle" && !snapshot.activeTurn) {
                   await manageTasks(paseo, bot, change);
-                  notify();
+                  notify({ id: bot.id, area: "tasks" });
                   return;
                 }
               }
@@ -344,7 +336,7 @@ export default function contribute(server: PluginServerContext) {
           return { queued: true, tasks };
         }
         const tasks = await manageTasks(paseo, bot, change);
-        if (change.action !== "list") notify();
+        if (change.action !== "list") notify({ id: bot.id, area: "tasks" });
         return { tasks };
       }),
   ];

@@ -14,7 +14,7 @@ export const profile = z.object({ name, role: role.optional(), portrait: portrai
 const profileResult = z.object({ name, role, portrait, color });
 export const agentRef = z.object({ kind: z.literal("agent"), id, key: z.string(), hostId: id });
 const memory = z.object({ id, text: z.string(), source: z.enum(["bot", "user"]), updated: z.string(), revision: z.number().int().positive() });
-const bot = profileResult.extend({ id: botId, primary: z.boolean(), agentId: id.nullable(), history: z.array(id),
+const bot = profileResult.extend({ id: botId, primary: z.boolean(), agentId: id.nullable(),
   unread: z.object({ id, failed: z.boolean() }).optional(),
   running: z.boolean().optional(),
 });
@@ -56,7 +56,7 @@ export const assistantRpc = defineRpc({
     z.object({ op: z.literal("update"), id: botId, profile }),
     z.object({ op: z.literal("get"), id: botId }),
     z.object({ op: z.literal("delete"), id: botId }),
-    z.object({ op: z.literal("open"), id: botId, history: id.optional() }),
+    z.object({ op: z.literal("open"), id: botId }),
     z.object({ op: z.literal("viewed"), id: botId, agentId: id, resultId: id }),
     z.object({ op: z.literal("memory"), id: botId, change: memoryAction }),
     z.object({ op: z.literal("skills"), id: botId, change: skillAction }),
@@ -67,8 +67,13 @@ export const assistantRpc = defineRpc({
     skills: z.array(skill).optional(), tasks: z.array(task).optional(), error: z.string().optional(),
   }),
 });
+const changeTarget = z.union([z.literal("list"),
+  z.object({ id: botId, area: z.enum(["profile", "details", "skills", "tasks"]) }),
+]);
+export type ChangeTarget = z.infer<typeof changeTarget>;
 export const assistantChanges = defineSubscription({
-  name: "assistant-changes", input: z.object({}), event: z.object({ changed: z.boolean() }),
+  name: "assistant-changes", input: z.object({}),
+  event: z.object({ changed: z.boolean(), target: changeTarget.optional() }),
 });
 export type Bot = z.infer<typeof bot>;
 export type Memory = z.infer<typeof memory>;

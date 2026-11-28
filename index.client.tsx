@@ -1,22 +1,16 @@
 import { useEffect } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useRpc, type PluginClientContext, type PluginScreenProps, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
+import type { PluginClientContext, PluginScreenProps, PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { AssistantSidebar } from "./client/sidebar";
 import { messages } from "./client/strings";
 import { UiMetrics } from "./client/ui";
-import { assistantRpc } from "./shared/bots";
 
 function OpenChat({ navigation, params }: PluginScreenProps) {
   // Paseo 0.17 exposes native Agent navigation to screens, but not to sidebar items.
-  const invoke = useRpc(assistantRpc);
-  const { agentId, serverId, botId, resultId } = params;
+  const { agentId, serverId } = params;
   useEffect(() => {
-    if (!navigation || !agentId || !serverId) return;
-    navigation.openAgent({ agentId, serverId });
-    if (botId && resultId) {
-      void invoke({ op: "viewed", id: botId, agentId, resultId }).catch(() => {});
-    }
-  }, [navigation, agentId, serverId, botId, resultId, invoke]);
+    if (navigation && agentId && serverId) navigation.openAgent({ agentId, serverId });
+  }, [navigation, agentId, serverId]);
   return null;
 }
 

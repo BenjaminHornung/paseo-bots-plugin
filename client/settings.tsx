@@ -15,20 +15,20 @@ const colors = [
   ["mint", "#89D3AE"], ["violet", "#ABA3E3"], ["orange", "#F0AD75"], ["blue", "#80B9E8"], ["pink", "#E9A3B3"],
 ] as const;
 
-export function AssistantSettings({ theme, id, onClose }: {
-  theme: Theme; id?: string; onClose(): void;
+export function AssistantSettings({ theme, id, live, onClose }: {
+  theme: Theme; id?: string; live: boolean; onClose(): void;
 }) {
   const { locale } = useTranslation(messages);
-  const data = useAssistantData();
+  const data = useAssistantData(live);
   const { target } = useUiMetrics();
   const [tab, setTab] = useState<typeof tabs[number]>("role");
   const { t } = data;
-  const profile = useQuery({ queryKey: ["assistants", id, "profile"], enabled: Boolean(id),
+  const details = useQuery({ queryKey: ["assistants", id, "details"], enabled: Boolean(id),
     queryFn: () => data.call({ op: "get", id: id! }), retry: false });
-  if (id && !profile.data?.bot) {
-    if (!profile.isError) return <ModalLoading theme={theme} label={t("loading")} />;
-    return <ModalState theme={theme} text={data.label(profile.error)} icon="CircleAlert" error>
-      <Button theme={theme} label={t("retry")} onPress={() => void profile.refetch()} />
+  if (id && !details.data?.bot) {
+    if (!details.isError) return <ModalLoading theme={theme} label={t("loading")} />;
+    return <ModalState theme={theme} text={data.label(details.error)} icon="CircleAlert" error>
+      <Button theme={theme} label={t("retry")} onPress={() => void details.refetch()} />
     </ModalState>;
   }
 
@@ -42,8 +42,8 @@ export function AssistantSettings({ theme, id, onClose }: {
         <ModalText theme={theme} muted={tab !== value} strong={tab === value}>{t(value)}</ModalText>
       </Pressable>)}
     </View>}
-    {tab === "role" ? <ProfileEditor key={id ?? "new"} {...{ theme, data, onClose }} bot={profile.data?.bot} />
-      : id && <Collection key={tab} {...{ theme, id, data, locale, tab }} />}
+    {tab === "role" ? <ProfileEditor key={id ?? "new"} {...{ theme, data, onClose }} bot={details.data?.bot} />
+      : id && <Collection key={tab} {...{ theme, id, data, locale, tab, details }} />}
   </View>;
 }
 

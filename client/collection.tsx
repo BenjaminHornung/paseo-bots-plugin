@@ -1,17 +1,24 @@
-import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { SettingsCard, SettingsRow, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import { Pressable, View } from "react-native";
 import type { Memory, Skill, Task } from "../shared/bots";
-import type { AssistantData } from "./data";
+import type { AssistantData, AssistantResult } from "./data";
 import { ActionBar, Button, Field, ModalLoading, ModalState, ModalText, Muted, Status, wrapRow, useUiMetrics, type Theme } from "./ui";
 
-type Props = { theme: Theme; id: string; data: AssistantData; locale: string };
+type Props = { theme: Theme; id: string; data: AssistantData };
 type Tab = "memory" | "skills" | "tasks";
 type Entry = Memory | Skill | Task;
 
-const dayNames = (locale: string) => Array.from({ length: 7 }, (_, day) =>
-  new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: "UTC" }).format(new Date(Date.UTC(2024, 0, 7 + day))));
+function weekdayNames(locale: string) {
+  const formatter = new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: "UTC" });
+  return Array.from({ length: 7 }, (_, day) => formatter.format(Date.UTC(2024, 0, 7 + day)));
+}
+
+function parseWeekly(cron: string) {
+  const match = /^(\d{1,2}) (\d{1,2}) \* \* ([0-6])$/.exec(cron);
+  return match ? { time: match[2].padStart(2, "0") + ":" + match[1].padStart(2, "0"), day: Number(match[3]) } : null;
+}
 function displayDate(value: string, locale: string, timeZone?: string) {
   try {
     return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone }).format(new Date(value));
@@ -20,16 +27,20 @@ function displayDate(value: string, locale: string, timeZone?: string) {
   }
 }
 
-export function Collection({ theme, id, data, locale, tab }: Props & { tab: Tab }) {
+export function Collection({ theme, id, data, locale, tab, details }: Props & {
+  tab: Tab; locale: string; details: UseQueryResult<AssistantResult>;
+}) {
   const [editing, setEditing] = useState<Entry | "new" | "import" | null>(null);
   const [note, setNote] = useState("");
   const { t, label } = data;
-  const query = useQuery({
+  const days = useMemo(() => tab === "tasks" ? weekdayNames(locale) : [], [locale, tab]);
+  const collection = useQuery({
     queryKey: ["assistants", id, tab],
-    queryFn: () => tab === "memory" ? data.call({ op: "get", id })
-      : data.call({ op: tab, id, change: { action: "list" } }),
+    queryFn: tab === "memory" ? undefined : () => data.call({ op: tab, id, change: { action: "list" } }),
+    enabled: tab !== "memory",
     refetchInterval: tab === "tasks" ? 8_000 : false, retry: false,
   });
+  const query = tab === "memory" ? details : collection;
   const finish = () => { setEditing(null); data.setError(""); };
   const entries = (query.data?.memories ?? query.data?.skills ?? query.data?.tasks ?? []) as Entry[];
   function edit(value: Entry | "new" | "import") {
@@ -37,11 +48,11 @@ export function Collection({ theme, id, data, locale, tab }: Props & { tab: Tab 
     setNote("");
     setEditing(value);
   }
-  if (editing === "import") return <ImportSkills {...{ theme, id, data, locale }} onClose={finish} />;
+  if (editing === "import") return <ImportSkills {...{ theme, id, data }} onClose={finish} />;
   if (editing) {
-    if (tab === "memory") return <MemoryEditor {...{ theme, id, data, locale }} item={editing === "new" ? undefined : editing as Memory} onClose={finish} />;
-    if (tab === "skills") return <SkillEditor {...{ theme, id, data, locale }} item={editing === "new" ? undefined : editing as Skill} onClose={finish} />;
-    return <TaskEditor {...{ theme, id, data, locale }} item={editing === "new" ? undefined : editing as Task}
+    if (tab === "memory") return <MemoryEditor {...{ theme, id, data }} item={editing === "new" ? undefined : editing as Memory} onClose={finish} />;
+    if (tab === "skills") return <SkillEditor {...{ theme, id, data }} item={editing === "new" ? undefined : editing as Skill} onClose={finish} />;
+    return <TaskEditor {...{ theme, id, data, days }} item={editing === "new" ? undefined : editing as Task}
       onClose={finish} onRun={() => { finish(); setNote(t("sent")); }} />;
   }
 
@@ -51,8 +62,8 @@ export function Collection({ theme, id, data, locale, tab }: Props & { tab: Tab 
     if ("enabled" in item) return { title: item.id, hint: [item.description,
       item.source === "bot" ? t("botSource") : item.source === "user" ? t("userSource")
         : item.source === "local" ? t("localSource") : item.source, item.enabled ? t("enabled") : t("disabled")].filter(Boolean).join(" · ") };
-    const weekly = /^(\d{1,2}) (\d{1,2}) \* \* ([0-6])$/.exec(item.cron);
-    const time = weekly ? dayNames(locale)[Number(weekly[3])] + " " + weekly[2].padStart(2, "0") + ":" + weekly[1].padStart(2, "0") : item.cron;
+    const weekly = parseWeekly(item.cron);
+    const time = weekly ? days[weekly.day] + " " + weekly.time : item.cron;
     const status = item.status === "active" || item.status === "paused" || item.status === "completed"
       ? t(item.status === "completed" ? "finished" : item.status) : item.status;
     return { title: item.name || item.prompt, hint: [time, status,
@@ -196,13 +207,14 @@ function ImportSkills({ theme, id, data, onClose }: Props & { onClose(): void })
   </View>;
 }
 
-function TaskEditor({ theme, id, data, item, locale, onClose, onRun }: Props & { item?: Task; onClose(): void; onRun(): void }) {
-  const weekly = !item || /^(\d{1,2}) (\d{1,2}) \* \* ([0-6])$/.exec(item.cron);
+function TaskEditor({ theme, id, data, item, days, onClose, onRun }: Props & { item?: Task; days: string[]; onClose(): void; onRun(): void }) {
+  const cadence = item ? parseWeekly(item.cron) : null;
+  const weekly = !item || cadence !== null;
   const [prompt, setPrompt] = useState(item?.prompt ?? "");
   const [name, setName] = useState(item?.name ?? "");
   const [cron, setCron] = useState(item?.cron ?? "");
-  const [time, setTime] = useState(Array.isArray(weekly) ? weekly[2].padStart(2, "0") + ":" + weekly[1].padStart(2, "0") : "09:00");
-  const [day, setDay] = useState(Array.isArray(weekly) ? Number(weekly[3]) : 1);
+  const [time, setTime] = useState(cadence?.time ?? "09:00");
+  const [day, setDay] = useState(cadence?.day ?? 1);
   const [deleting, setDeleting] = useState(false);
   const { t, change, pending } = data;
   const { target } = useUiMetrics();
@@ -227,7 +239,7 @@ function TaskEditor({ theme, id, data, item, locale, onClose, onRun }: Props & {
     <Field {...{ theme }} label={t("taskName")} placeholder={t("taskNamePlaceholder")} value={name} onChangeText={setName} maxLength={80} />
     {weekly ? <>
       <Muted {...{ theme }}>{t("weekday")}</Muted>
-      <View style={{ ...wrapRow, gap: 4 }}>{dayNames(locale).map((name, index) => <Pressable key={index} accessibilityRole="button"
+      <View style={{ ...wrapRow, gap: 4 }}>{days.map((name, index) => <Pressable key={index} accessibilityRole="button"
         accessibilityState={{ selected: day === index }} onPress={() => setDay(index)}
         style={{ minHeight: target, minWidth: target, flexGrow: 1, paddingHorizontal: 6, borderRadius: 8, alignItems: "center", justifyContent: "center",
           borderWidth: 1, borderColor: day === index ? theme.colors.accent : theme.colors.border,

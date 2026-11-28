@@ -1,19 +1,35 @@
 import { useRpc, useSubscription, useTranslation } from "@getpaseo/plugin/client";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
-import { assistantChanges, assistantRpc } from "../shared/bots";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useCallback, useState } from "react";
+import { assistantChanges, assistantRpc, type ChangeTarget } from "../shared/bots";
 import { messages } from "./strings";
 
-export function useAssistantData() {
+function refresh(cache: QueryClient, target?: ChangeTarget) {
+  if (!target) return cache.invalidateQueries({ queryKey: ["assistants"] });
+  const list = { queryKey: ["assistants", "list"] };
+  if (target === "list") return cache.invalidateQueries(list);
+  const area = target.area === "profile" ? "details" : target.area;
+  const detail = cache.invalidateQueries({ queryKey: ["assistants", target.id, area] });
+  return target.area === "profile" ? Promise.all([detail, cache.invalidateQueries(list)]) : detail;
+}
+
+export function useAssistantChanges() {
+  const cache = useQueryClient();
+  return useSubscription(assistantChanges, {}, ({ changed, target }) => {
+    if (changed) void refresh(cache, target);
+  }).status === "live";
+}
+
+export function useAssistantData(live = false) {
   const invoke = useRpc(assistantRpc);
   const { t } = useTranslation(messages);
   const cache = useQueryClient();
   const [error, setError] = useState("");
-  const call = async (input: Parameters<typeof invoke>[0]) => {
+  const call = useCallback(async (input: Parameters<typeof invoke>[0]) => {
     const result = await invoke(input);
     if (result.error) throw new Error(result.error);
     return result;
-  };
+  }, [invoke]);
   function label(error: unknown) {
     const code = error instanceof Error ? error.message : "";
     if (code === "ASSISTANT_BUSY") return t("assistantBusy");
@@ -27,21 +43,23 @@ export function useAssistantData() {
     if (code.endsWith("_NOT_FOUND")) return t("stale");
     return t("failed");
   }
-  useSubscription(assistantChanges, {}, () => { void cache.invalidateQueries({ queryKey: ["assistants"] }); });
   const mutation = useMutation({ mutationFn: call });
   async function change(input: Parameters<typeof invoke>[0]) {
     setError("");
     try {
       const result = await mutation.mutateAsync(input);
-      const updatedList = (input.op === "tasks" && result.tasks !== undefined) ||
-        (input.op === "memory" && result.memories !== undefined) ||
-        (input.op === "skills" && input.change.action !== "preview" && result.skills !== undefined);
-      if (updatedList && "id" in input) {
-        const queryKey = ["assistants", input.id, input.op];
-        await cache.cancelQueries({ queryKey, exact: true });
-        cache.setQueryData(queryKey, result);
-      } else {
-        void cache.invalidateQueries({ queryKey: ["assistants"] });
+      if (!live) {
+        // The normal refresh comes from the server event. Keep local edits visible if it is disconnected.
+        switch (input.op) {
+          case "create":
+          case "delete": await refresh(cache, "list"); break;
+          case "update": await refresh(cache, { id: input.id, area: "profile" }); break;
+          case "memory": await refresh(cache, { id: input.id, area: "details" }); break;
+          case "skills":
+            if (input.change.action !== "preview") await refresh(cache, { id: input.id, area: "skills" });
+            break;
+          case "tasks": await refresh(cache, { id: input.id, area: "tasks" }); break;
+        }
       }
       return result;
     } catch (failure) {
@@ -53,6 +71,7 @@ export function useAssistantData() {
 }
 
 export type AssistantData = ReturnType<typeof useAssistantData>;
+export type AssistantResult = Awaited<ReturnType<AssistantData["call"]>>;
 
 export function useAssistantList(data: AssistantData, hostId: string) {
   return useQuery({ queryKey: ["assistants", "list", hostId], queryFn: () => data.call({ op: "list" }), retry: false });

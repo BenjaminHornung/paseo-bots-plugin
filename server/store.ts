@@ -52,7 +52,7 @@ export function createStore(root: string) {
     return serialized(async () => {
       const bots = await read();
       const result = await work(bots);
-      await save(bots);
+      if (result !== false) await save(bots);
       return result;
     });
   }
