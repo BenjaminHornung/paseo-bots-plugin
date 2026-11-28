@@ -2,54 +2,121 @@ import { Platform } from "react-native";
 import type { ReviewAnchor } from "./review-position";
 
 const settingsKey = "@paseo:app-settings";
-type WebFontPreferences = {
+type WebTypographyStorage = {
   localStorage?: { getItem(key: string): string | null };
-  addEventListener?(event: string, listener: () => void): void;
-  removeEventListener?(event: string, listener: () => void): void;
 };
 
-export function getUiFontSize(): number {
-  if (Platform.OS !== "web") return 15;
-  try {
-    const { localStorage } = globalThis as unknown as WebFontPreferences;
-    const settings = JSON.parse(localStorage?.getItem(settingsKey) ?? "{}");
-    const size = settings.uiBaseFontSize;
-    if (typeof size === "number" && Number.isFinite(size)) return Math.min(21, Math.max(10, size));
-  } catch {
-    // A restricted or empty browser profile uses the host's default size.
-  }
-  return 14;
+const nativeTypography = {
+  fontFamily: undefined as string | undefined,
+  fontSize: 15,
+  monoFontFamily: Platform.OS === "ios" ? "Menlo" : "monospace",
+  codeFontSize: 12,
+};
+const webTypography = {
+  fontFamily: "var(--paseo-ui-font, system-ui)",
+  fontSize: 14,
+  monoFontFamily: "monospace",
+  codeFontSize: 12,
+};
+const typographyListeners = new Set<() => void>();
+let timer: ReturnType<typeof setInterval> | undefined;
+let savedSettings: string | null = null;
+let typography = webTypography;
+
+function fontSize(value: unknown, fallback: number, min: number, max: number) {
+  return typeof value === "number" && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
 }
 
-export function subscribeToUiFontSize(listener: () => void) {
+export function getUiTypography() {
+  if (Platform.OS !== "web") return nativeTypography;
+  let raw: string | null = null;
+  try {
+    raw = (globalThis as unknown as WebTypographyStorage).localStorage?.getItem(settingsKey) ?? null;
+  } catch { /* Use the host defaults when storage is unavailable. */ }
+  if (raw !== savedSettings) {
+    savedSettings = raw;
+    try {
+      const settings = JSON.parse(raw ?? "{}");
+      const monoFontFamily = typeof settings?.monoFontFamily === "string" ? settings.monoFontFamily.trim() : "";
+      typography = {
+        ...webTypography,
+        fontSize: fontSize(settings?.uiBaseFontSize, webTypography.fontSize, 10, 21),
+        monoFontFamily: monoFontFamily || webTypography.monoFontFamily,
+        codeFontSize: fontSize(settings?.codeFontSize, webTypography.codeFontSize, 9, 22),
+      };
+    } catch {
+      typography = webTypography;
+    }
+  }
+  return typography;
+}
+
+export function subscribeToUiTypography(listener: () => void) {
   if (Platform.OS !== "web") return () => {};
-  const web = globalThis as unknown as WebFontPreferences;
-  web.addEventListener?.("storage", listener);
-  web.addEventListener?.("focus", listener);
+  typographyListeners.add(listener);
+  // Paseo writes settings in this window. The browser's storage event only fires in other windows.
+  if (timer === undefined) {
+    let previous = getUiTypography();
+    timer = setInterval(() => {
+      const next = getUiTypography();
+      if (next === previous) return;
+      previous = next;
+      for (const notify of typographyListeners) notify();
+    }, 250);
+  }
   return () => {
-    web.removeEventListener?.("storage", listener);
-    web.removeEventListener?.("focus", listener);
+    typographyListeners.delete(listener);
+    if (!typographyListeners.size) {
+      clearInterval(timer);
+      timer = undefined;
+    }
   };
 }
 
 type WebAnchorElement = {
   parentElement: WebAnchorElement | null;
-  getBoundingClientRect(): { left: number; top: number; width: number; height: number };
+  getBoundingClientRect(): { left: number; top: number; bottom: number; width: number; height: number };
+  closest(selector: string): WebAnchorElement | null;
   querySelectorAll(selector: string): Iterable<WebAnchorElement>;
 };
 
 export function readComposerAnchor(marker: unknown): ReviewAnchor | null {
   if (Platform.OS !== "web") return null;
-  let pane = (marker as WebAnchorElement | null)?.parentElement;
+  const icon = marker as WebAnchorElement | null;
+  const pill = icon?.closest('button, [role="button"]') ?? icon?.closest('[data-testid="composer-track-scroll"]');
+  if (!pill) return null;
+  const { bottom, height } = pill.getBoundingClientRect();
+  if (height <= 0) return null;
+  let pane = icon?.parentElement;
   while (pane) {
     const composers = [...pane.querySelectorAll('[data-testid="message-input-root"]')]
       .map((node) => node.getBoundingClientRect()).filter(({ width, height }) => width > 0 && height > 0);
     if (composers.length > 1) return null;
     if (composers.length === 1) {
-      const [{ left, width, top }] = composers;
-      return { left, width, top, boundaryTop: Math.max(0, pane.getBoundingClientRect().top) };
+      const [{ left, width }] = composers;
+      return { left, width, bottom, boundaryTop: Math.max(0, pane.getBoundingClientRect().top) };
     }
     pane = pane.parentElement;
   }
   return null;
+}
+
+type WebPopover = {
+  style: { position: string; margin: string; top: string; right: string };
+  setAttribute(name: string, value: string): void;
+  removeAttribute(name: string): void;
+  showPopover?(): void;
+};
+
+export function showReviewAboveChat(panel: unknown) {
+  if (Platform.OS !== "web") return;
+  const element = panel as WebPopover | null;
+  if (!element?.showPopover) return;
+  element.setAttribute("popover", "manual");
+  try {
+    element.showPopover();
+    Object.assign(element.style, { position: "fixed", margin: "0", top: "auto", right: "auto" });
+  } catch {
+    element.removeAttribute("popover");
+  }
 }

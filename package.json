@@ -1,7 +1,7 @@
 {
   "name": "personal-assistants",
   "private": true,
-  "version": "0.1.6",
+  "version": "0.1.7",
   "files": [
     "paseo-plugin.json",
     "OVERVIEW.md",
@@ -33,6 +33,7 @@
   "type": "module",
   "dependencies": {
     "@getpaseo/client": "0.17.5",
+    "@getpaseo/protocol": "0.17.5",
     "diff": "^9.0.0",
     "yaml": "^2.9.1"
   }

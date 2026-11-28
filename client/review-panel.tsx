@@ -1,9 +1,9 @@
-import { useMemo, type ReactNode } from "react";
-import { Platform, Text, View } from "react-native";
+import type { ReactNode } from "react";
+import { Text, View } from "react-native";
 import { useTranslation } from "@getpaseo/plugin/client";
 import { ScrollView } from "@getpaseo/plugin/client/ui";
-import type { Profile, ReviewDraft } from "../shared/bots";
-import { skillDiff } from "./review-content";
+import type { Profile, ReviewDraft, SkillManagementReview, TaskChangeReview } from "../shared/bots";
+import { SkillTextDiff } from "./skill-text-diff";
 import { messages } from "./strings";
 import { ActionBar, Button, ModalLoading, ModalText, Portrait, Status, row, useUiMetrics, type Theme } from "./ui";
 
@@ -12,6 +12,27 @@ const titles = {
   "bot.create": "reviewCreateBot", "bot.edit": "reviewEditBot",
   "skill.create": "reviewCreateSkill", "skill.edit": "reviewEditSkill",
 } as const;
+
+const skillTitles = {
+  enable: "reviewEnableSkill", disable: "reviewDisableSkill", restore: "reviewRestoreSkill",
+  delete: "reviewDeleteSkill", import: "reviewImportSkill",
+} as const;
+const taskTitles = {
+  create: "reviewCreateTask", edit: "reviewEditTask", pause: "reviewPauseTask",
+  resume: "reviewResumeTask", run: "reviewRunTask", delete: "reviewDeleteTask",
+} as const;
+
+function reviewLabels(draft: ReviewDraft) {
+  if (draft.kind === "skill.manage") return {
+    title: skillTitles[draft.action], confirm: draft.action === "delete" ? "remove" : "reviewConfirm",
+  } as const;
+  if (draft.kind === "task.change") return {
+    title: taskTitles[draft.action],
+    confirm: ({ create: "reviewConfirmCreate", edit: "reviewConfirmEdit", pause: "pause", resume: "resume", run: "run", delete: "remove" } as const)[draft.action],
+  } as const;
+  return { title: titles[draft.kind], confirm: draft.kind === "bot.create" || draft.kind === "skill.create" ?
+    "reviewConfirmCreate" : "reviewConfirmEdit" } as const;
+}
 
 function Field({ theme, label, children }: { theme: Theme; label: string; children: ReactNode }) {
   return <View style={{ gap: 8 }}>
@@ -56,29 +77,64 @@ function BotChanges({ draft, theme, t }: { draft: Extract<ReviewDraft, { kind: "
 function SkillContent({ draft, theme, t }: {
   draft: Extract<ReviewDraft, { kind: "skill.create" | "skill.edit" }>; theme: Theme; t: TextFor;
 }) {
-  const { fontSize } = useUiMetrics();
-  const diff = useMemo(() => draft.kind === "skill.edit" ? skillDiff(draft.before, draft.after) : null, [draft]);
-  const code = {
-    fontFamily: Platform.select({ ios: "Menlo", android: "monospace", default: "monospace" }),
-    fontSize, lineHeight: Math.ceil(fontSize * 1.5),
-  };
   return <>
     <View style={{ gap: 4 }}>
       <ModalText theme={theme} strong size="title">{draft.skill}</ModalText>
       <ModalText theme={theme} muted size="caption">{t("reviewOwner", { name: draft.owner })}</ModalText>
     </View>
-    <View style={{ borderWidth: 1, borderColor: theme.colors.border, borderRadius: 8, backgroundColor: theme.colors.surface0,
-      paddingVertical: 12, paddingHorizontal: 16, gap: 8 }}>
-      <ModalText theme={theme} muted size="caption">SKILL.md</ModalText>
-      {diff ? diff.map(({ sign, lines }, index) => {
-        const added = sign === "+";
-        const color = added ? theme.colors.statusSuccess : theme.colors.statusDanger;
-        return <Text key={index} selectable accessibilityLabel={t(added ? "reviewAdded" : "reviewRemoved") + "\n" + lines.join("\n")}
-          style={{ ...code, color: added ? theme.colors.foreground : theme.colors.foregroundMuted }}>
-          {lines.map((line, lineIndex) => <Text key={lineIndex}><Text style={{ color }}>{sign} </Text>{line}{lineIndex < lines.length - 1 ? "\n" : ""}</Text>)}
-        </Text>;
-      }) : <Text selectable style={{ ...code, color: theme.colors.foreground }}>{draft.after}</Text>}
-    </View>
+    <SkillTextDiff theme={theme} before={draft.kind === "skill.edit" ? draft.before : undefined} after={draft.after}
+      labels={{ added: t("reviewAdded"), removed: t("reviewRemoved"), gap: t("reviewUnchangedLines") }} />
+  </>;
+}
+
+function SkillManagement({ draft, theme, t }: { draft: SkillManagementReview; theme: Theme; t: TextFor }) {
+  return <>
+    <ModalText theme={theme} muted size="caption">{t("reviewOwner", { name: draft.owner })}</ModalText>
+    {draft.skills.map((skill) => <Field key={skill.id} theme={theme} label={skill.id}>
+      {!!skill.description && <ModalText theme={theme}>{skill.description}</ModalText>}
+      {draft.action === "import" ? <>
+        {skill.url && <ModalText theme={theme} muted>{skill.url}</ModalText>}
+        {skill.revision && <ModalText theme={theme} muted size="caption">{skill.revision}</ModalText>}
+        <ModalText theme={theme}>{skill.body}</ModalText>
+      </> : <ModalText theme={theme} muted>{t(skill.enabled ? "enabled" : "disabled")}</ModalText>}
+      {draft.restoredContent && <Comparison {...{ theme, t }}
+        before={<ModalText theme={theme}>{skill.body}</ModalText>}
+        after={<ModalText theme={theme}>{draft.restoredContent}</ModalText>} />}
+    </Field>)}
+  </>;
+}
+
+function TaskChangeContent({ draft, theme, t }: { draft: TaskChangeReview; theme: Theme; t: TextFor }) {
+  const { action, before, after } = draft;
+  type Snapshot = NonNullable<TaskChangeReview["after"]>;
+  function fields(task: Snapshot) {
+    const status = { active: t("active"), paused: t("paused"), completed: t("finished") } as Record<string, string>;
+    return [
+      { label: "reviewScheduleName", value: task.name ?? t("reviewUnnamedSchedule") },
+      { label: "taskPrompt", value: task.prompt },
+      { label: "reviewCadence", value: task.everyMs === undefined ? task.cron || "—" :
+        t("reviewInterval", { seconds: task.everyMs / 1000 }) },
+      { label: "reviewTimezone", value: task.timezone },
+      { label: "scheduleAgent", value: task.agent ? [task.agent.provider, task.agent.model ?? t("agentDefault"),
+        task.agent.thinkingOptionId].filter(Boolean).join(" / ") : t("reviewCurrentAgent") },
+      { label: "reviewPermissionMode", value: task.agent?.modeId ?? t("agentDefault") },
+      { label: "reviewScheduleStatus", value: status[task.status] ?? task.status },
+    ] as const;
+  }
+  const shown = after ?? before;
+  if (!shown) return null;
+  const prior = before && fields(before);
+  return <>
+    {fields(shown).map(({ label, value }, index) => {
+      const from = prior?.[index].value;
+      const text = <ModalText theme={theme}>{value}</ModalText>;
+      return <Field key={label} theme={theme} label={t(label)}>
+        {from !== undefined && from !== value ? <Comparison {...{ theme, t }}
+          before={<ModalText theme={theme}>{from}</ModalText>} after={text} /> : text}
+      </Field>;
+    })}
+    {(action === "create" || action === "edit" || action === "resume" || action === "run") &&
+      <ModalText theme={theme} muted size="caption">{t(shown.agent ? "scheduleUnattended" : "reviewChatPermissions")}</ModalText>}
   </>;
 }
 
@@ -87,13 +143,12 @@ export function ReviewPanel({ draft, theme, t, error, changed, loading, pending,
   pending: "confirm" | "discard" | null;
   onClose(): void; onResolve(op: "confirm" | "discard"): void; onRetry(): void;
 }) {
-  const { fontSize, inset } = useUiMetrics();
-  const title = draft ? t(titles[draft.kind]) : t("reviewOpen");
-  const creating = draft && (draft.kind === "bot.create" || draft.kind === "skill.create");
+  const { fontFamily, fontSize, inset } = useUiMetrics();
+  const labels = draft && reviewLabels(draft);
   return <>
     <View style={{ paddingHorizontal: inset, paddingTop: 20, paddingBottom: 12 }}>
-      <Text accessibilityRole="header" style={{ fontSize: Math.max(10, fontSize - 1),
-        fontWeight: "500", color: theme.colors.foregroundMuted }}>{title}</Text>
+      <Text accessibilityRole="header" style={{ fontFamily, fontSize: Math.max(10, fontSize - 1),
+        fontWeight: "500", color: theme.colors.foregroundMuted }}>{t(labels?.title ?? "reviewOpen")}</Text>
     </View>
     <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled"
       contentContainerStyle={{ paddingHorizontal: inset, paddingBottom: 4, gap: 20 }}>
@@ -106,6 +161,8 @@ export function ReviewPanel({ draft, theme, t, error, changed, loading, pending,
       </>}
       {draft?.kind === "bot.edit" && <BotChanges {...{ draft, theme, t }} />}
       {draft && "skill" in draft && <SkillContent {...{ draft, theme, t }} />}
+      {draft?.kind === "skill.manage" && <SkillManagement {...{ draft, theme, t }} />}
+      {draft?.kind === "task.change" && <TaskChangeContent {...{ draft, theme, t }} />}
     </ScrollView>
     <View style={{ paddingHorizontal: inset, paddingTop: 8, paddingBottom: 16 }}>
       {changed && <ModalText theme={theme} muted>{t("reviewRecheck")}</ModalText>}
@@ -113,7 +170,7 @@ export function ReviewPanel({ draft, theme, t, error, changed, loading, pending,
       <ActionBar leading={draft && <Button theme={theme} label={t("reviewDiscard")} quiet
         disabled={pending !== null} busy={pending === "discard"} onPress={() => onResolve("discard")} />}>
         <Button theme={theme} quiet label={t("reviewLater")} disabled={pending !== null} onPress={onClose} />
-        {draft ? <Button theme={theme} label={t(creating ? "reviewConfirmCreate" : "reviewConfirmEdit")} primary
+        {labels ? <Button theme={theme} label={t(labels.confirm)} primary danger={labels.confirm === "remove"}
           disabled={pending !== null} busy={pending === "confirm"} onPress={() => onResolve("confirm")} />
           : error && <Button theme={theme} label={t("retry")} primary onPress={onRetry} />}
       </ActionBar>

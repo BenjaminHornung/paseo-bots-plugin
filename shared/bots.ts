@@ -29,14 +29,13 @@ const skill = z.object({
 });
 const taskAgent = z.object({ provider: id, model: id.optional(), modeId: id.optional(), thinkingOptionId: id.optional() });
 export type TaskAgent = z.infer<typeof taskAgent>;
-export const unattendedModes = ["full-access", "bypassPermissions"] as const;
 export const scheduledResult = z.object({
   name: z.string().nullable(), text: z.string(), state: z.enum(["completed", "failed", "permission"]),
 });
 export const SCHEDULE_RESULT_KIND = "bot-schedule-result";
 const task = z.object({
   id, name: z.string().nullable(), prompt: z.string(), cron: z.string(),
-  timezone: z.string(), status: z.string(), nextRunAt: z.string().nullable(), agent: taskAgent.optional(),
+  timezone: z.string(), everyMs: z.number().optional(), status: z.string(), nextRunAt: z.string().nullable(), agent: taskAgent.optional(),
 });
 export const skillAction = z.discriminatedUnion("action", [
   z.object({ action: z.literal("list") }),
@@ -85,14 +84,35 @@ export const assistantChanges = defineSubscription({
   name: "assistant-changes", input: z.object({}),
   event: z.object({ changed: z.literal(true), target: changeTarget }),
 });
+const reviewedTask = task.omit({ id: true, nextRunAt: true });
+const skillManagementReview = z.object({
+  kind: z.literal("skill.manage"),
+  action: z.enum(["enable", "disable", "restore", "delete", "import"]),
+  owner: name,
+  skills: z.array(skill),
+  restoredContent: z.string().optional(),
+});
+const taskChangeReview = z.object({
+  kind: z.literal("task.change"),
+  action: z.enum(["create", "edit", "pause", "resume", "run", "delete"]),
+  targetId: id.optional(),
+  before: reviewedTask.optional(),
+  after: reviewedTask.optional(),
+});
+export type SkillManagementReview = z.infer<typeof skillManagementReview>;
+export type TaskChangeReview = z.infer<typeof taskChangeReview>;
+export type TaskChange = Exclude<z.infer<typeof taskAction>, { action: "list" }>;
+export type SkillManagementChange = Extract<z.infer<typeof skillAction>, { action: "toggle" | "delete" | "restore" | "import" }>;
+
 const reviewDraft = z.object({ id }).and(z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("bot.create"), after: profileResult }),
   z.object({ kind: z.literal("bot.edit"), before: profileResult, after: profileResult }),
   z.object({ kind: z.literal("skill.create"), skill: skillId, owner: name, after: z.string() }),
   z.object({ kind: z.literal("skill.edit"), skill: skillId, owner: name, before: z.string(), after: z.string() }),
+  skillManagementReview, taskChangeReview,
 ]));
 export const reviewRow = z.object({
-  id, name: z.string(), state: z.enum(["pending", "confirmed", "discarded", "replaced"]),
+  id, name: z.string(), state: z.enum(["pending", "confirmed", "queued", "discarded", "replaced"]),
 });
 export const REVIEW_KIND = "bot-change-review";
 export const reviewRpc = defineRpc({

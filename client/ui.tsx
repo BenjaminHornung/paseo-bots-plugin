@@ -4,31 +4,31 @@ import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
 import { ActivityIndicator, Pressable, Text, View, type PressableStateCallbackType } from "react-native";
 import type { Bot } from "../shared/bots";
 import type { AssistantData } from "./data";
-import { getUiFontSize, subscribeToUiFontSize } from "./web";
+import { getUiTypography, subscribeToUiTypography } from "./web";
 
 export type Theme = PluginHostProps["theme"];
 export const row = { flexDirection: "row" as const, gap: 8, alignItems: "center" as const };
 export const wrapRow = { ...row, flexWrap: "wrap" as const };
 
-const uiMetrics = createContext({ fontSize: 13, target: 44, inset: 16 });
+const uiMetrics = createContext<ReturnType<typeof getUiTypography> & { target: number; inset: number } | null>(null);
 
 export function UiMetrics({ compact, children }: { compact: boolean; children: ReactNode }) {
-  const fontSize = useSyncExternalStore(subscribeToUiFontSize, getUiFontSize, getUiFontSize);
-  const target = Math.max(compact ? 44 : 32, Math.ceil(fontSize * 1.4) + 12);
-  return <uiMetrics.Provider value={{ fontSize, target, inset: compact ? 16 : 24 }}>{children}</uiMetrics.Provider>;
+  const typography = useSyncExternalStore(subscribeToUiTypography, getUiTypography, getUiTypography);
+  const target = Math.max(compact ? 44 : 32, Math.ceil(typography.fontSize * 1.4) + 12);
+  return <uiMetrics.Provider value={{ ...typography, target, inset: compact ? 16 : 24 }}>{children}</uiMetrics.Provider>;
 }
 
 export function useUiMetrics() {
-  return useContext(uiMetrics);
+  return useContext(uiMetrics) ?? { ...getUiTypography(), target: 44, inset: 16 };
 }
 
 export function ModalText({ theme, children, muted, strong, size = "body" }: {
   theme: Theme; children: ReactNode; muted?: boolean; strong?: boolean; size?: "body" | "caption" | "title";
 }) {
-  const { fontSize } = useUiMetrics();
+  const { fontFamily, fontSize } = useUiMetrics();
   const sizePoints = size === "title" ? fontSize + 4 : size === "caption" ? Math.max(10, fontSize - 2) : fontSize;
   return <Text style={{ color: muted ? theme.colors.foregroundMuted : theme.colors.foreground,
-    fontSize: sizePoints, lineHeight: Math.ceil(sizePoints * 1.5), fontWeight: strong ? "600" : "400" }}>{children}</Text>;
+    fontFamily, fontSize: sizePoints, lineHeight: Math.ceil(sizePoints * 1.5), fontWeight: strong ? "600" : "400" }}>{children}</Text>;
 }
 
 export function ModalLoading({ theme, label }: { theme: Theme; label: string }) {
@@ -80,7 +80,7 @@ export function Button({ theme, label, onPress, icon, primary, danger, disabled,
   disabled?: boolean; iconOnly?: boolean; busy?: boolean; quiet?: boolean;
 }) {
   const { colors } = theme;
-  const { fontSize, target } = useUiMetrics();
+  const { fontFamily, fontSize, target } = useUiMetrics();
   const [focused, setFocused] = useState(false);
   const filled = primary && !danger;
   const tint = filled ? colors.accentForeground : danger && primary ? colors.statusDanger
@@ -96,7 +96,7 @@ export function Button({ theme, label, onPress, icon, primary, danger, disabled,
         opacity: disabled && !busy ? .5 : filled && (pressed || hovered) ? .86 : 1,
       })}>
       {busy ? <ActivityIndicator size={14} color={tint} /> : icon && <Icon name={icon} size={16} color={tint} />}
-      {!iconOnly && <Text style={{ color: tint, fontWeight: primary ? "600" : "500", fontSize }}>{label}</Text>}
+      {!iconOnly && <Text style={{ color: tint, fontWeight: primary ? "600" : "500", fontFamily, fontSize }}>{label}</Text>}
     </Pressable>
   );
 }
@@ -127,7 +127,7 @@ export function Field({ theme, label, placeholder, value, onChangeText, multilin
   theme: Theme; label: string; value: string; onChangeText(value: string): void;
   placeholder?: string; multiline?: boolean; code?: boolean; maxLength?: number;
 }) {
-  const { fontSize, target } = useUiMetrics();
+  const { fontFamily, fontSize, target } = useUiMetrics();
   return (
     <View style={{ gap: 8 }}>
       <ModalText theme={theme} strong size="caption">{label}</ModalText>
@@ -138,7 +138,7 @@ export function Field({ theme, label, placeholder, value, onChangeText, multilin
           borderColor: theme.colors.border, borderWidth: 1, borderRadius: 8,
           minHeight: multiline ? Math.max(96, Math.ceil(fontSize * 6)) : Math.max(target, 36),
           paddingHorizontal: 12, paddingVertical: 8, color: theme.colors.foreground, backgroundColor: theme.colors.surface0,
-          fontSize, lineHeight: Math.ceil(fontSize * 1.5),
+          fontFamily, fontSize, lineHeight: Math.ceil(fontSize * 1.5),
         }} />
     </View>
   );
@@ -149,6 +149,6 @@ export function Muted({ theme, children }: { theme: Theme; children: ReactNode }
 }
 
 export function Status({ theme, text }: { theme: Theme; text?: string }) {
-  const { fontSize } = useUiMetrics();
-  return text ? <Text accessibilityRole="alert" style={{ color: theme.colors.statusDanger, fontSize }}>{text}</Text> : null;
+  const { fontFamily, fontSize } = useUiMetrics();
+  return text ? <Text accessibilityRole="alert" style={{ color: theme.colors.statusDanger, fontFamily, fontSize }}>{text}</Text> : null;
 }

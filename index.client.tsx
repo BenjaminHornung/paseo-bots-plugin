@@ -5,6 +5,7 @@ import { AssistantSidebar } from "./client/sidebar";
 import { messages } from "./client/strings";
 import { ModalText, UiMetrics } from "./client/ui";
 import { installReviews } from "./client/reviews";
+import { ApprovalSettings } from "./client/approval-settings";
 import { Markdown } from "@getpaseo/plugin/client/ui";
 import { View } from "react-native";
 import type { z } from "zod";
@@ -40,6 +41,9 @@ export default function contribute(client: PluginClientContext) {
   }
 
   const removeSidebar = client.addSidebarHeaderItem({ id: "assistants", title: messages.message("assistants"), Component: Sidebar });
+  const removeSettings = client.addSettingsScreen({
+    id: "approvals", title: messages.message("approvals"), icon: "ClipboardCheck", Component: ApprovalSettings,
+  });
   const removeNavigation = client.addScreen({ id: "open-chat", title: messages.message("assistants"), Component: OpenChat });
   const removeResult = client.addTimelineRenderer({
     kind: SCHEDULE_RESULT_KIND, version: 1, schema: scheduledResult, Component: ScheduledResult,
@@ -47,5 +51,5 @@ export default function contribute(client: PluginClientContext) {
   const removeReview = client.addTimelineRenderer({
     kind: REVIEW_KIND, version: 1, schema: reviewRow, Component: reviews.Timeline,
   });
-  return () => { reviews.dispose(); removeReview(); removeSidebar(); removeNavigation(); removeResult(); queryClient.clear(); };
+  return () => { reviews.dispose(); removeReview(); removeSidebar(); removeSettings(); removeNavigation(); removeResult(); queryClient.clear(); };
 }

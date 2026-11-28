@@ -22,9 +22,11 @@ export function useAssistantChanges() {
 export function assistantErrorKey(code: string) {
   switch (code) {
     case "ASSISTANT_BUSY": return "assistantBusy";
-    case "CODEX_UNAVAILABLE": return "codexUnavailable";
+    case "BOT_AGENT_UNAVAILABLE": return "botAgentUnavailable";
     case "SKILL_USER_OWNED": return "userSkill";
     case "MEMORY_CONFLICT": return "stale";
+    case "REVIEW_NO_CHANGES": return "reviewNoChanges";
+    case "TASK_CADENCE_UNSUPPORTED": return "reviewInvalidTiming";
     case "PRIMARY_ASSISTANT": return "protected";
     case "SKILL_EXISTS": return "duplicate";
     case "INVALID_SKILL_SOURCE":
@@ -32,6 +34,7 @@ export function assistantErrorKey(code: string) {
     case "AMBIGUOUS_SKILL_SOURCE":
     case "INVALID_SKILL_RESOURCE": return "sourceError";
     case "TASK_AGENT_UNAVAILABLE": return "scheduleAgentUnavailable";
+    case "TASK_UNATTENDED_UNAVAILABLE": return "scheduleUnattendedUnavailable";
   }
   if (code.startsWith("SCHEDULE_HOST_")) return "taskUnavailable";
   return code.endsWith("_NOT_FOUND") ? "stale" : "failed";

@@ -1,0 +1,12 @@
+import { defineSettings } from "@getpaseo/plugin";
+import { z } from "zod";
+
+export const approvalSettings = defineSettings({
+  id: "approvals",
+  scope: "host",
+  version: 1,
+  schema: z.object({
+    approveSkillChanges: z.boolean().default(false),
+    approveTaskChanges: z.boolean().default(true),
+  }),
+});

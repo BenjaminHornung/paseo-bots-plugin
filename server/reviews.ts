@@ -1,14 +1,20 @@
 import { randomUUID } from "node:crypto";
-import type { Profile, ReviewDraft } from "../shared/bots";
+import type { Profile, ReviewDraft, SkillManagementReview, TaskChangeReview } from "../shared/bots";
 import { createSerialQueue } from "./serial-queue.ts";
 import { createSkills } from "./skills.ts";
 import { newProfile, type createStore } from "./store.ts";
 
 type SkillInput = { id: string; description: string; body: string };
+type ManagedReview = {
+  preview: SkillManagementReview | TaskChangeReview;
+  revision?: string;
+  apply(): Promise<void>;
+};
 export type ReviewInput = { replace?: string } & (
   | { kind: "bot.create"; profile: Pick<Profile, "name"> & Partial<Profile> }
   | { kind: "bot.edit"; targetId: string; profile: Partial<Profile> }
   | { kind: "skill.create" | "skill.edit"; skill: SkillInput }
+  | { kind: "skill.manage" | "task.change"; target: string; prepare(): Promise<ManagedReview> }
 );
 
 function profileOf({ name, role, portrait, color }: Profile): Profile {
@@ -16,11 +22,18 @@ function profileOf({ name, role, portrait, color }: Profile): Profile {
 }
 
 export function reviewName(draft: ReviewDraft) {
-  return "skill" in draft ? draft.skill : draft.after.name;
+  if ("skill" in draft) return draft.skill;
+  if (draft.kind === "skill.manage") return draft.skills.map(({ id }) => id).join(", ");
+  if (draft.kind === "task.change") {
+    const schedule = draft.after ?? draft.before;
+    return schedule?.name ?? schedule?.cron ?? draft.targetId ?? "";
+  }
+  return draft.after.name;
 }
 
 export function createReviews(store: ReturnType<typeof createStore>, root: string) {
-  const pending = new Map<string, { botId: string; agentId: string; input: ReviewInput; draft: ReviewDraft }>();
+  const pending = new Map<string, { botId: string; agentId: string; input: ReviewInput; draft: ReviewDraft; managed?: ManagedReview }>();
+  const discarded = new Map<string, { botId: string; agentId: string; draft: ReviewDraft }>();
   const serialize = createSerialQueue();
 
   function get(botId: string, agentId: string, id: string) {
@@ -29,7 +42,7 @@ export function createReviews(store: ReturnType<typeof createStore>, root: strin
     return entry;
   }
 
-  async function prepare(botId: string, agentId: string, input: ReviewInput): Promise<ReviewDraft> {
+  async function prepare(botId: string, agentId: string, input: ReviewInput, managed?: ManagedReview): Promise<ReviewDraft> {
     const id = randomUUID();
     let draft: ReviewDraft;
     switch (input.kind) {
@@ -53,8 +66,13 @@ export function createReviews(store: ReturnType<typeof createStore>, root: strin
           : { id, kind: input.kind, skill: input.skill.id, owner, before, after };
         break;
       }
+      case "skill.manage":
+      case "task.change":
+        managed ??= await input.prepare();
+        draft = { id, ...managed.preview };
+        break;
     }
-    pending.set(id, { botId, agentId, input, draft });
+    pending.set(id, { botId, agentId, input, draft, managed });
     return draft;
   }
 
@@ -62,14 +80,20 @@ export function createReviews(store: ReturnType<typeof createStore>, root: strin
     list: (botId: string, agentId: string) => Array.from(pending.values())
       .filter((entry) => entry.botId === botId && entry.agentId === agentId)
       .map(({ draft }) => draft),
+    listDiscarded: (botId: string, agentId: string) => Array.from(discarded.values())
+      .filter((entry) => entry.botId === botId && entry.agentId === agentId)
+      .map(({ draft }) => draft),
     clearAgent: (agentId: string) => serialize(async () => {
-      for (const [id, entry] of pending) {
-        if (entry.agentId === agentId) pending.delete(id);
+      for (const entries of [pending, discarded]) {
+        for (const [id, entry] of entries) {
+          if (entry.agentId === agentId) entries.delete(id);
+        }
       }
     }),
     propose: (botId: string, agentId: string, input: ReviewInput) => serialize(async () => {
       const replaced = input.replace ? get(botId, agentId, input.replace).input : undefined;
       if (replaced && (replaced.kind !== input.kind ||
+        ("target" in replaced && "target" in input && replaced.target !== input.target) ||
         ("targetId" in replaced && "targetId" in input && replaced.targetId !== input.targetId) ||
         ("skill" in replaced && "skill" in input && input.kind === "skill.edit" && replaced.skill.id !== input.skill.id))) {
         throw new Error("REVIEW_NOT_FOUND");
@@ -79,8 +103,17 @@ export function createReviews(store: ReturnType<typeof createStore>, root: strin
       return draft;
     }),
     resolve: (botId: string, agentId: string, id: string, op: "confirm" | "discard") => serialize(async () => {
-      const { input, draft } = get(botId, agentId, id);
+      const { input, draft, managed } = get(botId, agentId, id);
       if (op === "confirm") {
+        if (managed && "prepare" in input) {
+          const current = await input.prepare();
+          if (current.revision !== managed.revision || JSON.stringify(current.preview) !== JSON.stringify(managed.preview)) {
+            const replacement = await prepare(botId, agentId, input, current);
+            pending.delete(id);
+            return { draft, replacement };
+          }
+          await current.apply();
+        }
         try {
           if (draft.kind === "bot.create") await store.create(draft.after);
           else if (draft.kind === "bot.edit" && input.kind === "bot.edit") {
@@ -104,6 +137,9 @@ export function createReviews(store: ReturnType<typeof createStore>, root: strin
           pending.delete(id);
           return { draft, replacement };
         }
+      }
+      if (op === "discard" && draft.kind !== "bot.create" && draft.kind !== "bot.edit") {
+        discarded.set(id, { botId, agentId, draft });
       }
       pending.delete(id);
       return { draft, targetId: input.kind === "bot.edit" ? input.targetId : undefined };

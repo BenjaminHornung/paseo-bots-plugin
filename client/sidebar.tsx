@@ -87,7 +87,7 @@ function NavigationRow({ theme, label, active, icon, onPress, settingsLabel, onS
   settingsLabel: string; onSettings(): void; touchLayout: boolean;
 }) {
   const [hovered, setHovered] = useState(false);
-  const { fontSize, target } = useUiMetrics();
+  const { fontFamily, fontSize, target } = useUiMetrics();
   const backgroundColor = active || hovered ? theme.colors.surface1 : "transparent";
   return <View onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}
     style={{ ...row, gap: 0, borderRadius: 9, marginHorizontal: 8, paddingRight: 4, backgroundColor }}>
@@ -97,7 +97,7 @@ function NavigationRow({ theme, label, active, icon, onPress, settingsLabel, onS
         backgroundColor: pressed ? theme.colors.surface2 : "transparent",
       })}>
       {icon(backgroundColor === "transparent" ? theme.colors.surface0 : backgroundColor)}
-      <Text numberOfLines={1} style={{ flex: 1, color: theme.colors.foreground, fontSize,
+      <Text numberOfLines={1} style={{ flex: 1, color: theme.colors.foreground, fontFamily, fontSize,
         fontWeight: active ? "600" : "400" }}>{label}</Text>
     </Pressable>
     <SidebarAction {...{ theme }} label={settingsLabel} icon="Settings2" onPress={onSettings}
@@ -122,7 +122,7 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
   const data = useAssistantData();
   const live = useAssistantChanges();
   const { t } = data;
-  const { fontSize, target, inset } = useUiMetrics();
+  const { fontFamily, fontSize, target, inset } = useUiMetrics();
   const [focusedComposer] = useComposers({ focused: true });
   const activeBotId = focusedComposer?.agent.metadata[BOT_METADATA_KEY];
   const latestOpen = useRef(0);
@@ -146,7 +146,7 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
     <View style={{ marginTop: 8, paddingTop: 4, paddingBottom: 8, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
       <View style={{ ...row, justifyContent: "space-between", marginHorizontal: 8,
         minHeight: Math.max(36, target), paddingLeft: 8, paddingRight: 4, marginBottom: 4 }}>
-        <Text style={{ flex: 1, color: theme.colors.foregroundMuted, fontSize: Math.round(fontSize * 12 / 14), fontWeight: "400" }}>{t("assistants")}</Text>
+        <Text style={{ flex: 1, color: theme.colors.foregroundMuted, fontFamily, fontSize: Math.round(fontSize * 12 / 14), fontWeight: "400" }}>{t("assistants")}</Text>
         <SidebarAction {...{ theme }} label={t("add")} icon="Plus" onPress={() => setSettings({ title: t("add") })} />
       </View>
       {(botList.isError || data.error) && <View style={{ paddingHorizontal: 16, gap: 8, paddingBottom: 8, alignItems: "flex-start" }}>
@@ -188,7 +188,7 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
           <View style={{ width: 30, alignItems: "center" }}>
             <Icon name={expanded ? "ChevronUp" : "ChevronDown"} size={14} color={theme.colors.foregroundMuted} />
           </View>
-          <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize }}>{toggleLabel}</Text>
+          <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontFamily, fontSize }}>{toggleLabel}</Text>
         </Pressable>
       )}
     </View>

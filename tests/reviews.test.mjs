@@ -105,3 +105,49 @@ test("retiring a chat clears only its pending drafts", async (t) => {
   await assert.rejects(reviews.resolve("primary", "agent-one", old.id, "confirm"), /REVIEW_NOT_FOUND/);
   assert.deepEqual(reviews.list("primary", "agent-two"), [current]);
 });
+
+test("a managed draft requires renewed confirmation when its execution configuration changes", async (t) => {
+  const { reviews } = await fixture(t);
+  let prompt = "Summarize blockers.";
+  let executions = 0;
+  const draft = await reviews.propose("primary", "agent-one", {
+    kind: "task.change",
+    target: "run:job",
+    prepare: async () => ({
+      preview: { kind: "task.change", action: "run", targetId: "job",
+        before: { status: "active", prompt, name: "Weekly", cron: "0 9 * * 1", timezone: "UTC" } },
+      apply: async () => { executions++; },
+    }),
+  });
+  prompt = "Summarize blockers and decisions.";
+  const { replacement } = await reviews.resolve("primary", "agent-one", draft.id, "confirm");
+  assert.equal(replacement.before.prompt, prompt);
+  assert.equal(executions, 0);
+  await reviews.resolve("primary", "agent-one", replacement.id, "confirm");
+  await assert.rejects(reviews.resolve("primary", "agent-one", replacement.id, "confirm"), /REVIEW_NOT_FOUND/);
+  assert.equal(executions, 1);
+});
+
+test("a failed change keeps the pending draft available for retry", async (t) => {
+  const { reviews } = await fixture(t);
+  let available = false;
+  let applied = false;
+  const draft = await reviews.propose("primary", "agent-one", {
+    kind: "task.change",
+    target: "save:",
+    prepare: async () => ({
+      preview: { kind: "task.change", action: "create",
+        after: { status: "active", prompt: "Review decisions.", name: "Weekly", cron: "0 9 * * 1", timezone: "UTC" } },
+      apply: async () => {
+        if (!available) throw new Error("TASK_OPERATION_FAILED");
+        applied = true;
+      },
+    }),
+  });
+  await assert.rejects(reviews.resolve("primary", "agent-one", draft.id, "confirm"), /TASK_OPERATION_FAILED/);
+  assert.deepEqual(reviews.list("primary", "agent-one").map(({ id }) => id), [draft.id]);
+  available = true;
+  await reviews.resolve("primary", "agent-one", draft.id, "confirm");
+  assert.equal(applied, true);
+  assert.deepEqual(reviews.list("primary", "agent-one"), []);
+});

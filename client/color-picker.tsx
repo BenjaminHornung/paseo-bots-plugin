@@ -13,7 +13,7 @@ export function ColorPicker({ theme, color, onChange, labels }: {
   theme: Theme; color: string; onChange(color: string): void;
   labels: { field: string; hue: string; hex: string };
 }) {
-  const { fontSize, target } = useUiMetrics();
+  const { fontFamily, fontSize, target } = useUiMetrics();
   const [hsv, setHsv] = useState(() => toHsv(color));
   const [hex, setHex] = useState(color);
   const [fieldWidth, setFieldWidth] = useState(0);
@@ -77,7 +77,7 @@ export function ColorPicker({ theme, color, onChange, labels }: {
         }}
         style={{ width: Math.max(88, fontSize * 6), height: target, textAlign: "center", color: colors.foreground,
           backgroundColor: colors.surface0, borderWidth: 1, borderColor: colors.border,
-          borderRadius: 8, fontSize, fontVariant: ["tabular-nums"] }} />
+          borderRadius: 8, fontFamily, fontSize, fontVariant: ["tabular-nums"] }} />
     </View>
   </View>;
 }

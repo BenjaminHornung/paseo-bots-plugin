@@ -5,8 +5,10 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createPaseoApi } from "@getpaseo/client";
 import { createHostClient } from "@getpaseo/client/node";
+import { unattendedMode } from "../shared/task-permissions.ts";
 
-const { listen, home } = JSON.parse(execFileSync("paseo", ["daemon", "status", "--json"], { encoding: "utf8" }));
+const hostArgs = process.env.PASEO_SMOKE_HOME ? ["--home", process.env.PASEO_SMOKE_HOME] : [];
+const { listen, home } = JSON.parse(execFileSync("paseo", [...hostArgs, "daemon", "status", "--json"], { encoding: "utf8" }));
 const client = createHostClient(listen, {
   clientId: randomUUID(), clientType: "cli", reconnect: { enabled: false },
   localCredential: async () => (await readFile(join(home, "local-credential"), "utf8")).trim(),
@@ -59,6 +61,9 @@ try {
   console.log("PASS 原生 Agent 创建及重复打开");
 
   if (process.argv.includes("--conversation")) {
+    const approvals = await client.invokePluginRpc("personal-assistants", "settings.approvals.read", {});
+    assert.equal(approvals.status, "ready");
+    const { approveSkillChanges, approveTaskChanges } = approvals.values;
     const handle = createPaseoApi(client).agents.ref(agent.id);
     const childName = tag + "_CHILD";
     const jobName = tag + "_CHAT_TASK";
@@ -92,11 +97,15 @@ try {
       const { drafts } = await review({ ...scope, op: "list" });
       const botDraft = drafts.find((draft) => draft.kind === "bot.create" && draft.after.name === childName);
       const skillDraft = drafts.find((draft) => draft.kind === "skill.create" && draft.skill === "conversation-proof");
-      assert.ok(botDraft && skillDraft, "chat tools should propose both drafts");
+      const taskDraft = drafts.find((draft) => draft.kind === "task.change" && draft.action === "create" && draft.after.name === jobName);
+      assert.ok(botDraft);
+      assert.equal(Boolean(skillDraft), approveSkillChanges);
+      assert.equal(Boolean(taskDraft), approveTaskChanges);
+      assert.equal((await rpc({ op: "tasks", id: bot.id, change: { action: "list" } })).tasks.some((item) => item.name === jobName), !approveTaskChanges);
       assert.equal(botDraft.after.color.toUpperCase(), "#7FB8E4");
       assert.ok(!(await rpc({ op: "list" })).bots.some((item) => item.name === childName));
-      assert.ok(!(await rpc({ op: "skills", id: bot.id, change: { action: "list" } })).skills.some((item) => item.id === "conversation-proof"));
-      for (const draft of [botDraft, skillDraft]) {
+      assert.equal((await rpc({ op: "skills", id: bot.id, change: { action: "list" } })).skills.some((item) => item.id === "conversation-proof"), !approveSkillChanges);
+      for (const draft of [botDraft, skillDraft, taskDraft].filter(Boolean)) {
         assert.equal((await review({ ...scope, op: "confirm", id: draft.id })).error, undefined);
       }
     } finally {
@@ -109,37 +118,46 @@ try {
     const chatTask = (await rpc({ op: "tasks", id: bot.id, change: { action: "list" } })).tasks.find((item) => item.name === jobName);
     assert.ok(chatTask);
     assert.equal(chatTask.cron, "0 9 * * 1");
+    assert.equal(chatTask.timezone, "Asia/Shanghai");
     await rpc({ op: "tasks", id: bot.id, change: { action: "delete", id: chatTask.id } });
-    console.log("PASS 聊天发起 Bot 与 Skill 草稿，确认后创建，记忆及定时任务");
+    console.log("PASS 聊天中的 Skill 和定时任务按插件设置处理，Bot 草稿确认后创建");
 
     await runTools(
       "Only call bot_update and bot_skills. First call bot_update with targetId " + child.id +
       ' and profile.role "Lead with blockers." Then call bot_skills with change.action "edit", id "conversation-proof", ' +
-      'description "Save integration evidence", and body "Record the next decision." Both changes are user-confirmed drafts.',
+      'description "Save integration evidence", and body "Record the next decision."',
       /bot_(update|skills)/,
     );
     const scope = { botId: bot.id, agentId: agent.id };
     const { drafts } = await review({ ...scope, op: "list" });
     const botEdit = drafts.find((draft) => draft.kind === "bot.edit");
     const skillEdit = drafts.find((draft) => draft.kind === "skill.edit" && draft.skill === "conversation-proof");
-    assert.ok(botEdit && skillEdit);
+    assert.ok(botEdit);
+    assert.equal(Boolean(skillEdit), approveSkillChanges);
     assert.equal((await rpc({ op: "get", id: child.id })).bot.role, "Collect reports.");
-    assert.match(skillEdit.before, /Record verified results/);
-    assert.match(skillEdit.after, /Record the next decision/);
+    if (skillEdit) {
+      assert.match(skillEdit.before, /Record verified results/);
+      assert.match(skillEdit.after, /Record the next decision/);
+      assert.equal((await review({ ...scope, op: "discard", id: skillEdit.id })).error, undefined);
+    }
     assert.equal((await review({ ...scope, op: "confirm", id: botEdit.id })).error, undefined);
-    assert.equal((await review({ ...scope, op: "discard", id: skillEdit.id })).error, undefined);
     assert.equal((await rpc({ op: "get", id: child.id })).bot.role, "Lead with blockers.");
-    assert.match((await rpc({ op: "skills", id: bot.id, change: { action: "list" } })).skills[0].body, /Record verified results/);
-    console.log("PASS 聊天发起 Bot 与 Skill 编辑，确认更新 Bot，放弃 Skill 后保留原内容");
+    const skill = (await rpc({ op: "skills", id: bot.id, change: { action: "list" } })).skills.find((item) => item.id === "conversation-proof");
+    assert.match(skill.body, approveSkillChanges ? /Record verified results/ : /Record the next decision/);
+    console.log("PASS 聊天编辑 Bot 和 Skill，按插件设置验证提交或放弃");
   }
 
+  const verifyUnattended = process.argv.includes("--scheduled-permissions");
   const task = (await rpc({ op: "tasks", id: bot.id, change: { action: "save",
-    prompt: "Reply with " + tag + " only.", name: tag, cron: "27 4 * * 1", timezone: "Asia/Shanghai" } })).tasks[0];
+    prompt: verifyUnattended ? `Use the shell tool to execute printf '%s\\n' '${tag}' and reply with the output only.`
+      : "Reply with " + tag + " only.", name: tag, cron: "27 4 * * 1", timezone: "Asia/Shanghai" } })).tasks[0];
   assert.ok(task.id);
-  let native = (await client.scheduleInspect({ id: task.id })).schedule;
+  const native = (await client.scheduleInspect({ id: task.id })).schedule;
   assert.equal(native.target.type, "new-agent");
-  assert.equal(native.target.config.provider, "codex");
-  assert.equal(native.target.config.modeId, "full-access");
+  assert.equal(native.target.config.provider, snapshot.provider);
+  const { modes } = await paseo.providers.listModes(snapshot.provider, { cwd: native.target.config.cwd });
+  assert.ok(native.target.config.modeId);
+  assert.equal(native.target.config.modeId, unattendedMode(modes ?? [], native.target.config.modeId));
   assert.equal((await rpc({ op: "tasks", id: bot.id, change: { action: "pause", id: task.id } })).tasks[0].status, "paused");
   assert.equal((await rpc({ op: "tasks", id: bot.id, change: { action: "resume", id: task.id } })).tasks[0].status, "active");
   const update = await client.scheduleUpdate({ id: task.id, cadence: { type: "cron", expression: "28 4 * * 1", timezone: "Asia/Shanghai" } });
@@ -148,9 +166,25 @@ try {
   console.log("PASS 原生 Heartbeat 创建、启停与宿主修改同步");
 
   assert.equal((await rpc({ op: "open", id: bot.id })).agent.id, agent.id);
-  assert.equal((await client.scheduleInspect({ id: task.id })).schedule.target.config.modeId, "full-access");
+  assert.equal((await client.scheduleInspect({ id: task.id })).schedule.target.config.modeId, native.target.config.modeId);
 
-  if (process.argv.includes("--conversation")) {
+  if (verifyUnattended) {
+    assert.equal((await client.scheduleUpdate({ id: task.id, newAgentConfig: { modeId: null } })).error, null);
+    assert.equal((await client.scheduleInspect({ id: task.id })).schedule.target.config.modeId ?? null, null);
+    execFileSync("paseo", [...hostArgs, "plugin", "reload", "personal-assistants"], { encoding: "utf8" });
+    const deadline = Date.now() + 15_000;
+    let mode;
+    do {
+      mode = (await client.scheduleInspect({ id: task.id })).schedule.target.config.modeId;
+      if (mode === native.target.config.modeId) break;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    } while (Date.now() < deadline);
+    assert.equal(mode, native.target.config.modeId);
+    assert.equal((await paseo.agents.ref(agent.id).refresh())?.agent.currentModeId, snapshot.currentModeId);
+    console.log("PASS 插件重载后补齐已有任务的免审批模式，Bot 聊天权限保持原样");
+  }
+
+  if (verifyUnattended || process.argv.includes("--conversation")) {
     await rpc({ op: "tasks", id: bot.id, change: { action: "run", id: task.id } });
     const deadline = Date.now() + 90_000;
     while (Date.now() < deadline) {
@@ -158,6 +192,12 @@ try {
       const run = payload.runs?.find((item) => item.status === "succeeded");
       if (run) {
         assert.notEqual(run.agentId, agent.id);
+        if (verifyUnattended) {
+          const runnerTimeline = await client.fetchAgentTimeline(run.agentId, { direction: "tail", limit: 80 });
+          assert.ok(runnerTimeline.entries.some(({ item }) => item.type === "tool_call" && JSON.stringify(item).includes(tag)),
+            "The scheduled Agent must run the requested shell command");
+          assert.equal((await paseo.agents.ref(run.agentId).refresh())?.agent.currentModeId, native.target.config.modeId);
+        }
         const timeline = await client.fetchAgentTimeline(agent.id, { direction: "tail", limit: 20 });
         if (timeline.entries.some(({ item }) => item.type === "plugin" && item.kind === "bot-schedule-result" && item.data?.text?.includes(tag))) {
           console.log("PASS 独立 Agent 执行 Heartbeat 并将结果写回 Bot 聊天");

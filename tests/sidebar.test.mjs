@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { test } from "node:test";
 import * as query from "@tanstack/react-query";
+import * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
@@ -52,7 +53,7 @@ const stubs = {
     SidebarRow: () => { throw new Error("SidebarRow must render inside a sidebar item"); },
     SidebarSeparator: () => { throw new Error("SidebarSeparator must render inside a sidebar item"); },
   },
-  "react-native": { View: element("div"), Text: element("span"), ActivityIndicator: element("span"),
+  "react-native": { Platform: { OS: "web" }, View: element("div"), Text: element("span"), ActivityIndicator: element("span"),
     Animated: { View: element("div"), Value: class { interpolate() { return "0deg"; } } },
     Pressable: ({ onPress, ...props }) => {
     pressHandlers.set(props.accessibilityLabel, onPress);
@@ -86,8 +87,86 @@ test("registers the assistant list in the default sidebar", () => {
     }),
   });
   contribute(client);
-  assert.deepEqual(registered, [["addSidebarHeaderItem", "assistants"], ["addScreen", "open-chat"],
+  assert.deepEqual(registered, [["addSidebarHeaderItem", "assistants"], ["addSettingsScreen", "approvals"], ["addScreen", "open-chat"],
     ["addTimelineRenderer", "bot-schedule-result"], ["addTimelineRenderer", "bot-change-review"]]);
+});
+
+test("confirming a draft opens the oldest remaining draft in that chat", () => {
+  const path = resolve(import.meta.dirname, "../client/reviews");
+  modules.delete(path + ".tsx");
+  stubs.react = { ...React, useSyncExternalStore: (_, snapshot) => snapshot(), useEffect() {}, useRef: () => ({ current: null }) };
+  const { installReviews } = loadModule(path);
+  delete stubs.react;
+  modules.delete(path + ".tsx");
+
+  const agentId = opened.id;
+  const composer = {};
+  focusedComposers = [composer];
+  let update;
+  let pill;
+  let removed = false;
+  const reviews = installReviews({
+    subscribe(_, __, listener) {
+      update = listener;
+      return Object.assign(() => {}, { ready: Promise.resolve() });
+    },
+    addComposerPill({ button }) {
+      pill = button;
+      return { remove() { removed = true; } };
+    },
+    composers: () => [composer],
+  });
+  const scope = { agentId, botId: "bot", workspaceId: "workspace" };
+  const publish = (...draftIds) => update({ scopes: draftIds.length ? [{ ...scope, draftIds }] : [] });
+  const overlay = () => pill.icon({}).props.children[1];
+
+  try {
+    publish("first", "second", "third");
+    pill.behavior.onPress();
+    const current = overlay();
+    assert.equal(current.props.active.id, "third");
+    current.props.onConfirming?.(true);
+    publish("first", "second");
+    current.props.onResolved(undefined, [{ id: "first" }, { id: "second" }]);
+    assert.equal(overlay()?.props?.active.id, "first");
+    assert.equal(overlay().key, current.key, "advancing should keep the same dialog mounted");
+
+    const next = overlay();
+    next.props.onConfirming(true);
+    next.props.onResolved(undefined, [{ id: "second" }]);
+    publish("second");
+    assert.equal(overlay()?.props.active.id, "second");
+
+    const final = overlay();
+    final.props.onConfirming(true);
+    publish();
+    final.props.onResolved(undefined, []);
+    assert.ok(removed);
+    assert.ok(!overlay());
+  } finally {
+    reviews.dispose();
+    focusedComposers = [];
+  }
+});
+
+test("a font-size change in the current window notifies mounted plugin UI", (t) => {
+  const { getUiTypography, subscribeToUiTypography } = loadModule(resolve(import.meta.dirname, "../client/web"));
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  let size = 14;
+  Object.defineProperty(globalThis, "localStorage", { configurable: true,
+    value: { getItem: () => JSON.stringify({ uiBaseFontSize: size }) } });
+  const sizes = [];
+  const unsubscribe = subscribeToUiTypography(() => sizes.push(getUiTypography().fontSize));
+  try {
+    size = 20;
+    t.mock.timers.tick(250);
+    assert.deepEqual(sizes, [20]);
+  } finally {
+    unsubscribe();
+    if (original) Object.defineProperty(globalThis, "localStorage", original);
+    else delete globalThis.localStorage;
+  }
 });
 
 function renderSidebar(options = {}) {

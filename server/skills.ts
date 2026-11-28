@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { promisify } from "node:util";
 import { parseDocument } from "yaml";
-import type { Skill } from "../shared/bots";
+import type { Skill, SkillManagementChange, SkillManagementReview } from "../shared/bots";
 
 const exec = promisify(execFile);
 const validName = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -105,6 +105,13 @@ async function withSource<T>(source: string, protectedRoot: string | undefined, 
   }
 }
 
+function pickSkills<T extends { skill: Skill }>(items: T[], selected?: string[]) {
+  const picked = selected ? items.filter(({ skill }) => selected.includes(skill.id)) : items;
+  const ids = new Set(picked.map(({ skill }) => skill.id));
+  if (ids.size !== picked.length || (selected && ids.size !== new Set(selected).size)) throw new Error("AMBIGUOUS_SKILL_SOURCE");
+  return picked;
+}
+
 export function createSkills(workspace: string, protectedRoot?: string) {
   const activePath = join(workspace, ".agents", "skills");
   const inactivePath = join(dirname(workspace), "disabled-skills");
@@ -141,9 +148,9 @@ export function createSkills(workspace: string, protectedRoot?: string) {
     const canRestore = Boolean((await exists(join(backupPath, id + ".md")))?.isFile());
     return { ...origin, id, description, body, enabled, canRestore };
   }
-  async function list() {
+  async function list(includeDisabled = true) {
     const skills: Skill[] = [];
-    for (const directory of [activePath, inactivePath]) {
+    for (const directory of includeDisabled ? [activePath, inactivePath] : [activePath]) {
       if (!(await exists(directory))?.isDirectory()) continue;
       if (await realpath(directory) !== directory) throw new Error("INVALID_SKILL_SOURCE");
       for (const entry of await readdir(directory, { withFileTypes: true })) {
@@ -193,19 +200,27 @@ export function createSkills(workspace: string, protectedRoot?: string) {
     await writeFile(temp, result, { mode: 0o600, flag: "wx" });
     await rename(temp, file);
   }
-  return {
-    list,
-    commitWrite,
-    previewWrite: async (input: { id: string; description: string; body: string }, creating: boolean) => {
-      const { original, result } = await prepareWrite(input, "bot", creating);
-      return { before: original, after: result };
-    },
-    preview: (source: string) => withSource(source, protectedRoot, undefined, async (items) => items.map(({ skill }) => skill)),
-    import: (source: string, selected?: string[], revision?: string) => withSource(source, protectedRoot, revision, async (items) => {
-      const picked = selected ? items.filter(({ skill }) => selected.includes(skill.id)) : items;
-      const ids = new Set(picked.map(({ skill }) => skill.id));
-      if (ids.size !== picked.length || (selected && ids.size !== new Set(selected).size)) throw new Error("AMBIGUOUS_SKILL_SOURCE");
-      for (const id of ids) if (await locate(id)) throw new Error("SKILL_EXISTS");
+  async function inspectSkillChange(input: Exclude<SkillManagementChange, { action: "import" }>, owner: string) {
+    const path = await locate(input.id);
+    const skill = path && await readSkill(path, input.id, dirname(path) === activePath);
+    if (!path || !skill) throw new Error("SKILL_NOT_FOUND");
+    let restoredContent: string | undefined;
+    if (input.action === "restore") {
+      if (skill.source !== "bot") throw new Error("SKILL_USER_OWNED");
+      if (!skill.canRestore) throw new Error("SKILL_NO_HISTORY");
+      restoredContent = await readFile(join(backupPath, input.id + ".md"), "utf8");
+    }
+    if (input.action === "toggle" && input.enabled === skill.enabled) throw new Error("REVIEW_NO_CHANGES");
+    const preview: SkillManagementReview = {
+      kind: "skill.manage", owner, skills: [skill], restoredContent,
+      action: input.action === "toggle" ? input.enabled ? "enable" : "disable" : input.action,
+    };
+    return { preview, revision: await readFile(join(path, "SKILL.md"), "utf8") };
+  }
+  function importSkills(source: string, selected?: string[], revision?: string) {
+    return withSource(source, protectedRoot, revision, async (items) => {
+      const picked = pickSkills(items, selected);
+      for (const { skill } of picked) if (await locate(skill.id)) throw new Error("SKILL_EXISTS");
       await ensureDestination(activePath);
       const stage = await mkdtemp(join(dirname(workspace), "skill-import-"));
       const moved: string[] = [];
@@ -230,40 +245,75 @@ export function createSkills(workspace: string, protectedRoot?: string) {
       } finally {
         await rm(stage, { recursive: true, force: true });
       }
-      return list();
-    }),
+    });
+  }
+
+  async function restore(id: string, source: "bot" | "user") {
+    const path = await locate(id);
+    if (!path) throw new Error("SKILL_NOT_FOUND");
+    await ensureDestination(path);
+    const skill = await readSkill(path, id, dirname(path) === activePath);
+    if (source === "bot" && skill?.source !== "bot") throw new Error("SKILL_USER_OWNED");
+    if (!skill?.canRestore) throw new Error("SKILL_NO_HISTORY");
+    await rename(join(backupPath, id + ".md"), join(path, "SKILL.md"));
+  }
+
+  async function toggle(id: string, enabled: boolean) {
+    const path = await locate(id);
+    if (!path) throw new Error("SKILL_NOT_FOUND");
+    const directory = enabled ? activePath : inactivePath;
+    if (dirname(path) !== directory) {
+      await ensureDestination(directory);
+      await rename(path, join(directory, id));
+    }
+  }
+
+  async function remove(id: string) {
+    const path = await locate(id);
+    if (!path) throw new Error("SKILL_NOT_FOUND");
+    if (await realpath(path) !== path) throw new Error("INVALID_SKILL_SOURCE");
+    await rm(path, { recursive: true });
+    await rm(join(provenancePath, id + ".json"), { force: true });
+    await rm(join(backupPath, id + ".md"), { force: true });
+  }
+
+  return {
+    list,
+    available: async () => (await list(false)).map(({ id, description }) => ({ id, description })),
+    readEnabled: async (id: string) => {
+      const path = await locate(id);
+      const skill = path && dirname(path) === activePath ? await readSkill(path, id, true) : null;
+      if (!skill || !path) throw new Error("SKILL_NOT_FOUND");
+      return { id, description: skill.description, body: skill.body, path: join(path, "SKILL.md") };
+    },
+    commitWrite,
+    previewWrite: async (input: { id: string; description: string; body: string }, creating: boolean) => {
+      const { original, result } = await prepareWrite(input, "bot", creating);
+      return { before: original, after: result };
+    },
+    inspectSkillChange,
+    previewImport: (source: string, selected?: string[], revision?: string) =>
+      withSource(source, protectedRoot, revision, async (items) => {
+        const picked = pickSkills(items, selected);
+        for (const { skill } of picked) if (await locate(skill.id)) throw new Error("SKILL_EXISTS");
+        return picked.map(({ skill }) => skill);
+      }),
+    preview: (source: string) => withSource(source, protectedRoot, undefined, async (items) => items.map(({ skill }) => skill)),
     write: async (input: { id: string; description: string; body: string }, source: "bot" | "user", creating: boolean) => {
       await commitWrite(input, source, creating);
       return list();
     },
-    restore: async (id: string, source: "bot" | "user") => {
-      const path = await locate(id);
-      if (!path) throw new Error("SKILL_NOT_FOUND");
-      await ensureDestination(path);
-      const skill = await readSkill(path, id, dirname(path) === activePath);
-      if (source === "bot" && skill?.source !== "bot") throw new Error("SKILL_USER_OWNED");
-      if (!skill?.canRestore) throw new Error("SKILL_NO_HISTORY");
-      await rename(join(backupPath, id + ".md"), join(path, "SKILL.md"));
-      return list();
-    },
-    toggle: async (id: string, enabled: boolean) => {
-      const path = await locate(id);
-      if (!path) throw new Error("SKILL_NOT_FOUND");
-      const directory = enabled ? activePath : inactivePath;
-      if (dirname(path) !== directory) {
-        await ensureDestination(directory);
-        await rename(path, join(directory, id));
+    import: async (...args: Parameters<typeof importSkills>) => { await importSkills(...args); return list(); },
+    toggle: async (...args: Parameters<typeof toggle>) => { await toggle(...args); return list(); },
+    restore: async (...args: Parameters<typeof restore>) => { await restore(...args); return list(); },
+    remove: async (...args: Parameters<typeof remove>) => { await remove(...args); return list(); },
+    commitManagement: async (input: SkillManagementChange) => {
+      switch (input.action) {
+        case "import": return importSkills(input.source, input.selected, input.revision);
+        case "toggle": return toggle(input.id, input.enabled);
+        case "restore": return restore(input.id, "bot");
+        case "delete": return remove(input.id);
       }
-      return list();
-    },
-    remove: async (id: string) => {
-      const path = await locate(id);
-      if (!path) throw new Error("SKILL_NOT_FOUND");
-      if (await realpath(path) !== path) throw new Error("INVALID_SKILL_SOURCE");
-      await rm(path, { recursive: true });
-      await rm(join(provenancePath, id + ".json"), { force: true });
-      await rm(join(backupPath, id + ".md"), { force: true });
-      return list();
     },
   };
 }
