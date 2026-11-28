@@ -2,7 +2,7 @@ import { defineTranslations } from "@getpaseo/plugin/client";
 
 export const messages = defineTranslations({ resources: {
   en: {
-    assistants: "Personal assistants", add: "New assistant", main: "Main assistant", settings: "Assistant settings",
+    assistants: "Bot", add: "New bot", main: "Main bot", settings: "Bot settings",
     role: "Profile", memory: "Memory", skills: "Skills", tasks: "Schedules", name: "Name", instructions: "Role instructions",
     avatar: "Avatar", colors: "Color", customColor: "Custom color", save: "Save", cancel: "Cancel", edit: "Edit",
     remove: "Delete", create: "Create", newChat: "Start a new chat", history: "Chat history",
@@ -11,18 +11,18 @@ export const messages = defineTranslations({ resources: {
     memoryText: "Memory", memoryBot: "Bot", memoryUser: "You", skillName: "Name (e.g. weekly-report)",
     skillDescription: "Description", skillBody: "Instructions", import: "Import", importSource: "GitHub, skills.sh, or a folder path on this host",
     chooseSkill: "Select skills to import", preview: "Preview", enabled: "Enabled", disabled: "Disabled", paused: "Paused", active: "Active",
-    finished: "Finished", expired: "Expired", taskPrompt: "What should the assistant do?", taskName: "Name (optional)",
+    finished: "Finished", expired: "Expired", taskPrompt: "What should the bot do?", taskName: "Name (optional)",
     time: "Time (HH:MM)", weekday: "Repeat on", timezone: "Time zone", cadence: "Cron schedule",
     pause: "Pause", resume: "Resume", run: "Run now", sent: "Run requested",
-    removeBot: "Delete this assistant?", removeItem: "Delete this item?", newChatConfirm: "Start a new chat?",
+    removeBot: "Delete this bot?", removeItem: "Delete this item?", newChatConfirm: "Start a new chat?",
     incomplete: "Fill in the required fields.", invalidColor: "Use a hex color, such as #80B9E8.",
     invalidTime: "Use a 24-hour time, such as 09:00.", invalidSkill: "Use lowercase letters, numbers, and hyphens.",
-    failed: "The operation failed. Try again.", protected: "The main assistant cannot be deleted.",
+    failed: "The operation failed. Try again.", protected: "The main bot cannot be deleted.",
     duplicate: "This skill already exists.", userSkill: "This skill can be edited in settings.", restore: "Restore previous version", sourceError: "No valid skills found at this location.",
-    assistantBusy: "The assistant is still running. Try again when it finishes.", codexUnavailable: "Codex has no available model on this host.", taskUnavailable: "Paseo Schedules is unavailable on this host.", stale: "This item changed. Return to the list and reopen it.",
+    assistantBusy: "The bot is still running. Try again when it finishes.", codexUnavailable: "Codex has no available model on this host.", taskUnavailable: "Paseo Schedules is unavailable on this host.", stale: "This item changed. Return to the list and reopen it.",
     bean: "Bean", square: "Square", sprout: "Sprout", pebble: "Pebble",
     mint: "Mint", violet: "Violet", orange: "Orange", blue: "Blue", pink: "Pink",
-    botSource: "Created by assistant", userSource: "Created by you", localSource: "Imported from host",
+    botSource: "Created by bot", userSource: "Created by you", localSource: "Imported from host",
   },
   "zh-CN": {
     assistants: "个人助手", add: "新建助手", main: "主助手", settings: "助手设置",
