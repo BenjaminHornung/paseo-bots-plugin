@@ -33,7 +33,7 @@ function NavigationRow({ theme, label, active, icon, onPress, settingsLabel, onS
     style={{ ...row, gap: 0, borderRadius: 9, paddingRight: 12, backgroundColor: active ? theme.colors.surface2 : "transparent" }}>
     <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: active }}
       onPress={onPress} style={({ pressed }) => ({
-        ...row, flex: 1, minWidth: 0, minHeight: 44, borderRadius: 9, paddingHorizontal: 8,
+        ...row, flex: 1, minWidth: 0, minHeight: 44, borderRadius: 9, paddingLeft: 16, paddingRight: 8,
         backgroundColor: pressed ? theme.colors.surface2 : "transparent",
       })}>
       {icon}
@@ -65,7 +65,7 @@ export function AssistantSidebar({ theme, host, layout, openScreen, currentScree
       {botList.isPending && <Muted {...{ theme }}>{t("loading")}</Muted>}
       {botList.isError && <Button {...{ theme }} label={t("retry")} onPress={() => void botList.refetch()} />}
       {botList.data?.bots?.map((bot) => (
-        <NavigationRow key={bot.id} {...{ theme }} label={bot.name} icon={<Portrait bot={bot} size={30} />}
+        <NavigationRow key={bot.id} {...{ theme }} label={bot.name} icon={<Portrait bot={bot} size={16} />}
           active={currentScreen?.params.agentId === bot.agentId}
           onPress={() => {
             if (pending) return;
