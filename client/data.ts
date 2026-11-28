@@ -39,6 +39,7 @@ export function useAssistantData(live = false) {
     if (code === "PRIMARY_ASSISTANT") return t("protected");
     if (code === "SKILL_EXISTS") return t("duplicate");
     if (["INVALID_SKILL_SOURCE", "NO_SKILLS_FOUND", "AMBIGUOUS_SKILL_SOURCE", "INVALID_SKILL_RESOURCE"].includes(code)) return t("sourceError");
+    if (code === "TASK_AGENT_UNAVAILABLE") return t("scheduleAgentUnavailable");
     if (code.startsWith("SCHEDULE_HOST_")) return t("taskUnavailable");
     if (code.endsWith("_NOT_FOUND")) return t("stale");
     return t("failed");

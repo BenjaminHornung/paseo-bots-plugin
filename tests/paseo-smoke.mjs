@@ -103,7 +103,9 @@ try {
     prompt: "Reply with " + tag + " only.", name: tag, cron: "27 4 * * 1", timezone: "Asia/Shanghai" } })).tasks[0];
   assert.ok(task.id);
   let native = (await client.scheduleInspect({ id: task.id })).schedule;
-  assert.equal(native.target.agentId, agent.id);
+  assert.equal(native.target.type, "new-agent");
+  assert.equal(native.target.config.provider, "codex");
+  assert.equal(native.target.config.modeId, "full-access");
   assert.equal((await rpc({ op: "tasks", id: bot.id, change: { action: "pause", id: task.id } })).tasks[0].status, "paused");
   assert.equal((await rpc({ op: "tasks", id: bot.id, change: { action: "resume", id: task.id } })).tasks[0].status, "active");
   const update = await client.scheduleUpdate({ id: task.id, cadence: { type: "cron", expression: "28 4 * * 1", timezone: "Asia/Shanghai" } });
@@ -112,7 +114,7 @@ try {
   console.log("PASS 原生 Heartbeat 创建、启停与宿主修改同步");
 
   assert.equal((await rpc({ op: "open", id: bot.id })).agent.id, agent.id);
-  assert.equal((await client.scheduleInspect({ id: task.id })).schedule.target.agentId, agent.id);
+  assert.equal((await client.scheduleInspect({ id: task.id })).schedule.target.config.modeId, "full-access");
 
   if (process.argv.includes("--conversation")) {
     await rpc({ op: "tasks", id: bot.id, change: { action: "run", id: task.id } });
@@ -121,10 +123,12 @@ try {
       const payload = await client.scheduleLogs({ id: task.id });
       const run = payload.runs?.find((item) => item.status === "succeeded");
       if (run) {
+        assert.notEqual(run.agentId, agent.id);
         const timeline = await client.fetchAgentTimeline(agent.id, { direction: "tail", limit: 20 });
-        assert.ok(JSON.stringify(timeline).includes(tag), "native chat contains the scheduled message");
-        console.log("PASS Heartbeat 结果写回同一原生聊天");
-        break;
+        if (timeline.entries.some(({ item }) => item.type === "plugin" && item.kind === "bot-schedule-result" && item.data?.text?.includes(tag))) {
+          console.log("PASS 独立 Agent 执行 Heartbeat 并将结果写回 Bot 聊天");
+          break;
+        }
       }
       const failed = payload.runs?.find((item) => item.error);
       if (failed) throw new Error("Heartbeat failed: " + failed.error);

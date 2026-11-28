@@ -75,9 +75,9 @@ function loadModule(path) {
 test("registers the assistant list in the default sidebar", () => {
   const contribute = loadModule(resolve(import.meta.dirname, "../index.client")).default;
   const registered = [];
-  const client = new Proxy({}, { get: (_, name) => (contribution) => { registered.push([name, contribution.id]); } });
+  const client = new Proxy({}, { get: (_, name) => (contribution) => { registered.push([name, contribution.id ?? contribution.kind]); } });
   contribute(client);
-  assert.deepEqual(registered, [["addSidebarHeaderItem", "assistants"], ["addScreen", "open-chat"]]);
+  assert.deepEqual(registered, [["addSidebarHeaderItem", "assistants"], ["addScreen", "open-chat"], ["addTimelineRenderer", "bot-schedule-result"]]);
 });
 
 function renderSidebar(options = {}) {
