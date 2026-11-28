@@ -1,0 +1,9 @@
+{
+  "id": "personal-assistants",
+  "requirements": {
+    "paseo": ">=0.17.5 <0.18.0"
+  },
+  "name": "Paseo Bots",
+  "description": "Create personal bots in your Paseo sidebar with native chat, independent memory, private Skills, and recurring tasks.",
+  "icon": "assets/icon.png"
+}
