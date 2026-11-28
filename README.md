@@ -10,7 +10,7 @@ Personal bots in the default Paseo sidebar, with native chat, independent memory
 - Start with Ally, the built-in bot. Rename it, give it a role, and choose an avatar and color. Create more bots from the sidebar or ask a bot to create one for you.
 - Ask a bot to remember or forget something. Review and edit its long-term memory in settings.
 - Save reusable workflows as private Skills. Create them in chat, edit them in settings, or import them from public GitHub repositories, skills.sh, or an absolute folder path on the Paseo host.
-- Ask a bot to run a task on a schedule. Paseo Heartbeats appear in the native Schedules view and post results back to the bot's chat. The host must be online when the task runs.
+- Ask a bot to run a task on a schedule. Choose the Agent, model, permissions, and recurrence in Bot settings. New Paseo Heartbeats run an independent Agent and post results back to the bot's chat. The host must be online when the task runs.
 - On desktop, hover over a bot or focus its settings button to edit it. On phones and narrow layouts, the settings button is always visible. The interface follows the current Paseo theme and supports English and Simplified Chinese.
 
 Try asking Ally:

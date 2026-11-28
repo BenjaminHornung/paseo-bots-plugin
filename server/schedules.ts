@@ -1,11 +1,11 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { createHostClient } from "@getpaseo/client/node";
 import type { z } from "zod";
-import type { Task, taskAction } from "../shared/bots";
+import type { Task, TaskAgent, taskAction } from "../shared/bots";
 
 type Client = ReturnType<typeof createHostClient>;
 type Schedule = NonNullable<Awaited<ReturnType<Client["scheduleInspect"]>>["schedule"]>;
@@ -74,19 +74,32 @@ function checked<T extends { error?: string | null }>(result: T) {
   return result;
 }
 
-function belongsTo(schedule: Pick<Schedule, "target">, agentId: string) {
-  return schedule.target.type === "agent" && schedule.target.agentId === agentId;
+export type TaskOwner = {
+  agentIds: readonly string[];
+  directory?: string;
+  scheduleIds?: string[];
+  setSchedule?(id: string, owned: boolean): Promise<unknown>;
+};
+
+function belongsTo({ id, target }: Pick<Schedule, "id" | "target">, owner: TaskOwner) {
+  if (target.type === "agent") return owner.agentIds.includes(target.agentId);
+  return target.config.cwd === owner.directory && owner.scheduleIds?.includes(id) === true;
 }
 
-async function ownedTask(client: Daemon, agentId: string, id: string) {
+async function ownedTask(client: Daemon, owner: TaskOwner, id: string) {
   const record = (await client.scheduleInspect({ id })).schedule;
-  if (!record || !belongsTo(record, agentId)) throw new Error("TASK_NOT_FOUND");
+  if (!record || !belongsTo(record, owner)) throw new Error("TASK_NOT_FOUND");
   return record;
 }
 
-async function listOwned(client: Daemon, agentIds: readonly string[]) {
+async function listOwned(client: Daemon, owner: TaskOwner) {
   const { schedules } = checked(await client.scheduleList());
-  return schedules.filter(({ target }) => target.type === "agent" && agentIds.includes(target.agentId));
+  return schedules.filter((schedule) => belongsTo(schedule, owner));
+}
+
+function selectAgent({ provider, model, modeId, thinkingOptionId }: TaskAgent): TaskAgent {
+  return { provider, ...(model ? { model } : {}), ...(modeId ? { modeId } : {}),
+    ...(thinkingOptionId ? { thinkingOptionId } : {}) };
 }
 
 function task(record: ScheduleSummary): Task {
@@ -96,19 +109,59 @@ function task(record: ScheduleSummary): Task {
     cron: cadence.type === "cron" ? cadence.expression : "",
     timezone: cadence.type === "cron" ? cadence.timezone ?? "UTC" : "UTC",
     nextRunAt: record.nextRunAt ?? null,
+    ...(record.target.type === "new-agent" ? { agent: selectAgent(record.target.config) } : {}),
   };
 }
 
-export async function editTask(client: Daemon, agentId: string, input: z.infer<typeof taskAction>) {
-  if (input.action !== "list" && input.id) await ownedTask(client, agentId, input.id);
-  switch (input.action) {
-    case "save": {
-      const cadence = { type: "cron" as const, expression: input.cron, timezone: input.timezone };
-      const fields = { name: input.name ?? null, prompt: input.prompt, cadence };
-      checked(input.id ? await client.scheduleUpdate({ id: input.id, ...fields })
-        : await client.scheduleCreate({ ...fields, target: { type: "agent", agentId } }));
-      break;
+type SaveTask = Extract<z.infer<typeof taskAction>, { action: "save" }>;
+
+async function saveTask(client: Daemon, owner: TaskOwner, input: SaveTask, previous?: Schedule) {
+  const fields = { name: input.name ?? null, prompt: input.prompt,
+    cadence: { type: "cron" as const, expression: input.cron, timezone: input.timezone } };
+  if (previous && (previous.target.type === "new-agent" || !input.agent)) {
+    const config = input.agent;
+    checked(await client.scheduleUpdate({
+      id: previous.id, ...fields,
+      newAgentConfig: config ? { provider: config.provider, model: config.model ?? null,
+        modeId: config.modeId ?? null, thinkingOptionId: config.thinkingOptionId ?? null } : undefined,
+    }));
+    return;
+  }
+  if (previous?.status === "completed") throw new Error("TASK_OPERATION_FAILED");
+  if (!input.agent || !owner.directory || !owner.scheduleIds || !owner.setSchedule) throw new Error("TASK_AGENT_UNAVAILABLE");
+  const cwd = owner.directory;
+  await mkdir(cwd, { recursive: true, mode: 0o700 });
+  const wasActive = previous?.status === "active";
+  if (previous && wasActive) checked(await client.schedulePause({ id: previous.id }));
+  let replacement: ScheduleSummary | null | undefined;
+  try {
+    replacement = checked(await client.scheduleCreate({
+      ...fields,
+      target: { type: "new-agent", config: { ...input.agent, cwd, title: input.name, archiveOnFinish: true } },
+      ...(previous?.expiresAt ? { expiresAt: previous.expiresAt } : {}),
+      ...(previous?.maxRuns ? { maxRuns: Math.max(1, previous.maxRuns - previous.runs.length) } : {}),
+    })).schedule;
+    if (!replacement) throw new Error("TASK_OPERATION_FAILED");
+    await owner.setSchedule(replacement.id, true);
+    owner.scheduleIds.push(replacement.id);
+    if (previous) {
+      if (!wasActive) checked(await client.schedulePause({ id: replacement.id }));
+      checked(await client.scheduleDelete({ id: previous.id }));
     }
+  } catch (error) {
+    if (replacement) {
+      await client.scheduleDelete({ id: replacement.id }).catch(() => {});
+      await owner.setSchedule(replacement.id, false).catch(() => {});
+    }
+    if (previous && wasActive) await client.scheduleResume({ id: previous.id }).catch(() => {});
+    throw error;
+  }
+}
+
+export async function editTask(client: Daemon, owner: TaskOwner, input: z.infer<typeof taskAction>) {
+  const previous = input.action !== "list" && input.id ? await ownedTask(client, owner, input.id) : undefined;
+  switch (input.action) {
+    case "save": await saveTask(client, owner, input, previous); break;
     case "pause": checked(await client.schedulePause({ id: input.id })); break;
     case "resume": checked(await client.scheduleResume({ id: input.id })); break;
     case "run": {
@@ -117,19 +170,23 @@ export async function editTask(client: Daemon, agentId: string, input: z.infer<t
       if (latest?.status === "failed") throw new Error("TASK_OPERATION_FAILED", { cause: latest.error });
       break;
     }
-    case "delete": checked(await client.scheduleDelete({ id: input.id })); break;
+    case "delete":
+      checked(await client.scheduleDelete({ id: input.id }));
+      if (previous?.target.type === "new-agent") await owner.setSchedule?.(input.id, false);
+      break;
   }
-  return (await listOwned(client, [agentId])).map(task);
+  return (await listOwned(client, owner)).map(task);
 }
 
-export async function removeTasks(client: Daemon, agentIds: readonly string[]) {
-  for (const schedule of await listOwned(client, agentIds)) checked(await client.scheduleDelete({ id: schedule.id }));
+export async function removeTasks(client: Daemon, owner: TaskOwner) {
+  for (const schedule of await listOwned(client, owner)) checked(await client.scheduleDelete({ id: schedule.id }));
 }
 
 export async function moveTasks(client: Daemon, from: string, to: string, bind: () => Promise<void>) {
-  const candidates = (await listOwned(client, [from])).filter((item) => item.status === "active" || item.status === "paused");
+  const owner = { agentIds: [from] };
+  const candidates = (await listOwned(client, owner)).filter((item) => item.status === "active" || item.status === "paused");
   const previous = (await Promise.all(candidates.map(async ({ id }) => checked(await client.scheduleInspect({ id })).schedule)))
-    .filter((item): item is Schedule => Boolean(item && belongsTo(item, from) && (item.status === "active" || item.status === "paused")));
+    .filter((item): item is Schedule => Boolean(item && belongsTo(item, owner) && (item.status === "active" || item.status === "paused")));
   const replacements: { id: string; active: boolean }[] = [];
   const paused: string[] = [];
   try {

@@ -24,9 +24,16 @@ const skill = z.object({
   source: z.enum(["bot", "user", "local", "github", "skills.sh"]),
   url: z.string().optional(), revision: z.string().optional(), canRestore: z.boolean().optional(),
 });
+const taskAgent = z.object({ provider: id, model: id.optional(), modeId: id.optional(), thinkingOptionId: id.optional() });
+export type TaskAgent = z.infer<typeof taskAgent>;
+export const unattendedModes = ["full-access", "bypassPermissions"] as const;
+export const scheduledResult = z.object({
+  name: z.string().nullable(), text: z.string(), state: z.enum(["completed", "failed", "permission"]),
+});
+export const SCHEDULE_RESULT_KIND = "bot-schedule-result";
 const task = z.object({
   id, name: z.string().nullable(), prompt: z.string(), cron: z.string(),
-  timezone: z.string(), status: z.string(), nextRunAt: z.string().nullable(),
+  timezone: z.string(), status: z.string(), nextRunAt: z.string().nullable(), agent: taskAgent.optional(),
 });
 export const skillAction = z.discriminatedUnion("action", [
   z.object({ action: z.literal("list") }),
@@ -42,7 +49,7 @@ export const memoryAction = z.object({ id: id.optional(), text: content.optional
 export const taskAction = z.discriminatedUnion("action", [
   z.object({ action: z.literal("list") }),
   z.object({ action: z.literal("save"), id: id.optional(), name: name.optional(), prompt: content,
-    cron: z.string().trim().regex(/^\S+(?: +\S+){4}$/).max(100), timezone: z.string().trim().min(1).max(100) }),
+    cron: z.string().trim().regex(/^\S+(?: +\S+){4}$/).max(100), timezone: z.string().trim().min(1).max(100), agent: taskAgent.optional() }),
   z.object({ action: z.literal("pause"), id }),
   z.object({ action: z.literal("resume"), id }),
   z.object({ action: z.literal("run"), id }),

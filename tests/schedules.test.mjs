@@ -18,9 +18,9 @@ test("edits the same native heartbeat and rejects tasks from another assistant",
     },
   };
   const input = { action: "save", id: "own", name: "周报", prompt: "Summarize", cron: "30 9 * * 1", timezone: "Asia/Shanghai" };
-  assert.equal((await editTask(daemon, "a", input))[0].id, "own");
+  assert.equal((await editTask(daemon, { agentIds: ["a"] }, input))[0].id, "own");
   assert.equal(records[0].prompt, "Summarize");
-  await assert.rejects(editTask(daemon, "a", { ...input, id: "other" }), /TASK_NOT_FOUND/);
+  await assert.rejects(editTask(daemon, { agentIds: ["a"] }, { ...input, id: "other" }), /TASK_NOT_FOUND/);
   assert.equal(records[1].prompt, "Other");
 });
 
@@ -31,7 +31,7 @@ test("reports failure when the daemon accepted a run request but the heartbeat f
     scheduleInspect: async () => ({ schedule }),
     scheduleRunOnce: async () => ({ schedule: { ...schedule, runs: [{ status: "failed", error: "Agent busy" }] }, error: null }),
   };
-  await assert.rejects(editTask(daemon, "a", { action: "run", id: "id" }), /TASK_OPERATION_FAILED/);
+  await assert.rejects(editTask(daemon, { agentIds: ["a"] }, { action: "run", id: "id" }), /TASK_OPERATION_FAILED/);
 });
 
 test("lists owned schedules from one summary request", async () => {
@@ -42,7 +42,34 @@ test("lists owned schedules from one summary request", async () => {
     scheduleList: async () => ({ schedules: [schedule, { ...schedule, id: "other", target: { type: "agent", agentId: "b" } }] }),
     scheduleInspect: async () => assert.fail("list must not fetch individual schedule details"),
   };
-  assert.deepEqual(await editTask(daemon, "a", { action: "list" }), [{
+  assert.deepEqual(await editTask(daemon, { agentIds: ["a"] }, { action: "list" }), [{
     id: "own", name: "Weekly", prompt: "Summarize", cron: "0 9 * * 1", timezone: "UTC", status: "active", nextRunAt: null,
   }]);
+});
+
+test("creates a native independent runner with the selected permissions", async (t) => {
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { editTask } = await import("../server/schedules.ts");
+  const directory = await mkdtemp(join(tmpdir(), "paseo-scheduled-bot-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const schedules = [];
+  const daemon = {
+    scheduleCreate: async (input) => {
+      assert.equal(input.target.type, "new-agent");
+      assert.equal(input.target.config.cwd, directory);
+      assert.equal(input.target.config.modeId, "full-access");
+      assert.equal(input.target.config.archiveOnFinish, true);
+      const schedule = { ...input, id: "new", status: "active" };
+      schedules.push(schedule);
+      return { schedule };
+    },
+    scheduleList: async () => ({ schedules }),
+  };
+  const agent = { provider: "codex", model: "test", modeId: "full-access" };
+  const input = { action: "save", prompt: "Summarize", cron: "0 9 * * 1", timezone: "UTC", agent };
+  const owner = { agentIds: ["bot-chat"], directory, scheduleIds: [], setSchedule: async () => {} };
+  assert.deepEqual((await editTask(daemon, owner, input))[0].agent, agent);
+  assert.deepEqual(await editTask(daemon, { agentIds: [], directory, scheduleIds: [] }, { action: "list" }), []);
 });

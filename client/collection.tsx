@@ -1,24 +1,24 @@
 import { useMemo, useState } from "react";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
-import { SettingsCard, SettingsRow, SettingsSwitch } from "@getpaseo/plugin/client/ui";
+import { SettingsCard, SettingsRow, SettingsSelect, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import { Pressable, View } from "react-native";
 import type { Memory, Skill, Task } from "../shared/bots";
 import type { AssistantData, AssistantResult } from "./data";
+import { useScheduleAgent } from "./schedule-agent";
+import { parseTiming, repeatOptions, toCron, type Repeat, type ScheduleTiming } from "./schedule-timing";
 import { ActionBar, Button, Field, ModalLoading, ModalState, ModalText, Muted, Status, wrapRow, useUiMetrics, type Theme } from "./ui";
 
 type Props = { theme: Theme; id: string; data: AssistantData };
 type Tab = "memory" | "skills" | "tasks";
 type Entry = Memory | Skill | Task;
 
+const monthDates = Array.from({ length: 31 }, (_, index) => String(index + 1));
+
 function weekdayNames(locale: string) {
   const formatter = new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: "UTC" });
   return Array.from({ length: 7 }, (_, day) => formatter.format(Date.UTC(2024, 0, 7 + day)));
 }
 
-function parseWeekly(cron: string) {
-  const match = /^(\d{1,2}) (\d{1,2}) \* \* ([0-6])$/.exec(cron);
-  return match ? { time: match[2].padStart(2, "0") + ":" + match[1].padStart(2, "0"), day: Number(match[3]) } : null;
-}
 function displayDate(value: string, locale: string, timeZone?: string) {
   try {
     return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone }).format(new Date(value));
@@ -62,11 +62,16 @@ export function Collection({ theme, id, data, locale, tab, details }: Props & {
     if ("enabled" in item) return { title: item.id, hint: [item.description,
       item.source === "bot" ? t("botSource") : item.source === "user" ? t("userSource")
         : item.source === "local" ? t("localSource") : item.source, item.enabled ? t("enabled") : t("disabled")].filter(Boolean).join(" · ") };
-    const weekly = parseWeekly(item.cron);
-    const time = weekly ? days[weekly.day] + " " + weekly.time : item.cron;
+    const timing = parseTiming(item.cron);
+    const cadence = timing.repeat === "customCron" ? timing.expression : [
+      t(timing.repeat),
+      timing.repeat === "repeatWeekly" ? timing.days.map((day) => days[day]).join(", ")
+        : timing.repeat === "repeatMonthly" ? timing.days.join(", ") : "",
+      timing.time,
+    ].filter(Boolean).join(" · ");
     const status = item.status === "active" || item.status === "paused" || item.status === "completed"
       ? t(item.status === "completed" ? "finished" : item.status) : item.status;
-    return { title: item.name || item.prompt, hint: [time, status,
+    return { title: item.name || item.prompt, hint: [cadence, status,
       item.nextRunAt && displayDate(item.nextRunAt, locale, item.timezone)].filter(Boolean).join(" · ") };
   }
 
@@ -208,23 +213,37 @@ function ImportSkills({ theme, id, data, onClose }: Props & { onClose(): void })
 }
 
 function TaskEditor({ theme, id, data, item, days, onClose, onRun }: Props & { item?: Task; days: string[]; onClose(): void; onRun(): void }) {
-  const cadence = item ? parseWeekly(item.cron) : null;
-  const weekly = !item || cadence !== null;
+  const initial = parseTiming(item?.cron ?? "0 9 * * 1");
   const [prompt, setPrompt] = useState(item?.prompt ?? "");
   const [name, setName] = useState(item?.name ?? "");
-  const [cron, setCron] = useState(item?.cron ?? "");
-  const [time, setTime] = useState(cadence?.time ?? "09:00");
-  const [day, setDay] = useState(cadence?.day ?? 1);
+  const [repeat, setRepeat] = useState<Repeat>(initial.repeat);
+  const [expression, setExpression] = useState(initial.repeat === "customCron" ? initial.expression : "");
+  const [time, setTime] = useState(initial.repeat === "customCron" ? "09:00" : initial.time);
+  const [weekdays, setWeekdays] = useState(initial.repeat === "repeatWeekly" ? initial.days : [1]);
+  const [dates, setDates] = useState(initial.repeat === "repeatMonthly" ? initial.days : [1]);
   const [deleting, setDeleting] = useState(false);
+  const legacy = Boolean(item && !item.agent);
+  const [independent, setIndependent] = useState(!legacy);
+  const { configuration, fields: agentFields } = useScheduleAgent(item?.agent, independent, data, theme);
   const { t, change, pending } = data;
   const { target } = useUiMetrics();
   const timezone = item?.timezone ?? (Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+  const monthly = repeat === "repeatMonthly";
+  const showDays = monthly || repeat === "repeatWeekly";
+  const selectedDays = monthly ? dates : weekdays;
+  const setSelectedDays = monthly ? setDates : setWeekdays;
+  const timing: ScheduleTiming = repeat === "customCron" ? { repeat, expression }
+    : repeat === "repeatWeekly" || repeat === "repeatMonthly" ? { repeat, time, days: selectedDays }
+    : { repeat, time };
+  const cron = toCron(timing);
+
   async function save() {
-    if (!prompt.trim() || (!weekly && !cron.trim())) return data.setError(t("incomplete"));
-    if (weekly && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return data.setError(t("invalidTime"));
-    const [hour, minutes] = time.split(":").map(Number);
+    if (!prompt.trim()) return data.setError(t("incomplete"));
+    if (independent && !configuration) return data.setError(t("scheduleAgentUnavailable"));
+    if (!cron) return data.setError(t(repeat === "customCron" ? "invalidCron"
+      : showDays && !selectedDays.length ? "selectScheduleDay" : "invalidTime"));
     const result = await change({ op: "tasks", id, change: { action: "save", id: item?.id, name: name.trim() || undefined,
-      prompt, cron: weekly ? minutes + " " + hour + " * * " + day : cron, timezone } });
+      prompt, cron, timezone, agent: configuration } });
     if (result) onClose();
   }
   async function action(action: "delete" | "pause" | "resume" | "run") {
@@ -237,18 +256,43 @@ function TaskEditor({ theme, id, data, item, days, onClose, onRun }: Props & { i
   return <View style={{ gap: 8 }}>
     <Field {...{ theme }} label={t("taskPrompt")} placeholder={t("taskPromptPlaceholder")} value={prompt} onChangeText={setPrompt} multiline maxLength={32_000} />
     <Field {...{ theme }} label={t("taskName")} placeholder={t("taskNamePlaceholder")} value={name} onChangeText={setName} maxLength={80} />
-    {weekly ? <>
-      <Muted {...{ theme }}>{t("weekday")}</Muted>
-      <View style={{ ...wrapRow, gap: 4 }}>{days.map((name, index) => <Pressable key={index} accessibilityRole="button"
-        accessibilityState={{ selected: day === index }} onPress={() => setDay(index)}
-        style={{ minHeight: target, minWidth: target, flexGrow: 1, paddingHorizontal: 6, borderRadius: 8, alignItems: "center", justifyContent: "center",
-          borderWidth: 1, borderColor: day === index ? theme.colors.accent : theme.colors.border,
-          backgroundColor: day === index ? theme.colors.surface1 : "transparent" }}>
-        <ModalText theme={theme} strong={day === index}>{name}</ModalText>
-      </Pressable>)}</View>
-      <Field {...{ theme }} label={t("time")} value={time} onChangeText={setTime} code maxLength={5} />
-    </> : <Field {...{ theme }} label={t("cadence")} value={cron} onChangeText={setCron} code maxLength={100} />}
+    <SettingsCard>
+      <SettingsSelect label={t("repeat")} value={repeat} disabled={pending}
+        options={repeatOptions.map((value) => ({ value, label: t(value) }))}
+        onValueChange={(value) => {
+          if (value === "customCron" && !expression) setExpression(cron ?? "");
+          data.setError("");
+          setRepeat(value);
+        }} />
+    </SettingsCard>
+    {showDays && <View style={{ gap: 8 }}>
+      <ModalText theme={theme} strong>{t(monthly ? "monthDates" : "weekday")}</ModalText>
+      <View style={{ ...wrapRow, gap: 4 }}>{(monthly ? monthDates : days).map((label, index) => {
+        const day = monthly ? index + 1 : index;
+        const selected = selectedDays.includes(day);
+        return <Pressable key={day} accessibilityRole="checkbox" aria-checked={selected} disabled={pending}
+          onPress={() => {
+            data.setError("");
+            setSelectedDays((list) => list.includes(day) ? list.filter((value) => value !== day) : [...list, day]);
+          }}
+          style={{ minHeight: target, minWidth: target, flexGrow: monthly ? 0 : 1, paddingHorizontal: 6, borderRadius: 8,
+            alignItems: "center", justifyContent: "center", borderWidth: 1,
+            borderColor: selected ? theme.colors.accent : theme.colors.border,
+            backgroundColor: selected ? theme.colors.surface1 : "transparent" }}>
+          <ModalText theme={theme} strong={selected}>{label}</ModalText>
+        </Pressable>;
+      })}</View>
+      {monthly && dates.some((date) => date > 28) && <Muted theme={theme}>{t("missingMonthDates")}</Muted>}
+    </View>}
+    {repeat === "customCron"
+      ? <Field {...{ theme }} label={t("cadence")} placeholder="0 9 * * 1-5" value={expression} onChangeText={setExpression} code maxLength={100} />
+      : <Field {...{ theme }} label={t("time")} placeholder="09:00" value={time} onChangeText={setTime} code maxLength={5} />}
     <Muted {...{ theme }}>{timezone}</Muted>
+    {legacy && <SettingsCard>
+      <SettingsSwitch label={t("scheduleIndependent")} hint={t("scheduleConvertHint")}
+        value={independent} onValueChange={setIndependent} disabled={pending || item?.status === "completed"} />
+    </SettingsCard>}
+    {agentFields}
     {item && item.status !== "completed" && <View style={wrapRow}>
       <Button {...{ theme }} label={t(item.status === "paused" ? "resume" : "pause")} disabled={pending}
         onPress={() => void action(item.status === "paused" ? "resume" : "pause")} />

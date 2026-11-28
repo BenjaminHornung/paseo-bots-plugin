@@ -11,6 +11,7 @@ export type Assistant = Profile & {
   primary: boolean;
   agentId: string | null;
   history: string[];
+  scheduleIds?: string[];
   memories: Memory[];
   unread?: Bot["unread"];
 };
@@ -81,6 +82,13 @@ export function createStore(root: string) {
       }
       bot.agentId = agentId;
       return bot;
+    }),
+    setSchedule: (id: string, scheduleId: string, owned: boolean) => mutate((bots) => {
+      const bot = find(bots, id);
+      const ids = bot.scheduleIds ?? [];
+      if (ids.includes(scheduleId) === owned) return false;
+      bot.scheduleIds = owned ? [...ids, scheduleId] : ids.filter((value) => value !== scheduleId);
+      return true;
     }),
     recordResult: (id: string, agentId: string, failed: boolean) => mutate((bots) => {
       const bot = bots.find((item) => item.id === id);
