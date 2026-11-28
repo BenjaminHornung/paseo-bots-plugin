@@ -20,6 +20,12 @@ Try asking Ally:
 - “Save this workflow as one of your Skills.”
 - “Every Monday at 09:00, summarize last week's work and send it here.”
 
+## Screenshots
+
+![Paseo sidebar and Launch Desk chat](assets/screenshots/sidebar-and-chat.png)
+
+Launch Desk settings: [Profile](assets/screenshots/bot-profile.png), [Memory](assets/screenshots/bot-memory.png), [Skills](assets/screenshots/bot-skills.png), and [Schedules](assets/screenshots/bot-schedules.png).
+
 ## Local development
 
 Use Node.js 22 and a Paseo host running version 0.17.5 or later in the 0.17 series. From the repository root on that host:

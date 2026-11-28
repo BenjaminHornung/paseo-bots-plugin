@@ -1,4 +1,4 @@
-import { useLayoutEffect } from "react";
+import { useEffect } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { PluginClientContext, PluginScreenProps, PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { AssistantSidebar } from "./client/sidebar";
@@ -6,7 +6,7 @@ import { messages } from "./client/strings";
 
 function OpenChat({ navigation, params }: PluginScreenProps) {
   // Paseo 0.17 exposes native Agent navigation to screens, but not to sidebar items.
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (params.agentId && params.serverId) {
       navigation?.openAgent({ agentId: params.agentId, serverId: params.serverId });
     }
