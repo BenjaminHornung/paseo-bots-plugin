@@ -3,22 +3,25 @@ import { z } from "zod";
 
 export const BOT_METADATA_KEY = "personal-assistants.bot-id";
 
-export const portrait = z.enum(["bean", "square", "sprout", "pebble"]);
+const portrait = z.enum(["bean", "square", "sprout", "pebble"]);
 const botId = z.string().regex(/^(?:primary|[0-9a-f-]{36})$/);
 const id = z.string().min(1).max(160);
 const name = z.string().trim().min(1).max(80);
 const content = z.string().trim().min(1).max(32_000);
 const role = z.string().trim().max(16_000);
-const color = z.string().regex(/^#[0-9a-f]{6}$/i);
+const color = z.string().regex(/^#[0-9A-Fa-f]{6}$/);
 export const profile = z.object({ name, role: role.optional(), portrait: portrait.optional(), color: color.optional() });
 const profileResult = z.object({ name, role, portrait, color });
-export const agentRef = z.object({ kind: z.literal("agent"), id, key: z.string(), hostId: id });
+export type Profile = z.infer<typeof profileResult>;
+const agentRef = z.object({ kind: z.literal("agent"), id, key: z.string(), hostId: id });
 const memory = z.object({ id, text: z.string(), source: z.enum(["bot", "user"]), updated: z.string(), revision: z.number().int().positive() });
 const bot = profileResult.extend({ id: botId, primary: z.boolean(), agentId: id.nullable(),
   unread: z.object({ id, failed: z.boolean() }).optional(),
   running: z.boolean().optional(),
 });
-const skillId = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(64);
+export const skillId = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(64);
+const skillDraft = z.object({ id: skillId, description: z.string().trim().min(1).max(1024), body: content, replace: id.optional() });
+export const botEdit = z.object({ targetId: botId.optional(), profile: profile.partial(), replace: id.optional() });
 const skill = z.object({
   id: skillId, description: z.string(), body: z.string(), enabled: z.boolean(),
   source: z.enum(["bot", "user", "local", "github", "skills.sh"]),
@@ -37,8 +40,8 @@ const task = z.object({
 });
 export const skillAction = z.discriminatedUnion("action", [
   z.object({ action: z.literal("list") }),
-  z.object({ action: z.literal("create"), id: skillId, description: z.string().trim().min(1).max(1024), body: content }),
-  z.object({ action: z.literal("edit"), id: skillId, description: z.string().trim().min(1).max(1024), body: content }),
+  skillDraft.extend({ action: z.literal("create") }),
+  skillDraft.extend({ action: z.literal("edit") }),
   z.object({ action: z.literal("toggle"), id: skillId, enabled: z.boolean() }),
   z.object({ action: z.literal("delete"), id: skillId }),
   z.object({ action: z.literal("restore"), id: skillId }),
@@ -80,8 +83,42 @@ const changeTarget = z.union([z.literal("list"),
 export type ChangeTarget = z.infer<typeof changeTarget>;
 export const assistantChanges = defineSubscription({
   name: "assistant-changes", input: z.object({}),
-  event: z.object({ changed: z.boolean(), target: changeTarget.optional() }),
+  event: z.object({ changed: z.literal(true), target: changeTarget }),
 });
+const reviewDraft = z.object({ id }).and(z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("bot.create"), after: profileResult }),
+  z.object({ kind: z.literal("bot.edit"), before: profileResult, after: profileResult }),
+  z.object({ kind: z.literal("skill.create"), skill: skillId, owner: name, after: z.string() }),
+  z.object({ kind: z.literal("skill.edit"), skill: skillId, owner: name, before: z.string(), after: z.string() }),
+]));
+export const reviewRow = z.object({
+  id, name: z.string(), state: z.enum(["pending", "confirmed", "discarded", "replaced"]),
+});
+export const REVIEW_KIND = "bot-change-review";
+export const reviewRpc = defineRpc({
+  name: "assistant-reviews",
+  input: z.object({ botId, agentId: id }).and(z.discriminatedUnion("op", [
+    z.object({ op: z.literal("list") }),
+    z.object({ op: z.literal("confirm"), id }),
+    z.object({ op: z.literal("discard"), id }),
+  ])),
+  output: z.object({
+    drafts: z.array(reviewDraft),
+    replacementId: id.optional(),
+    error: z.string().optional(),
+  }),
+});
+const reviewScope = z.object({ botId, agentId: id, workspaceId: id, draftIds: z.array(id) });
+export const reviewChanges = defineSubscription({
+  name: "assistant-review-changes", input: z.object({}),
+  event: z.object({
+    scopes: z.array(reviewScope),
+    proposed: z.object({ agentId: id, id, replace: id.optional(), conflict: z.boolean().optional() }).optional(),
+  }),
+});
+export type ReviewScope = z.infer<typeof reviewScope>;
+export type ReviewDraft = z.infer<typeof reviewDraft>;
+export type ReviewRow = z.infer<typeof reviewRow>;
 export type Bot = z.infer<typeof bot>;
 export type Memory = z.infer<typeof memory>;
 export type Skill = z.infer<typeof skill>;

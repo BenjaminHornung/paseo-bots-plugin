@@ -154,8 +154,52 @@ export function createSkills(workspace: string, protectedRoot?: string) {
     }
     return skills.sort((a, b) => a.id.localeCompare(b.id));
   }
+  async function prepareWrite(input: { id: string; description: string; body: string }, source: "bot" | "user", creating: boolean) {
+    const existing = await locate(input.id);
+    if (creating && existing) throw new Error("SKILL_EXISTS");
+    if (!creating && !existing) throw new Error("SKILL_NOT_FOUND");
+    const path = existing ?? join(activePath, input.id);
+    const before = existing ? await readSkill(path, input.id, dirname(path) === activePath) : null;
+    if (before && source === "bot" && before.source !== "bot") throw new Error("SKILL_USER_OWNED");
+    const file = join(path, "SKILL.md");
+    const original = before ? await readFile(file, "utf8") : "";
+    const { document } = metadata(original);
+    document.set("name", input.id);
+    document.set("description", input.description.replace(/\s+/g, " "));
+    return { path, file, before, original, result: `---\n${document.toString()}---\n\n${input.body}\n` };
+  }
+  async function commitWrite(input: { id: string; description: string; body: string }, source: "bot" | "user", creating: boolean, expected?: string) {
+    const { path, file, before, original, result } = await prepareWrite(input, source, creating);
+    if (expected !== undefined && original !== expected) throw new Error("REVIEW_CONFLICT");
+    if (creating) {
+      await ensureDestination(activePath);
+      const stage = await mkdtemp(join(activePath, ".skill-"));
+      try {
+        await writeFile(join(stage, "SKILL.md"), result, { mode: 0o600 });
+        await saveSource(input.id, { source });
+        await rename(stage, path);
+      } finally {
+        await rm(stage, { recursive: true, force: true });
+      }
+      return;
+    }
+    await ensureDestination(path);
+    const temp = join(path, ".SKILL.md.tmp");
+    if (before) {
+      await ensureDestination(backupPath);
+      await writeFile(join(backupPath, input.id + ".md"), original, { mode: 0o600 });
+    }
+    await rm(temp, { force: true });
+    await writeFile(temp, result, { mode: 0o600, flag: "wx" });
+    await rename(temp, file);
+  }
   return {
     list,
+    commitWrite,
+    previewWrite: async (input: { id: string; description: string; body: string }, creating: boolean) => {
+      const { original, result } = await prepareWrite(input, "bot", creating);
+      return { before: original, after: result };
+    },
     preview: (source: string) => withSource(source, protectedRoot, undefined, async (items) => items.map(({ skill }) => skill)),
     import: (source: string, selected?: string[], revision?: string) => withSource(source, protectedRoot, revision, async (items) => {
       const picked = selected ? items.filter(({ skill }) => selected.includes(skill.id)) : items;
@@ -189,27 +233,7 @@ export function createSkills(workspace: string, protectedRoot?: string) {
       return list();
     }),
     write: async (input: { id: string; description: string; body: string }, source: "bot" | "user", creating: boolean) => {
-      const existing = await locate(input.id);
-      if (creating && existing) throw new Error("SKILL_EXISTS");
-      if (!creating && !existing) throw new Error("SKILL_NOT_FOUND");
-      const path = existing ?? join(activePath, input.id);
-      await ensureDestination(path);
-      const before = existing ? await readSkill(path, input.id, dirname(path) === activePath) : null;
-      if (before && source === "bot" && before.source !== "bot") throw new Error("SKILL_USER_OWNED");
-      const file = join(path, "SKILL.md");
-      const original = before ? await readFile(file, "utf8") : "";
-      const { document } = metadata(original);
-      document.set("name", input.id);
-      document.set("description", input.description.replace(/\s+/g, " "));
-      const temp = join(path, ".SKILL.md.tmp");
-      if (before) {
-        await ensureDestination(backupPath);
-        await writeFile(join(backupPath, input.id + ".md"), original, { mode: 0o600 });
-      }
-      await rm(temp, { force: true });
-      await writeFile(temp, `---\n${document.toString()}---\n\n${input.body}\n`, { mode: 0o600, flag: "wx" });
-      await rename(temp, file);
-      if (creating) await saveSource(input.id, { source });
+      await commitWrite(input, source, creating);
       return list();
     },
     restore: async (id: string, source: "bot" | "user") => {

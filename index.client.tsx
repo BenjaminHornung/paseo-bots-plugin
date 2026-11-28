@@ -4,18 +4,19 @@ import { useTranslation, type PluginTimelineItemProps, type PluginClientContext,
 import { AssistantSidebar } from "./client/sidebar";
 import { messages } from "./client/strings";
 import { ModalText, UiMetrics } from "./client/ui";
+import { installReviews } from "./client/reviews";
 import { Markdown } from "@getpaseo/plugin/client/ui";
 import { View } from "react-native";
 import type { z } from "zod";
-import { scheduledResult, SCHEDULE_RESULT_KIND } from "./shared/bots";
+import { REVIEW_KIND, reviewRow, scheduledResult, SCHEDULE_RESULT_KIND } from "./shared/bots";
 
-function ScheduledResult({ item: { data }, theme }: PluginTimelineItemProps<z.infer<typeof scheduledResult>>) {
+function ScheduledResult({ item: { data }, theme, layout }: PluginTimelineItemProps<z.infer<typeof scheduledResult>>) {
   const { t } = useTranslation(messages);
-  return <View style={{ gap: 4, paddingVertical: 4 }}>
-    <ModalText theme={theme} muted>{data.name || t("scheduleResult")}</ModalText>
+  return <UiMetrics compact={layout.compact || layout.platform !== "web"}><View style={{ gap: 8, paddingVertical: 8 }}>
+    <ModalText theme={theme} strong>{data.name || t("scheduleResult")}</ModalText>
     {data.state !== "completed" && <ModalText theme={theme}>{t(data.state === "permission" ? "scheduleResultPermission" : "scheduleResultFailed")}</ModalText>}
     {data.text && <Markdown>{data.text}</Markdown>}
-  </View>;
+  </View></UiMetrics>;
 }
 
 function OpenChat({ navigation, params }: PluginScreenProps) {
@@ -29,10 +30,12 @@ function OpenChat({ navigation, params }: PluginScreenProps) {
 
 export default function contribute(client: PluginClientContext) {
   const queryClient = new QueryClient();
+  const reviews = installReviews(client);
   function Sidebar(props: PluginSidebarItemProps) {
     const compact = props.layout.compact || props.layout.platform !== "web";
+    const reviewScopes = reviews.useScopes() ?? undefined;
     return <QueryClientProvider client={queryClient}>
-      <UiMetrics compact={compact}><AssistantSidebar key={props.host.id} {...props} /></UiMetrics>
+      <UiMetrics compact={compact}><AssistantSidebar key={props.host.id} {...props} reviewScopes={reviewScopes} /></UiMetrics>
     </QueryClientProvider>;
   }
 
@@ -41,5 +44,8 @@ export default function contribute(client: PluginClientContext) {
   const removeResult = client.addTimelineRenderer({
     kind: SCHEDULE_RESULT_KIND, version: 1, schema: scheduledResult, Component: ScheduledResult,
   });
-  return () => { removeSidebar(); removeNavigation(); removeResult(); queryClient.clear(); };
+  const removeReview = client.addTimelineRenderer({
+    kind: REVIEW_KIND, version: 1, schema: reviewRow, Component: reviews.Timeline,
+  });
+  return () => { reviews.dispose(); removeReview(); removeSidebar(); removeNavigation(); removeResult(); queryClient.clear(); };
 }

@@ -71,7 +71,7 @@ function checked<T extends { error?: string | null }>(result: T) {
   return result;
 }
 
-export type TaskOwner = {
+type TaskOwner = {
   agentIds: readonly string[];
   directory?: string;
   scheduleIds?: string[];
@@ -156,21 +156,25 @@ async function saveTask(client: Daemon, owner: TaskOwner, input: SaveTask, previ
 }
 
 export async function editTask(client: Daemon, owner: TaskOwner, input: z.infer<typeof taskAction>) {
-  const previous = input.action !== "list" && input.id ? await ownedTask(client, owner, input.id) : undefined;
-  switch (input.action) {
-    case "save": await saveTask(client, owner, input, previous); break;
-    case "pause": checked(await client.schedulePause({ id: input.id })); break;
-    case "resume": checked(await client.scheduleResume({ id: input.id })); break;
-    case "run": {
-      const result = checked(await client.scheduleRunOnce({ id: input.id }));
-      const latest = result.schedule?.runs.at(-1);
-      if (latest?.status === "failed") throw new Error("TASK_OPERATION_FAILED", { cause: latest.error });
-      break;
+  if (input.action === "save") {
+    await saveTask(client, owner, input, input.id ? await ownedTask(client, owner, input.id) : undefined);
+  } else if (input.action !== "list") {
+    const { action, id } = input;
+    const previous = await ownedTask(client, owner, id);
+    switch (action) {
+      case "pause": checked(await client.schedulePause({ id })); break;
+      case "resume": checked(await client.scheduleResume({ id })); break;
+      case "run": {
+        const result = checked(await client.scheduleRunOnce({ id }));
+        const latest = result.schedule?.runs.at(-1);
+        if (latest?.status === "failed") throw new Error("TASK_OPERATION_FAILED", { cause: latest.error });
+        break;
+      }
+      case "delete":
+        checked(await client.scheduleDelete({ id }));
+        if (previous.target.type === "new-agent") await owner.setSchedule?.(id, false);
+        break;
     }
-    case "delete":
-      checked(await client.scheduleDelete({ id: input.id }));
-      if (previous?.target.type === "new-agent") await owner.setSchedule?.(input.id, false);
-      break;
   }
   return (await listOwned(client, owner)).map(task);
 }

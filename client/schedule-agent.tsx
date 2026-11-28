@@ -41,10 +41,10 @@ export function useScheduleAgent(initial: TaskAgent | undefined, enabled: boolea
     ? { provider: choice.provider, model: choice.model || undefined, modeId: mode || undefined,
       thinkingOptionId: choice.thinkingOptionId || undefined } : undefined;
 
-  const fields = !enabled ? null : providers.isError || options.isError ? <View style={{ gap: 8 }}>
+  const fields = !enabled ? null : providers.isError || options.isError ? <View style={{ gap: 8, alignItems: "flex-start" }}>
     <Muted theme={theme}>{t("scheduleAgentUnavailable")}</Muted>
-    <Button theme={theme} label={t("retry")} onPress={() => { void providers.refetch(); void options.refetch(); }} />
-  </View> : <View style={{ gap: 8 }}>
+    <Button theme={theme} quiet label={t("retry")} onPress={() => { void providers.refetch(); void options.refetch(); }} />
+  </View> : <View style={{ gap: 12 }}>
     <SettingsCard>
       <SettingsSelect label={t("scheduleAgent")} value={choice.provider} options={providerOptions}
         disabled={pending || !providerOptions.length} onValueChange={(provider) => setChoice({ provider })} />

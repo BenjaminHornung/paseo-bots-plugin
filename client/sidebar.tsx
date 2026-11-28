@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useAgent, useComposers, type AgentRef, type PluginComposer, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { Icon, Modal } from "@getpaseo/plugin/client/ui";
-import { ActivityIndicator, Pressable, Text, View, type PressableStateCallbackType } from "react-native";
-import { BOT_METADATA_KEY, type Bot } from "../shared/bots";
+import { ActivityIndicator, Animated, Easing, Platform, Pressable, Text, View, type PressableStateCallbackType } from "react-native";
+import { BOT_METADATA_KEY, type Bot, type ReviewScope } from "../shared/bots";
 import { useAssistantChanges, useAssistantData, useAssistantList, type AssistantData } from "./data";
 import { AssistantSettings } from "./settings";
 import { Button, Muted, Portrait, Status, row, useUiMetrics, type Theme } from "./ui";
@@ -27,29 +27,57 @@ function SidebarAction({ theme, label, icon, onPress, visible = true }: {
   );
 }
 
-function BotPortrait({ bot, theme, t, backdrop }: {
-  bot: Bot; theme: Theme; t: AssistantData["t"]; backdrop: string;
+function RunningRing({ color }: { color: string }) {
+  const [rotation] = useState(() => new Animated.Value(0));
+  useEffect(() => {
+    const spin = Animated.loop(Animated.timing(rotation, {
+      toValue: 1, duration: 900, easing: Easing.linear, useNativeDriver: Platform.OS !== "web", isInteraction: false,
+    }));
+    spin.start();
+    return () => spin.stop();
+  }, [rotation]);
+  const circle = { position: "absolute" as const, width: 12, height: 12, borderRadius: 6, borderWidth: 1.5 };
+  return <>
+    <View testID="paseo-bot-status-running-ring" style={{ ...circle, borderColor: color, opacity: 0.3 }} />
+    <Animated.View style={{ ...circle, borderColor: "transparent", borderTopColor: color, opacity: 0.9,
+      transform: [{ rotate: rotation.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] }) }] }} />
+  </>;
+}
+
+function BotPortrait({ bot, theme, t, backdrop, pendingReview }: {
+  bot: Bot; theme: Theme; t: AssistantData["t"]; backdrop: string; pendingReview: boolean;
 }) {
   const state = useAgent(bot.agentId ?? "", (agent) => ({
     status: agent.status, nativeAttention: !agent.background && agent.requiresAttention,
-    attentionReason: agent.attentionReason,
+    attentionReason: agent.attentionReason, backgroundWork: agent.backgroundWork?.count ?? 0,
   }));
-  const running = bot.running || state?.status === "running" || state?.status === "initializing";
+  const waiting = pendingReview || state?.attentionReason === "permission";
+  const running = bot.running || state?.status === "running" || state?.status === "initializing" || Boolean(state?.backgroundWork);
   const failed = bot.unread?.failed || (state?.nativeAttention && state.attentionReason === "error");
   const finished = bot.unread || (state?.nativeAttention && state.attentionReason === "finished");
-  const badge = running ? "running" : failed ? "failed" : finished ? "finished" : null;
-  const color = running ? theme.colors.accent : failed ? theme.colors.statusDanger : theme.colors.statusSuccess;
+  const badge = waiting ? "pending" : failed ? "failed" : running ? "running" : finished ? "finished" : null;
+  const color = { pending: theme.colors.statusWarning, failed: theme.colors.statusDanger,
+    running: theme.colors.accent, finished: theme.colors.statusSuccess };
+  const labels = { pending: "botPendingReview", failed: "botFailed", running: "botRunning", finished: "botFinished" } as const;
+  const size = badge === "pending" || badge === "running" ? 14 : 8;
   return <View>
     <Portrait bot={bot} size={30} />
     {badge && <View testID={"paseo-bot-status-" + badge} accessible
-      accessibilityLabel={t(running ? "botRunning" : failed ? "botFailed" : "botFinished")}
+      accessibilityLabel={t(labels[badge])}
+      accessibilityRole={badge === "running" ? "progressbar" : undefined}
       pointerEvents="none" style={{
-        position: "absolute", right: -2, bottom: -1, width: 14, height: 14, borderRadius: 7,
+        position: "absolute", right: 5 - size / 2, bottom: 6 - size / 2, width: size, height: size, borderRadius: size / 2,
         alignItems: "center", justifyContent: "center",
         backgroundColor: backdrop,
       }}>
-      {running && <ActivityIndicator color={color} size={12} style={{ position: "absolute" }} />}
-      <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }} />
+      {badge === "running" && <RunningRing color={color.running} />}
+      {badge === "pending"
+        ? <View style={{ width: 12, height: 12, borderRadius: 6, backgroundColor: color.pending,
+          alignItems: "center", justifyContent: "center", gap: 1 }}>
+          <View style={{ width: 1.5, height: 4, borderRadius: 1, backgroundColor: backdrop }} />
+          <View style={{ width: 1.5, height: 1.5, borderRadius: 1, backgroundColor: backdrop }} />
+        </View>
+        : <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color[badge] }} />}
     </View>}
   </View>;
 }
@@ -88,11 +116,13 @@ function AcknowledgeBotResult({ botId, agentId, resultId, focused, call }: {
   return null;
 }
 
-export function AssistantSidebar({ theme, host, layout, openScreen }: PluginSidebarItemProps) {
+export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes }: PluginSidebarItemProps & {
+  reviewScopes?: ReadonlyMap<string, Pick<ReviewScope, "draftIds">>;
+}) {
   const data = useAssistantData();
   const live = useAssistantChanges();
   const { t } = data;
-  const { fontSize, target } = useUiMetrics();
+  const { fontSize, target, inset } = useUiMetrics();
   const [focusedComposer] = useComposers({ focused: true });
   const activeBotId = focusedComposer?.agent.metadata[BOT_METADATA_KEY];
   const latestOpen = useRef(0);
@@ -113,22 +143,25 @@ export function AssistantSidebar({ theme, host, layout, openScreen }: PluginSide
     {!settings && focusedComposer && activeBot?.agentId && activeBot.unread &&
       <AcknowledgeBotResult botId={activeBot.id} agentId={activeBot.agentId} resultId={activeBot.unread.id}
         focused={focusedComposer} call={data.call} />}
-    <View style={{ marginTop: 8, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
+    <View style={{ marginTop: 8, paddingTop: 4, paddingBottom: 8, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
       <View style={{ ...row, justifyContent: "space-between", marginHorizontal: 8,
-        minHeight: Math.max(36, target), paddingLeft: 8, paddingRight: 4 }}>
+        minHeight: Math.max(36, target), paddingLeft: 8, paddingRight: 4, marginBottom: 4 }}>
         <Text style={{ flex: 1, color: theme.colors.foregroundMuted, fontSize: Math.round(fontSize * 12 / 14), fontWeight: "400" }}>{t("assistants")}</Text>
         <SidebarAction {...{ theme }} label={t("add")} icon="Plus" onPress={() => setSettings({ title: t("add") })} />
       </View>
-      <Status {...{ theme }} text={botList.isError ? data.label(botList.error) : data.error} />
+      {(botList.isError || data.error) && <View style={{ paddingHorizontal: 16, gap: 8, paddingBottom: 8, alignItems: "flex-start" }}>
+        <Status {...{ theme }} text={botList.isError ? data.label(botList.error) : data.error} />
+        {botList.isError && <Button {...{ theme }} quiet label={t("retry")} onPress={() => void botList.refetch()} />}
+      </View>}
       {botList.isPending && <View accessibilityRole="progressbar" accessibilityLabel={t("loading")}
         style={{ ...row, paddingHorizontal: 16, minHeight: target }}>
         <ActivityIndicator size={14} color={theme.colors.foregroundMuted} />
         <Muted theme={theme}>{t("loading")}</Muted>
       </View>}
-      {botList.isError && <Button {...{ theme }} label={t("retry")} onPress={() => void botList.refetch()} />}
       {visibleBots.map((bot) => (
         <NavigationRow key={bot.id} {...{ theme }} label={bot.name}
-          icon={(backdrop) => <BotPortrait {...{ bot, theme, t, backdrop }} />}
+          icon={(backdrop) => <BotPortrait {...{ bot, theme, t, backdrop }}
+            pendingReview={Boolean(bot.agentId && reviewScopes?.get(bot.agentId)?.draftIds.length)} />}
           active={bot.id === activeBotId}
           onPress={() => {
             const request = ++latestOpen.current;
@@ -162,7 +195,7 @@ export function AssistantSidebar({ theme, host, layout, openScreen }: PluginSide
     {settings && <Modal open title={settingsBot?.name ?? settings.title}
       icon={settingsBot ? <Portrait bot={settingsBot} size={24} /> : undefined}
       onOpenChange={(open) => { if (!open) setSettings(null); }}>
-      <Modal.Content contentContainerStyle={{ padding: 16 }}>
+      <Modal.Content contentContainerStyle={{ paddingHorizontal: inset, paddingVertical: 20 }}>
         <AssistantSettings key={settings.id ?? "new"} id={settings.id} live={live} theme={theme} onClose={() => setSettings(null)} />
       </Modal.Content>
     </Modal>}
