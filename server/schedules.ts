@@ -9,11 +9,12 @@ import type { Task, taskAction } from "../shared/bots";
 
 type Client = ReturnType<typeof createHostClient>;
 type Schedule = NonNullable<Awaited<ReturnType<Client["scheduleInspect"]>>["schedule"]>;
+type ScheduleSummary = Awaited<ReturnType<Client["scheduleList"]>>["schedules"][number];
 type Daemon = Pick<Client, "scheduleList" | "scheduleInspect" | "scheduleCreate" | "scheduleUpdate" |
   "schedulePause" | "scheduleResume" | "scheduleRunOnce" | "scheduleDelete">;
 const exec = promisify(execFile);
 
-export async function withLocalDaemon<T>(home: string, work: (client: Daemon & Pick<Client, "importAgent" | "addProject" | "renameProject">) => Promise<T>) {
+async function localEndpoint(home: string) {
   const args = ["daemon", "status", "--home", home, "--json"];
   const options = { timeout: 8_000 };
   const { stdout } = await exec("paseo", args, options).catch((error: NodeJS.ErrnoException) => {
@@ -31,17 +32,41 @@ export async function withLocalDaemon<T>(home: string, work: (client: Daemon & P
       !(connection.startsWith("unix://") && connection.slice(7).startsWith(home + "/"))) {
     throw new Error("SCHEDULE_HOST_UNAVAILABLE");
   }
-  const client = createHostClient(connection, {
-    clientId: randomUUID(), clientType: "cli", appVersion: "0.17.5", connectTimeoutMs: 8_000,
-    reconnect: { enabled: false },
-    localCredential: async () => (await readFile(join(home, "local-credential"), "utf8").catch(() => "")).trim() || undefined,
-  });
-  try {
-    await client.connect();
-    return await work(client);
-  } finally {
-    await client.close();
+  return connection;
+}
+
+export function localDaemon(home: string) {
+  let endpoint: Promise<string> | undefined;
+  async function connect() {
+    endpoint ??= localEndpoint(home);
+    const address = endpoint;
+    let client: Client | undefined;
+    try {
+      client = createHostClient(await address, {
+        clientId: randomUUID(), clientType: "cli", appVersion: "0.17.5", connectTimeoutMs: 8_000,
+        reconnect: { enabled: false },
+        localCredential: async () => (await readFile(join(home, "local-credential"), "utf8").catch(() => "")).trim() || undefined,
+      });
+      await client.connect();
+      return client;
+    } catch (error) {
+      if (endpoint === address) endpoint = undefined;
+      await client?.close();
+      throw error;
+    }
   }
+  return async function withLocalDaemon<T>(work: (client: Client) => Promise<T>) {
+    const cached = endpoint !== undefined;
+    const client = await connect().catch((error) => {
+      if (!cached) throw error;
+      return connect();
+    });
+    try {
+      return await work(client);
+    } finally {
+      await client.close();
+    }
+  };
 }
 
 function checked<T extends { error?: string | null }>(result: T) {
@@ -59,15 +84,12 @@ async function ownedTask(client: Daemon, agentId: string, id: string) {
   return record;
 }
 
-async function records(client: Daemon, agentId: string) {
-  const result = checked(await client.scheduleList());
-  return Promise.all(result.schedules.filter((item) => belongsTo(item, agentId)).map(async ({ id }) => {
-    const result = checked(await client.scheduleInspect({ id }));
-    return result.schedule && belongsTo(result.schedule, agentId) ? result.schedule : null;
-  })).then((items) => items.filter((item): item is Schedule => item !== null));
+async function listOwned(client: Daemon, agentIds: readonly string[]) {
+  const { schedules } = checked(await client.scheduleList());
+  return schedules.filter(({ target }) => target.type === "agent" && agentIds.includes(target.agentId));
 }
 
-function task(record: Schedule): Task {
+function task(record: ScheduleSummary): Task {
   const cadence = record.cadence;
   return {
     id: record.id, name: record.name ?? null, prompt: record.prompt, status: record.status,
@@ -97,15 +119,17 @@ export async function editTask(client: Daemon, agentId: string, input: z.infer<t
     }
     case "delete": checked(await client.scheduleDelete({ id: input.id })); break;
   }
-  return (await records(client, agentId)).map(task);
+  return (await listOwned(client, [agentId])).map(task);
 }
 
-export async function removeTasks(client: Daemon, agentId: string) {
-  for (const schedule of await records(client, agentId)) checked(await client.scheduleDelete({ id: schedule.id }));
+export async function removeTasks(client: Daemon, agentIds: readonly string[]) {
+  for (const schedule of await listOwned(client, agentIds)) checked(await client.scheduleDelete({ id: schedule.id }));
 }
 
 export async function moveTasks(client: Daemon, from: string, to: string, bind: () => Promise<void>) {
-  const previous = (await records(client, from)).filter((item) => item.status === "active" || item.status === "paused");
+  const candidates = (await listOwned(client, [from])).filter((item) => item.status === "active" || item.status === "paused");
+  const previous = (await Promise.all(candidates.map(async ({ id }) => checked(await client.scheduleInspect({ id })).schedule)))
+    .filter((item): item is Schedule => Boolean(item && belongsTo(item, from) && (item.status === "active" || item.status === "paused")));
   const replacements: { id: string; active: boolean }[] = [];
   const paused: string[] = [];
   try {

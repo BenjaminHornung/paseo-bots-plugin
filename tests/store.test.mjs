@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -53,7 +53,10 @@ test("keeps a completed turn unread until that result is viewed", async (t) => {
   const { unread: first } = await createStore(root).get("primary");
   assert.ok(first);
   await store.recordResult("primary", "chat", true);
-  await store.markViewed("primary", "chat", first.id);
+  const file = join(root, "assistants.json");
+  const current = await stat(file);
+  assert.equal(await store.markViewed("primary", "chat", first.id), false);
+  assert.equal((await stat(file)).ino, current.ino);
   const { unread: latest } = await store.get("primary");
   assert.ok(latest?.failed);
   await store.markViewed("primary", "chat", latest.id);

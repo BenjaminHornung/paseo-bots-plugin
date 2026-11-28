@@ -12,6 +12,7 @@ const { QueryClient, QueryClientProvider } = query;
 const require = createRequire(import.meta.url);
 let agentStatus = null;
 let focusedComposers = [];
+let onAssistantChange;
 const opened = { kind: "agent", id: "agent", hostId: "host", key: '["host","agent"]' };
 const pressHandlers = new Map();
 const pressStyles = new Map();
@@ -36,7 +37,10 @@ const stubs = {
     },
     useAgent: (id, select) => id === opened.id && agentStatus ? select({ status: agentStatus }) : null,
     useComposers: () => focusedComposers,
-    useSubscription: () => ({ status: "live" }),
+    useSubscription: (_, __, listener) => {
+      onAssistantChange = listener;
+      return { status: "live" };
+    },
   },
   "@getpaseo/plugin/client/ui": {
     ScrollView: element("section"),
@@ -170,5 +174,22 @@ test("the sidebar selects the bot whose native chat is focused", () => {
   } finally {
     focusedComposers = [];
     cache.setQueryData(key, { bots: [fixture] });
+  }
+});
+
+test("a task event refreshes only the tasks of the changed bot", () => {
+  const list = ["assistants", "list", "host"];
+  const tasks = ["assistants", fixture.id, "tasks"];
+  const otherTasks = ["assistants", "other", "tasks"];
+  const details = ["assistants", fixture.id, "details"];
+  for (const key of [tasks, otherTasks, details]) cache.setQueryData(key, {});
+  try {
+    renderSidebar();
+    onAssistantChange({ changed: true, target: { id: fixture.id, area: "tasks" } });
+    assert.equal(cache.getQueryState(tasks).isInvalidated, true);
+    for (const key of [list, otherTasks, details]) assert.equal(cache.getQueryState(key).isInvalidated, false);
+  } finally {
+    for (const key of [tasks, otherTasks, details]) cache.removeQueries({ queryKey: key });
+    cache.setQueryData(list, { bots: [fixture] });
   }
 });

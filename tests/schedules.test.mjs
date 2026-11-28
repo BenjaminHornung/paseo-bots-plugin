@@ -33,3 +33,16 @@ test("reports failure when the daemon accepted a run request but the heartbeat f
   };
   await assert.rejects(editTask(daemon, "a", { action: "run", id: "id" }), /TASK_OPERATION_FAILED/);
 });
+
+test("lists owned schedules from one summary request", async () => {
+  const { editTask } = await import("../server/schedules.ts");
+  const schedule = { id: "own", target: { type: "agent", agentId: "a" }, name: "Weekly", prompt: "Summarize",
+    cadence: { type: "cron", expression: "0 9 * * 1", timezone: "UTC" }, status: "active", nextRunAt: null };
+  const daemon = {
+    scheduleList: async () => ({ schedules: [schedule, { ...schedule, id: "other", target: { type: "agent", agentId: "b" } }] }),
+    scheduleInspect: async () => assert.fail("list must not fetch individual schedule details"),
+  };
+  assert.deepEqual(await editTask(daemon, "a", { action: "list" }), [{
+    id: "own", name: "Weekly", prompt: "Summarize", cron: "0 9 * * 1", timezone: "UTC", status: "active", nextRunAt: null,
+  }]);
+});
