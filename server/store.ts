@@ -13,7 +13,7 @@ export type Assistant = Profile & {
   memories: Memory[];
 };
 
-const initial: Profile = { name: "Ally", role: "", portrait: "pebble", color: "#80B9E8" };
+const initial: Profile = { name: "Ally", role: "", portrait: "square", color: "#89D3AE" };
 
 export function createStore(root: string) {
   const file = join(root, "assistants.json");

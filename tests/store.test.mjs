@@ -11,6 +11,8 @@ test("initializes one protected assistant and persists its edited name", async (
   const store = createStore(root);
   const [primary] = await store.list();
   assert.equal(primary.name, "Ally");
+  assert.equal(primary.portrait, "square");
+  assert.equal(primary.color, "#89D3AE");
   assert.equal(primary.primary, true);
   await store.update(primary.id, { name: "小爱" });
   await assert.rejects(store.remove(primary.id), /PRIMARY_ASSISTANT/);
