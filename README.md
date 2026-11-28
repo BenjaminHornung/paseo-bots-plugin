@@ -2,7 +2,7 @@
 
 # Paseo Bots
 
-Personal assistants in the default Paseo sidebar, with native chat, independent memory, private Skills, and recurring tasks.
+Personal bots in the default Paseo sidebar, with native chat, independent memory, private Skills, and recurring tasks.
 
 ## Features
 
@@ -24,7 +24,7 @@ Try asking Ally:
 
 ![Paseo sidebar and Launch Desk chat](assets/screenshots/sidebar-and-chat.png)
 
-Launch Desk settings: [Profile](assets/screenshots/bot-profile.png), [Memory](assets/screenshots/bot-memory.png), [Skills](assets/screenshots/bot-skills.png), and [Schedules](assets/screenshots/bot-schedules.png).
+Launch Studio settings: [Profile](assets/screenshots/bot-profile.png), [Memory](assets/screenshots/bot-memory.png), [Skills](assets/screenshots/bot-skills.png), and [Schedules](assets/screenshots/bot-schedules.png).
 
 ## Local development
 

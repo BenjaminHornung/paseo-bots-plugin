@@ -47,7 +47,11 @@ try {
   const paseo = createPaseoApi(client);
   const snapshot = (await paseo.agents.ref(agent.id).refresh())?.agent;
   assert.ok(snapshot?.workspaceId);
-  assert.equal((await paseo.workspaces.ref(snapshot.workspaceId).refresh())?.background, true);
+  assert.notEqual(snapshot.background, true, "the native Schedules page must be able to resolve the Bot chat");
+  const workspace = await paseo.workspaces.ref(snapshot.workspaceId).refresh();
+  assert.equal(workspace?.background, true);
+  assert.equal(workspace?.title, "Bot");
+  assert.ok(workspace?.projectRootPath.endsWith("/plugin-data/personal-assistants/bots"));
   const visibleWorkspaces = await paseo.workspaces.list({ page: { limit: 200 } });
   assert.ok(!visibleWorkspaces.entries.some((workspace) => workspace.id === snapshot.workspaceId));
 
@@ -60,8 +64,8 @@ try {
     let child;
     try {
       let result = await handle.run(
-        "Use the exact tools assistant_create, assistant_memory, assistant_skills and assistant_tasks to perform all four operations now. Only use those four tools: " +
-        "1. Create a new assistant with the exact name " + childName + " and role Collect reports. " +
+        "Use the exact tools bot_create, bot_memory, bot_skills and bot_tasks to perform all four operations now. Only use those four tools: " +
+        "1. Create a new bot with the exact name " + childName + " and role Collect reports. " +
         "2. Remember the exact fact " + tag + "_CHAT_MEMORY. " +
         "3. Create a private skill named conversation-proof with the description Save integration evidence and body Record verified results. " +
         "4. Schedule a heartbeat named " + jobName + " every Monday at 09:00 Asia/Shanghai to summarize the past week. " +
@@ -70,7 +74,7 @@ try {
       );
       for (let count = 0; result.status === "permission" && count < 8; count++) {
         const pending = result.final?.pendingPermissions ?? [];
-        const expected = /assistant_(create|memory|skills|tasks)/;
+        const expected = /bot_(create|memory|skills|tasks)/;
         assert.ok(pending.length > 0 && pending.every((permission) =>
           permission.kind === "tool" && (expected.test(permission.name) ||
             (permission.name === "CodexMcpElicitation" && permission.metadata?.serverName === "paseo" && expected.test(permission.description ?? "")))),
@@ -85,7 +89,7 @@ try {
       child = (await rpc({ op: "list" })).bots.find((item) => item.name === childName);
       if (child) cleanup.push(child.id);
     }
-    assert.ok(child, "natural language should create an assistant");
+    assert.ok(child, "natural language should create a bot");
     assert.ok((await rpc({ op: "get", id: bot.id })).memories.some((item) => item.text === tag + "_CHAT_MEMORY"));
     assert.ok((await rpc({ op: "skills", id: bot.id, change: { action: "list" } })).skills.some((item) => item.id === "conversation-proof"));
     const chatTask = (await rpc({ op: "tasks", id: bot.id, change: { action: "list" } })).tasks.find((item) => item.name === jobName);
@@ -107,22 +111,17 @@ try {
   assert.equal((await rpc({ op: "tasks", id: bot.id, change: { action: "list" } })).tasks[0].cron, "28 4 * * 1");
   console.log("PASS 原生 Heartbeat 创建、启停与宿主修改同步");
 
-  const { agent: moved } = await rpc({ op: "open", id: bot.id, newChat: true });
-  assert.notEqual(moved.id, agent.id);
-  const movedTask = (await rpc({ op: "tasks", id: bot.id, change: { action: "list" } })).tasks[0];
-  native = (await client.scheduleInspect({ id: movedTask.id })).schedule;
-  assert.equal(native.target.agentId, moved.id);
-  assert.equal((await rpc({ op: "open", id: bot.id, history: agent.id })).agent.id, agent.id);
-  console.log("PASS 主动换会话时迁移 Heartbeat 并保留聊天历史");
+  assert.equal((await rpc({ op: "open", id: bot.id })).agent.id, agent.id);
+  assert.equal((await client.scheduleInspect({ id: task.id })).schedule.target.agentId, agent.id);
 
   if (process.argv.includes("--conversation")) {
-    await rpc({ op: "tasks", id: bot.id, change: { action: "run", id: movedTask.id } });
+    await rpc({ op: "tasks", id: bot.id, change: { action: "run", id: task.id } });
     const deadline = Date.now() + 90_000;
     while (Date.now() < deadline) {
-      const payload = await client.scheduleLogs({ id: movedTask.id });
+      const payload = await client.scheduleLogs({ id: task.id });
       const run = payload.runs?.find((item) => item.status === "succeeded");
       if (run) {
-        const timeline = await client.fetchAgentTimeline(moved.id, { direction: "tail", limit: 20 });
+        const timeline = await client.fetchAgentTimeline(agent.id, { direction: "tail", limit: 20 });
         assert.ok(JSON.stringify(timeline).includes(tag), "native chat contains the scheduled message");
         console.log("PASS Heartbeat 结果写回同一原生聊天");
         break;

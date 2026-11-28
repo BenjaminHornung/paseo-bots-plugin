@@ -13,7 +13,7 @@ type Daemon = Pick<Client, "scheduleList" | "scheduleInspect" | "scheduleCreate"
   "schedulePause" | "scheduleResume" | "scheduleRunOnce" | "scheduleDelete">;
 const exec = promisify(execFile);
 
-export async function withSchedules<T>(home: string, work: (client: Daemon & Pick<Client, "importAgent">) => Promise<T>) {
+export async function withLocalDaemon<T>(home: string, work: (client: Daemon & Pick<Client, "importAgent" | "addProject" | "renameProject">) => Promise<T>) {
   const args = ["daemon", "status", "--home", home, "--json"];
   const options = { timeout: 8_000 };
   const { stdout } = await exec("paseo", args, options).catch((error: NodeJS.ErrnoException) => {

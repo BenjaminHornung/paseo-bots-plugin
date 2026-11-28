@@ -1,10 +1,11 @@
-import { useState, type ReactNode } from "react";
-import type { AgentRef, PluginSidebarItemProps } from "@getpaseo/plugin/client";
+import { useRef, useState, type ReactNode } from "react";
+import { useAgent, useComposers, type AgentRef, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { Icon, Modal } from "@getpaseo/plugin/client/ui";
-import { Pressable, Text, View, type PressableStateCallbackType } from "react-native";
-import { useAssistantData, useAssistantList } from "./data";
+import { ActivityIndicator, Pressable, Text, View, type PressableStateCallbackType } from "react-native";
+import { BOT_METADATA_KEY, type Bot } from "../shared/bots";
+import { useAssistantData, useAssistantList, type AssistantData } from "./data";
 import { AssistantSettings } from "./settings";
-import { Button, Muted, Portrait, Status, row, type Theme } from "./ui";
+import { Button, Muted, Portrait, Status, row, useUiMetrics, type Theme } from "./ui";
 
 const COLLAPSED_BOT_LIMIT = 7;
 
@@ -26,20 +27,49 @@ function SidebarAction({ theme, label, icon, onPress, visible = true }: {
   );
 }
 
+function BotPortrait({ bot, theme, t, backdrop }: {
+  bot: Bot; theme: Theme; t: AssistantData["t"]; backdrop: string;
+}) {
+  const state = useAgent(bot.agentId ?? "", (agent) => ({
+    status: agent.status, nativeAttention: !agent.background && agent.requiresAttention,
+    attentionReason: agent.attentionReason,
+  }));
+  const running = bot.running || state?.status === "running" || state?.status === "initializing";
+  const failed = bot.unread?.failed || (state?.nativeAttention && state.attentionReason === "error");
+  const finished = bot.unread || (state?.nativeAttention && state.attentionReason === "finished");
+  const badge = running ? "running" : failed ? "failed" : finished ? "finished" : null;
+  const color = running ? theme.colors.accent : failed ? theme.colors.statusDanger : theme.colors.statusSuccess;
+  return <View>
+    <Portrait bot={bot} size={30} />
+    {badge && <View testID={"paseo-bot-status-" + badge} accessible
+      accessibilityLabel={t(running ? "botRunning" : failed ? "botFailed" : "botFinished")}
+      pointerEvents="none" style={{
+        position: "absolute", right: -2, bottom: -1, width: 14, height: 14, borderRadius: 7,
+        alignItems: "center", justifyContent: "center",
+        backgroundColor: backdrop,
+      }}>
+      {running && <ActivityIndicator color={color} size={12} style={{ position: "absolute" }} />}
+      <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }} />
+    </View>}
+  </View>;
+}
+
 function NavigationRow({ theme, label, active, icon, onPress, settingsLabel, onSettings, touchLayout }: {
-  theme: Theme; label: string; active: boolean; icon: ReactNode; onPress(): void;
+  theme: Theme; label: string; active: boolean; icon(backdrop: string): ReactNode; onPress(): void;
   settingsLabel: string; onSettings(): void; touchLayout: boolean;
 }) {
   const [hovered, setHovered] = useState(false);
+  const { fontSize, target } = useUiMetrics();
+  const backgroundColor = active || hovered ? theme.colors.surface1 : "transparent";
   return <View onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}
-    style={{ ...row, gap: 0, borderRadius: 9, paddingRight: 12, backgroundColor: active ? theme.colors.surface2 : "transparent" }}>
+    style={{ ...row, gap: 0, borderRadius: 9, marginHorizontal: 8, paddingRight: 4, backgroundColor }}>
     <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: active }}
       onPress={onPress} style={({ pressed }) => ({
-        ...row, flex: 1, minWidth: 0, minHeight: touchLayout ? 44 : 40, borderRadius: 9, paddingLeft: 20, paddingRight: 8,
+        ...row, flex: 1, minWidth: 0, minHeight: Math.max(target, 40), borderRadius: 9, paddingLeft: 12, paddingRight: 8,
         backgroundColor: pressed ? theme.colors.surface2 : "transparent",
       })}>
-      {icon}
-      <Text numberOfLines={1} style={{ flex: 1, color: theme.colors.foreground, fontSize: 13,
+      {icon(backgroundColor === "transparent" ? theme.colors.surface0 : backgroundColor)}
+      <Text numberOfLines={1} style={{ flex: 1, color: theme.colors.foreground, fontSize,
         fontWeight: active ? "600" : "400" }}>{label}</Text>
     </Pressable>
     <SidebarAction {...{ theme }} label={settingsLabel} icon="Settings2" onPress={onSettings}
@@ -47,37 +77,53 @@ function NavigationRow({ theme, label, active, icon, onPress, settingsLabel, onS
   </View>;
 }
 
-export function AssistantSidebar({ theme, host, layout, openScreen, currentScreen }: PluginSidebarItemProps) {
+export function AssistantSidebar({ theme, host, layout, openScreen }: PluginSidebarItemProps) {
   const data = useAssistantData();
-  const { t, change, pending } = data;
+  const { t } = data;
+  const { fontSize, target } = useUiMetrics();
+  const [focusedComposer] = useComposers({ focused: true });
+  const activeBotId = focusedComposer?.agent.metadata[BOT_METADATA_KEY];
+  const latestOpen = useRef(0);
   const [settings, setSettings] = useState<{ id?: string; title: string } | null>(null);
   const [expanded, setExpanded] = useState(false);
   const botList = useAssistantList(data, host.id);
   const bots = botList.data?.bots ?? [];
+  const settingsBot = settings?.id ? bots.find((bot) => bot.id === settings.id) : undefined;
   const visibleBots = expanded ? bots : bots.slice(0, COLLAPSED_BOT_LIMIT);
   const touchLayout = layout.compact || layout.platform !== "web";
   const toggleLabel = t(expanded ? "showLess" : "showMore");
-  function openAgent(ref: AgentRef) {
-    openScreen({ screenId: "open-chat", params: { agentId: ref.id, serverId: ref.hostId } });
+  function openAgent(ref: AgentRef, bot?: Bot) {
+    const viewed: Record<string, string> = bot?.agentId === ref.id && bot.unread ? { botId: bot.id, resultId: bot.unread.id } : {};
+    openScreen({ screenId: "open-chat", params: { agentId: ref.id, serverId: ref.hostId, ...viewed } });
   }
 
   return <>
-    <View style={{ borderTopWidth: 1, borderTopColor: theme.colors.border }}>
+    <View style={{ marginTop: 8, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
       <View style={{ ...row, justifyContent: "space-between", marginHorizontal: 8,
-        minHeight: 36, paddingLeft: 8, paddingRight: 4 }}>
-        <Text style={{ flex: 1, color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "400" }}>{t("assistants")}</Text>
+        minHeight: Math.max(36, target), paddingLeft: 8, paddingRight: 4 }}>
+        <Text style={{ flex: 1, color: theme.colors.foregroundMuted, fontSize: Math.round(fontSize * 12 / 14), fontWeight: "400" }}>{t("assistants")}</Text>
         <SidebarAction {...{ theme }} label={t("add")} icon="Plus" onPress={() => setSettings({ title: t("add") })} />
       </View>
       <Status {...{ theme }} text={botList.isError ? data.label(botList.error) : data.error} />
-      {botList.isPending && <Muted {...{ theme }}>{t("loading")}</Muted>}
+      {botList.isPending && <View accessibilityRole="progressbar" accessibilityLabel={t("loading")}
+        style={{ ...row, paddingHorizontal: 16, minHeight: target }}>
+        <ActivityIndicator size={14} color={theme.colors.foregroundMuted} />
+        <Muted theme={theme}>{t("loading")}</Muted>
+      </View>}
       {botList.isError && <Button {...{ theme }} label={t("retry")} onPress={() => void botList.refetch()} />}
       {visibleBots.map((bot) => (
-        <NavigationRow key={bot.id} {...{ theme }} label={bot.name} icon={<Portrait bot={bot} size={30} />}
-          active={currentScreen?.params.agentId === bot.agentId}
+        <NavigationRow key={bot.id} {...{ theme }} label={bot.name}
+          icon={(backdrop) => <BotPortrait {...{ bot, theme, t, backdrop }} />}
+          active={bot.id === activeBotId}
           onPress={() => {
-            if (pending) return;
-            void change({ op: "open", id: bot.id }).then((result) => {
-              if (result?.agent) openAgent(result.agent);
+            const request = ++latestOpen.current;
+            data.setError("");
+            void data.call({ op: "open", id: bot.id }).then(({ agent }) => {
+              if (!agent || request !== latestOpen.current) return;
+              openAgent(agent, bot);
+              if (agent.id !== bot.agentId) void botList.refetch();
+            }).catch((error) => {
+              if (request === latestOpen.current) data.setError(data.label(error));
             });
           }}
           settingsLabel={bot.name + " · " + t("settings")}
@@ -88,23 +134,21 @@ export function AssistantSidebar({ theme, host, layout, openScreen, currentScree
         <Pressable testID="paseo-bots-toggle-list" accessibilityRole="button" accessibilityLabel={toggleLabel}
           accessibilityState={{ expanded }} aria-expanded={expanded} onPress={() => setExpanded((value) => !value)}
           style={({ pressed, hovered }: PressableStateCallbackType & { hovered?: boolean }) => ({
-            ...row, minHeight: touchLayout ? 44 : 36, marginHorizontal: 8, paddingLeft: 12, paddingRight: 8,
+            ...row, minHeight: Math.max(target, 36), marginHorizontal: 8, paddingLeft: 12, paddingRight: 8,
             backgroundColor: pressed || hovered ? theme.colors.surface2 : "transparent", borderRadius: 9,
           })}>
           <View style={{ width: 30, alignItems: "center" }}>
             <Icon name={expanded ? "ChevronUp" : "ChevronDown"} size={14} color={theme.colors.foregroundMuted} />
           </View>
-          <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 14 }}>{toggleLabel}</Text>
+          <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize }}>{toggleLabel}</Text>
         </Pressable>
       )}
     </View>
-    {settings && <Modal open title={settings.title} onOpenChange={(open) => { if (!open) setSettings(null); }}>
+    {settings && <Modal open title={settingsBot?.name ?? settings.title}
+      icon={settingsBot ? <Portrait bot={settingsBot} size={24} /> : undefined}
+      onOpenChange={(open) => { if (!open) setSettings(null); }}>
       <Modal.Content contentContainerStyle={{ padding: 16 }}>
-        <AssistantSettings key={settings.id ?? "new"} id={settings.id} {...{ theme }}
-          onClose={() => setSettings(null)} onOpen={(ref) => {
-            setSettings(null);
-            openAgent(ref);
-          }} />
+        <AssistantSettings key={settings.id ?? "new"} id={settings.id} theme={theme} onClose={() => setSettings(null)} />
       </Modal.Content>
     </Modal>}
   </>;

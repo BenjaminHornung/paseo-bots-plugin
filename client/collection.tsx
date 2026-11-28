@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { SettingsCard, SettingsRow, SettingsSwitch } from "@getpaseo/plugin/client/ui";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, View } from "react-native";
 import type { Memory, Skill, Task } from "../shared/bots";
 import type { AssistantData } from "./data";
-import { Button, Field, Muted, Status, wrapRow, type Theme } from "./ui";
+import { ActionBar, Button, Field, ModalLoading, ModalState, ModalText, Muted, Status, wrapRow, useUiMetrics, type Theme } from "./ui";
 
 type Props = { theme: Theme; id: string; data: AssistantData; locale: string };
 type Tab = "memory" | "skills" | "tasks";
@@ -59,41 +59,68 @@ export function Collection({ theme, id, data, locale, tab }: Props & { tab: Tab 
       item.nextRunAt && displayDate(item.nextRunAt, locale, item.timezone)].filter(Boolean).join(" · ") };
   }
 
-  return (
-    <View style={{ gap: 12 }}>
-      <View style={{ ...wrapRow, justifyContent: "flex-end" }}>
-        {tab === "skills" && <Button {...{ theme }} label={t("import")} icon="Download" onPress={() => edit("import")} />}
-        <Button {...{ theme }} primary label={t("create")} icon="Plus" onPress={() => edit("new")} />
-      </View>
-      <Status {...{ theme }} text={query.isError ? label(query.error) : data.error} />
-      {query.isError && <Button {...{ theme }} label={t("retry")} onPress={() => void query.refetch()} />}
-      {note && <Muted {...{ theme }}>{note}</Muted>}
-      {query.isPending ? <Muted {...{ theme }}>{t("loading")}</Muted> : entries.length ? <SettingsCard>
+  const actions = <>
+    {tab === "skills" && <Button theme={theme} label={t("import")} icon="Download" onPress={() => edit("import")} />}
+    <Button theme={theme} label={t("create")} icon="Plus" primary onPress={() => edit("new")} />
+  </>;
+  if (query.isPending) return <ModalLoading theme={theme} label={t("loading")} />;
+  if (query.isError && !query.data) return <ModalState theme={theme} text={label(query.error)} icon="CircleAlert" error>
+    <Button theme={theme} label={t("retry")} onPress={() => void query.refetch()} />
+  </ModalState>;
+
+  return <View style={{ gap: 8 }}>
+    {query.isError ? <View style={wrapRow}>
+      <View style={{ flex: 1 }}><Status theme={theme} text={label(query.error)} /></View>
+      <Button theme={theme} label={t("retry")} onPress={() => void query.refetch()} />
+    </View> : <Status theme={theme} text={data.error} />}
+    {note && <Muted theme={theme}>{note}</Muted>}
+    {entries.length ? <>
+      <View style={{ ...wrapRow, justifyContent: "flex-end" }}>{actions}</View>
+      <SettingsCard>
         {entries.map((item) => {
           const { title, hint } = describe(item);
           return <SettingsRow key={item.id} label={title} hint={hint}>
-            <Button {...{ theme }} label={t("edit")} icon="Pencil" iconOnly onPress={() => edit(item)} />
+            <Button theme={theme} label={t("edit")} icon="Pencil" iconOnly onPress={() => edit(item)} />
           </SettingsRow>;
         })}
-      </SettingsCard> : !query.isError && <Muted {...{ theme }}>{t(tab === "memory" ? "emptyMemory" : tab === "skills" ? "emptySkills" : "emptyTasks")}</Muted>}
-
-    </View>
-  );
+      </SettingsCard>
+    </> : <ModalState theme={theme} text={t(tab === "memory" ? "emptyMemory" : tab === "skills" ? "emptySkills" : "emptyTasks")}
+      icon={tab === "memory" ? "NotebookPen" : tab === "skills" ? "Layers" : "CalendarClock"}>
+      {actions}
+    </ModalState>}
+  </View>;
 }
 
 function EditorActions({ theme, data, onClose, save, remove, children }: Pick<Props, "theme" | "data"> & {
   onClose(): void; save?: () => void; remove?: () => void; children?: React.ReactNode;
 }) {
-  const { t, pending, error } = data;
+  const { t, pending, pendingInput, error } = data;
+  const saving = pendingInput?.op === "memory" ||
+    (pendingInput?.op === "skills" && (pendingInput.change.action === "create" || pendingInput.change.action === "edit")) ||
+    (pendingInput?.op === "tasks" && pendingInput.change.action === "save");
   return <>
-    <Status {...{ theme }} text={error} />
-    <View style={{ ...wrapRow, justifyContent: "flex-end" }}>
-      {remove && <Button {...{ theme }} label={t("remove")} danger disabled={pending} onPress={remove} />}
+    <Status theme={theme} text={error} />
+    <ActionBar leading={remove && <Button theme={theme} label={t("remove")}
+      icon="Trash2" iconOnly danger disabled={pending} onPress={remove} />}>
+      <Button theme={theme} label={t("cancel")} disabled={pending} onPress={onClose} />
       {children}
-      <Button {...{ theme }} label={t("cancel")} disabled={pending} onPress={onClose} />
-      {save && <Button {...{ theme }} primary label={t("save")} disabled={pending} onPress={save} />}
-    </View>
+      {save && <Button theme={theme} primary label={t("save")} disabled={pending} busy={saving} onPress={save} />}
+    </ActionBar>
   </>;
+}
+
+function DeletePrompt({ theme, data, onCancel, remove }: Pick<Props, "theme" | "data"> & {
+  onCancel(): void; remove(): void;
+}) {
+  const { t, pending, error } = data;
+  return <View style={{ gap: 12 }}>
+    <ModalText theme={theme} strong>{t("removeItem")}</ModalText>
+    <Status theme={theme} text={error} />
+    <ActionBar>
+      <Button theme={theme} label={t("cancel")} disabled={pending} onPress={onCancel} />
+      <Button theme={theme} label={t("remove")} primary danger busy={pending} onPress={remove} />
+    </ActionBar>
+  </View>;
 }
 
 function MemoryEditor({ theme, id, data, item, onClose }: Props & { item?: Memory; onClose(): void }) {
@@ -104,12 +131,11 @@ function MemoryEditor({ theme, id, data, item, onClose }: Props & { item?: Memor
     if (!remove && !text.trim()) return data.setError(t("incomplete"));
     if (await change({ op: "memory", id, change: { id: item?.id, revision: item?.revision, text: remove ? undefined : text } })) onClose();
   }
-  return <View style={{ gap: 12 }}>
-    <Field {...{ theme }} label={t("memoryText")} value={text} onChangeText={setText} multiline maxLength={32_000} />
-    {deleting && <Muted {...{ theme }}>{t("removeItem")}</Muted>}
-    <EditorActions {...{ theme, data }} onClose={deleting ? () => setDeleting(false) : onClose}
-      save={deleting ? undefined : () => void commit()}
-      remove={item ? () => deleting ? void commit(true) : setDeleting(true) : undefined} />
+  if (deleting) return <DeletePrompt {...{ theme, data }} onCancel={() => setDeleting(false)} remove={() => void commit(true)} />;
+  return <View style={{ gap: 8 }}>
+    <Field {...{ theme }} label={t("memoryText")} placeholder={t("memoryPlaceholder")} value={text} onChangeText={setText} multiline maxLength={32_000} />
+    <EditorActions {...{ theme, data, onClose }} save={() => void commit()}
+      remove={item ? () => setDeleting(true) : undefined} />
   </View>;
 }
 
@@ -127,20 +153,18 @@ function SkillEditor({ theme, id, data, item, onClose }: Props & { item?: Skill;
     if (await change({ op: "skills", id, change: remove && item ? { action: "delete", id: item.id }
       : { action: item ? "edit" : "create", id: name, description, body } })) onClose();
   }
-  return <View style={{ gap: 12 }}>
-    {item ? <Muted {...{ theme }}>{item.id}</Muted> : <Field {...{ theme }} label={t("skillName")} value={name} onChangeText={setName} code maxLength={64} />}
-    <Field {...{ theme }} label={t("skillDescription")} value={description} onChangeText={setDescription} maxLength={1024} />
-    <Field {...{ theme }} label={t("skillBody")} value={body} onChangeText={setBody} multiline maxLength={32_000} />
+  if (deleting) return <DeletePrompt {...{ theme, data }} onCancel={() => setDeleting(false)} remove={() => void commit(true)} />;
+  return <View style={{ gap: 8 }}>
+    {item ? <Muted {...{ theme }}>{item.id}</Muted> : <Field {...{ theme }} label={t("skillName")} placeholder={t("skillNamePlaceholder")} value={name} onChangeText={setName} code maxLength={64} />}
+    <Field {...{ theme }} label={t("skillDescription")} placeholder={t("skillDescriptionPlaceholder")} value={description} onChangeText={setDescription} maxLength={1024} />
+    <Field {...{ theme }} label={t("skillBody")} placeholder={t("skillBodyPlaceholder")} value={body} onChangeText={setBody} multiline maxLength={32_000} />
     {item && <SettingsCard><SettingsSwitch label={t("enabled")} value={enabled} disabled={pending}
       onValueChange={(value) => void change({ op: "skills", id, change: { action: "toggle", id: item.id, enabled: value } })
         .then((result) => { if (result) setEnabled(value); })} /></SettingsCard>}
-    {deleting && <Muted {...{ theme }}>{t("removeItem")}</Muted>}
-    <EditorActions {...{ theme, data }} onClose={deleting ? () => setDeleting(false) : onClose}
-      save={deleting ? undefined : () => void commit()}
-      remove={item ? () => deleting ? void commit(true) : setDeleting(true) : undefined}>
-      {item?.canRestore && !deleting && <Button {...{ theme }} label={t("restore")} disabled={pending}
-        onPress={() => void change({ op: "skills", id, change: { action: "restore", id: item.id } }).then((result) => { if (result) onClose(); })} />}
-    </EditorActions>
+    {item?.canRestore && <View style={wrapRow}><Button {...{ theme }} label={t("restore")} disabled={pending}
+      onPress={() => void change({ op: "skills", id, change: { action: "restore", id: item.id } }).then((result) => { if (result) onClose(); })} /></View>}
+    <EditorActions {...{ theme, data, onClose }} save={() => void commit()}
+      remove={item ? () => setDeleting(true) : undefined} />
   </View>;
 }
 
@@ -157,14 +181,14 @@ function ImportSkills({ theme, id, data, onClose }: Props & { onClose(): void })
       setSelected(result.skills.map((item) => item.id));
     }
   }
-  return <View style={{ gap: 12 }}>
+  return <View style={{ gap: 8 }}>
     {preview ? <SettingsCard>
       {preview.map((item, index) => <SettingsSwitch key={item.id + index} label={item.id} hint={[item.description, item.revision?.slice(0, 8)].filter(Boolean).join(" · ")}
         value={selected.includes(item.id)} onValueChange={(on) => setSelected((list) => on ? [...list, item.id] : list.filter((key) => key !== item.id))} />)}
-    </SettingsCard> : <Field {...{ theme }} label={t("importSource")} value={source} onChangeText={setSource} code maxLength={2048} />}
+    </SettingsCard> : <Field {...{ theme }} label={t("importSource")} placeholder={t("importSourcePlaceholder")} value={source} onChangeText={setSource} code maxLength={2048} />}
     <EditorActions {...{ theme, data }} onClose={onClose}>
-      <Button {...{ theme }} label={t(preview ? "import" : "preview")} primary
-        disabled={pending || Boolean(preview && !selected.length)} onPress={() => {
+      <Button {...{ theme }} label={t(preview ? "import" : "preview")} primary busy={pending}
+        disabled={Boolean(preview && !selected.length)} onPress={() => {
           if (!preview) return void inspect();
           void change({ op: "skills", id, change: { action: "import", source, selected, revision: preview?.[0]?.revision } }).then((result) => { if (result) onClose(); });
         }} />
@@ -181,6 +205,7 @@ function TaskEditor({ theme, id, data, item, locale, onClose, onRun }: Props & {
   const [day, setDay] = useState(Array.isArray(weekly) ? Number(weekly[3]) : 1);
   const [deleting, setDeleting] = useState(false);
   const { t, change, pending } = data;
+  const { target } = useUiMetrics();
   const timezone = item?.timezone ?? (Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
   async function save() {
     if (!prompt.trim() || (!weekly && !cron.trim())) return data.setError(t("incomplete"));
@@ -196,29 +221,28 @@ function TaskEditor({ theme, id, data, item, locale, onClose, onRun }: Props & {
     if (action === "run") onRun();
     else onClose();
   }
-  return <View style={{ gap: 12 }}>
-    <Field {...{ theme }} label={t("taskPrompt")} value={prompt} onChangeText={setPrompt} multiline maxLength={32_000} />
-    <Field {...{ theme }} label={t("taskName")} value={name} onChangeText={setName} maxLength={80} />
+  if (deleting) return <DeletePrompt {...{ theme, data }} onCancel={() => setDeleting(false)} remove={() => void action("delete")} />;
+  return <View style={{ gap: 8 }}>
+    <Field {...{ theme }} label={t("taskPrompt")} placeholder={t("taskPromptPlaceholder")} value={prompt} onChangeText={setPrompt} multiline maxLength={32_000} />
+    <Field {...{ theme }} label={t("taskName")} placeholder={t("taskNamePlaceholder")} value={name} onChangeText={setName} maxLength={80} />
     {weekly ? <>
       <Muted {...{ theme }}>{t("weekday")}</Muted>
-      <View style={wrapRow}>{dayNames(locale).map((name, index) => <Pressable key={index} accessibilityRole="button"
+      <View style={{ ...wrapRow, gap: 4 }}>{dayNames(locale).map((name, index) => <Pressable key={index} accessibilityRole="button"
         accessibilityState={{ selected: day === index }} onPress={() => setDay(index)}
-        style={{ minHeight: 44, minWidth: 44, paddingHorizontal: 6, borderRadius: 9, alignItems: "center", justifyContent: "center",
-          backgroundColor: day === index ? theme.colors.accent : theme.colors.surface1 }}>
-        <Text style={{ color: day === index ? theme.colors.accentForeground : theme.colors.foreground }}>{name}</Text>
+        style={{ minHeight: target, minWidth: target, flexGrow: 1, paddingHorizontal: 6, borderRadius: 8, alignItems: "center", justifyContent: "center",
+          borderWidth: 1, borderColor: day === index ? theme.colors.accent : theme.colors.border,
+          backgroundColor: day === index ? theme.colors.surface1 : "transparent" }}>
+        <ModalText theme={theme} strong={day === index}>{name}</ModalText>
       </Pressable>)}</View>
       <Field {...{ theme }} label={t("time")} value={time} onChangeText={setTime} code maxLength={5} />
     </> : <Field {...{ theme }} label={t("cadence")} value={cron} onChangeText={setCron} code maxLength={100} />}
     <Muted {...{ theme }}>{timezone}</Muted>
-    {deleting && <Muted {...{ theme }}>{t("removeItem")}</Muted>}
-    <EditorActions {...{ theme, data }} onClose={deleting ? () => setDeleting(false) : onClose}
-      save={deleting ? undefined : () => void save()}
-      remove={item ? () => deleting ? void action("delete") : setDeleting(true) : undefined}>
-      {item && item.status !== "completed" && !deleting && <>
-        <Button {...{ theme }} label={t(item.status === "paused" ? "resume" : "pause")} disabled={pending}
-          onPress={() => void action(item.status === "paused" ? "resume" : "pause")} />
-        <Button {...{ theme }} label={t("run")} disabled={pending} onPress={() => void action("run")} />
-      </>}
-    </EditorActions>
+    {item && item.status !== "completed" && <View style={wrapRow}>
+      <Button {...{ theme }} label={t(item.status === "paused" ? "resume" : "pause")} disabled={pending}
+        onPress={() => void action(item.status === "paused" ? "resume" : "pause")} />
+      <Button {...{ theme }} label={t("run")} disabled={pending} onPress={() => void action("run")} />
+    </View>}
+    <EditorActions {...{ theme, data, onClose }} save={() => void save()}
+      remove={item ? () => setDeleting(true) : undefined} />
   </View>;
 }
