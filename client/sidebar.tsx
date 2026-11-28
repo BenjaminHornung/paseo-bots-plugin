@@ -1,10 +1,12 @@
 import { useState, type ReactNode } from "react";
 import type { AgentRef, PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { Icon, Modal } from "@getpaseo/plugin/client/ui";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, Text, View, type PressableStateCallbackType } from "react-native";
 import { useAssistantData, useAssistantList } from "./data";
 import { AssistantSettings } from "./settings";
 import { Button, Muted, Portrait, Status, row, type Theme } from "./ui";
+
+const COLLAPSED_BOT_LIMIT = 7;
 
 function SidebarAction({ theme, label, icon, onPress, visible = true }: {
   theme: Theme; label: string; icon: string; onPress(): void; visible?: boolean;
@@ -49,7 +51,12 @@ export function AssistantSidebar({ theme, host, layout, openScreen, currentScree
   const data = useAssistantData();
   const { t, change, pending } = data;
   const [settings, setSettings] = useState<{ id?: string; title: string } | null>(null);
+  const [expanded, setExpanded] = useState(false);
   const botList = useAssistantList(data, host.id);
+  const bots = botList.data?.bots ?? [];
+  const visibleBots = expanded ? bots : bots.slice(0, COLLAPSED_BOT_LIMIT);
+  const touchLayout = layout.compact || layout.platform !== "web";
+  const toggleLabel = t(expanded ? "showLess" : "showMore");
   function openAgent(ref: AgentRef) {
     openScreen({ screenId: "open-chat", params: { agentId: ref.id, serverId: ref.hostId } });
   }
@@ -64,7 +71,7 @@ export function AssistantSidebar({ theme, host, layout, openScreen, currentScree
       <Status {...{ theme }} text={botList.isError ? data.label(botList.error) : data.error} />
       {botList.isPending && <Muted {...{ theme }}>{t("loading")}</Muted>}
       {botList.isError && <Button {...{ theme }} label={t("retry")} onPress={() => void botList.refetch()} />}
-      {botList.data?.bots?.map((bot) => (
+      {visibleBots.map((bot) => (
         <NavigationRow key={bot.id} {...{ theme }} label={bot.name} icon={<Portrait bot={bot} size={30} />}
           active={currentScreen?.params.agentId === bot.agentId}
           onPress={() => {
@@ -75,8 +82,21 @@ export function AssistantSidebar({ theme, host, layout, openScreen, currentScree
           }}
           settingsLabel={bot.name + " · " + t("settings")}
           onSettings={() => setSettings({ id: bot.id, title: t("settings") })}
-          touchLayout={layout.compact || layout.platform !== "web"} />
+          touchLayout={touchLayout} />
       ))}
+      {bots.length > COLLAPSED_BOT_LIMIT && (
+        <Pressable testID="paseo-bots-toggle-list" accessibilityRole="button" accessibilityLabel={toggleLabel}
+          accessibilityState={{ expanded }} aria-expanded={expanded} onPress={() => setExpanded((value) => !value)}
+          style={({ pressed, hovered }: PressableStateCallbackType & { hovered?: boolean }) => ({
+            ...row, minHeight: touchLayout ? 44 : 36, marginHorizontal: 8, paddingLeft: 12, paddingRight: 8,
+            backgroundColor: pressed || hovered ? theme.colors.surface2 : "transparent", borderRadius: 9,
+          })}>
+          <View style={{ width: 30, alignItems: "center" }}>
+            <Icon name={expanded ? "ChevronUp" : "ChevronDown"} size={14} color={theme.colors.foregroundMuted} />
+          </View>
+          <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 14 }}>{toggleLabel}</Text>
+        </Pressable>
+      )}
     </View>
     {settings && <Modal open title={settings.title} onOpenChange={(open) => { if (!open) setSettings(null); }}>
       <Modal.Content contentContainerStyle={{ padding: 16 }}>

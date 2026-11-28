@@ -103,3 +103,25 @@ test("desktop conceals each Bot's settings at rest and touch layouts keep it vis
     assert.equal(pressStyles.get(settings).opacity, 1);
   }
 });
+
+test("Bot groups get an expand control only after seven visible rows", () => {
+  const key = ["assistants", "list", "host"];
+  const extra = Array.from({ length: 7 }, (_, index) => ({
+    ...fixture, id: "bot-" + index, name: "Bot " + (index + 2),
+  }));
+  try {
+    cache.setQueryData(key, { bots: [fixture, ...extra.slice(0, 6)] });
+    const shortList = renderSidebar();
+    assert.match(shortList, /Bot 7/);
+    assert.doesNotMatch(shortList, /showMore/);
+
+    cache.setQueryData(key, { bots: [fixture, ...extra] });
+    const longList = renderSidebar();
+    assert.match(longList, /Ally/);
+    assert.match(longList, /Bot 7/);
+    assert.doesNotMatch(longList, /Bot 8/);
+    assert.match(longList, /showMore/);
+  } finally {
+    cache.setQueryData(key, { bots: [fixture] });
+  }
+});
