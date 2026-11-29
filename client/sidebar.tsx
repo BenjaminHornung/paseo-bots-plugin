@@ -51,7 +51,7 @@ function BotPortrait({ bot, theme, t, backdrop, pendingReview }: {
     status: agent.status, nativeAttention: !agent.background && agent.requiresAttention,
     attentionReason: agent.attentionReason, backgroundWork: agent.backgroundWork?.count ?? 0,
   }));
-  const waiting = pendingReview || state?.attentionReason === "permission";
+  const waiting = pendingReview || Boolean(bot.waiting) || state?.attentionReason === "permission";
   const running = bot.running || state?.status === "running" || state?.status === "initializing" || Boolean(state?.backgroundWork);
   const failed = bot.unread?.failed || (state?.nativeAttention && state.attentionReason === "error");
   const finished = bot.unread || (state?.nativeAttention && state.attentionReason === "finished");
@@ -117,7 +117,7 @@ function AcknowledgeBotResult({ botId, agentId, resultId, focused, call }: {
 }
 
 export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes }: PluginSidebarItemProps & {
-  reviewScopes?: ReadonlyMap<string, Pick<ReviewScope, "draftIds">>;
+  reviewScopes?: ReadonlyMap<string, Pick<ReviewScope, "draftIds"> & Partial<Pick<ReviewScope, "botId">>>;
 }) {
   const data = useAssistantData();
   const live = useAssistantChanges();
@@ -135,13 +135,23 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
   const touchLayout = layout.compact || layout.platform !== "web";
   const toggleLabel = t(expanded ? "showLess" : "showMore");
   const activeBot = bots.find((bot) => bot.id === activeBotId);
+  const unreadAgentId = activeBot?.unread?.agentId ?? activeBot?.agentId;
+  const pendingReviewBots = new Set<string>();
+  if (reviewScopes) {
+    for (const [agentId, scope] of reviewScopes) {
+      if (!scope.draftIds.length) continue;
+      if (scope.botId) pendingReviewBots.add(scope.botId);
+      const owner = bots.find((bot) => bot.agentId === agentId);
+      if (owner) pendingReviewBots.add(owner.id);
+    }
+  }
   function openAgent(ref: AgentRef) {
     openScreen({ screenId: "open-chat", params: { agentId: ref.id, serverId: ref.hostId } });
   }
 
   return <>
-    {!settings && focusedComposer && activeBot?.agentId && activeBot.unread &&
-      <AcknowledgeBotResult botId={activeBot.id} agentId={activeBot.agentId} resultId={activeBot.unread.id}
+    {!settings && focusedComposer && activeBot && unreadAgentId && activeBot.unread &&
+      <AcknowledgeBotResult botId={activeBot.id} agentId={unreadAgentId} resultId={activeBot.unread.id}
         focused={focusedComposer} call={data.call} />}
     <View style={{ marginTop: 8, paddingTop: 4, paddingBottom: 8, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
       <View style={{ ...row, justifyContent: "space-between", marginHorizontal: 8,
@@ -161,7 +171,7 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
       {visibleBots.map((bot) => (
         <NavigationRow key={bot.id} {...{ theme }} label={bot.name}
           icon={(backdrop) => <BotPortrait {...{ bot, theme, t, backdrop }}
-            pendingReview={Boolean(bot.agentId && reviewScopes?.get(bot.agentId)?.draftIds.length)} />}
+            pendingReview={pendingReviewBots.has(bot.id)} />}
           active={bot.id === activeBotId}
           onPress={() => {
             const request = ++latestOpen.current;

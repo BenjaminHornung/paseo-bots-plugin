@@ -43,7 +43,7 @@ export function useScheduleAgent(initial: TaskAgent | undefined, enabled: boolea
 
   const fields = !enabled ? null : providers.isError || options.isError ? <View style={{ gap: 8, alignItems: "flex-start" }}>
     <Muted theme={theme}>{t("scheduleAgentUnavailable")}</Muted>
-    <Button theme={theme} quiet label={t("retry")} onPress={() => { void providers.refetch(); if (provider) void options.refetch(); }} />
+    <Button theme={theme} outline label={t("retry")} onPress={() => { void providers.refetch(); if (provider) void options.refetch(); }} />
   </View> : <View style={{ gap: 12 }}>
     <SettingsCard>
       <SettingsSelect label={t("scheduleAgent")} value={provider} options={providerOptions}

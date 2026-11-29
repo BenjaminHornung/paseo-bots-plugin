@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Bot, Memory, Profile } from "../shared/bots";
+import type { Bot, Profile } from "../shared/bots";
 import { createSerialQueue } from "./serial-queue.ts";
 
-export type Assistant = Omit<Bot, "running"> & {
+export type Assistant = Omit<Bot, "running" | "waiting"> & {
   history: string[];
   scheduleIds?: string[];
-  memories: Memory[];
+  memories?: unknown[];
 };
 
 const initial: Profile = { name: "Ally", role: "", portrait: "square", color: "#89D3AE" };
@@ -27,12 +27,10 @@ export function createStore(root: string) {
   }
   async function read(): Promise<Assistant[]> {
     try {
-      const bots: Assistant[] = JSON.parse(await readFile(file, "utf8"));
-      for (const bot of bots) for (const memory of bot.memories) memory.revision ??= 1;
-      return bots;
+      return (JSON.parse(await readFile(file, "utf8")) as Assistant[]).map((bot) => ({ ...bot, memoryEnabled: bot.memoryEnabled ?? true }));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      const bots = [{ ...initial, id: "primary", primary: true, agentId: null, history: [], memories: [] }];
+      const bots = [{ ...initial, memoryEnabled: true, id: "primary", primary: true, agentId: null, history: [] }];
       await save(bots);
       return bots;
     }
@@ -54,13 +52,13 @@ export function createStore(root: string) {
     list: () => serialized(read),
     get: (id: string) => serialized(async () => find(await read(), id)),
     workspace: (id: string) => join(root, "bots", id, "workspace"),
-    create: (profile: Pick<Profile, "name"> & Partial<Profile>) => mutate((bots) => {
+    create: (profile: Pick<Profile, "name"> & Partial<Profile> & { memoryEnabled?: boolean }) => mutate((bots) => {
       const bot: Assistant = { ...newProfile(profile),
-        id: randomUUID(), primary: false, agentId: null, history: [], memories: [] };
+        memoryEnabled: profile.memoryEnabled ?? true, id: randomUUID(), primary: false, agentId: null, history: [] };
       bots.push(bot);
       return bot;
     }),
-    update: (id: string, profile: Partial<Profile>) => mutate((bots) => Object.assign(find(bots, id), profile)),
+    update: (id: string, profile: Partial<Profile> & { memoryEnabled?: boolean }) => mutate((bots) => Object.assign(find(bots, id), profile)),
     remove: (id: string) => mutate((bots) => {
       const bot = find(bots, id);
       if (bot.primary) throw new Error("PRIMARY_ASSISTANT");
@@ -85,29 +83,15 @@ export function createStore(root: string) {
     }),
     recordResult: (id: string, agentId: string, failed: boolean) => mutate((bots) => {
       const bot = bots.find((item) => item.id === id);
-      if (bot?.agentId !== agentId) return false;
-      bot.unread = { id: randomUUID(), failed };
+      if (!bot || bot.history.includes(agentId)) return false;
+      bot.unread = { id: randomUUID(), failed, agentId };
       return true;
     }),
     markViewed: (id: string, agentId: string, resultId: string) => mutate((bots) => {
       const bot = find(bots, id);
-      if (bot.agentId !== agentId || bot.unread?.id !== resultId) return false;
+      if (!bot.unread || (bot.unread.agentId ?? bot.agentId) !== agentId || bot.unread.id !== resultId) return false;
       delete bot.unread;
       return true;
-    }),
-    memory: (id: string, input: { id?: string; text?: string; revision?: number }, source: Memory["source"] = "user") => mutate((bots) => {
-      const bot = find(bots, id);
-      const index = input.id ? bot.memories.findIndex((item) => item.id === input.id) : -1;
-      if (input.id && index === -1) throw new Error("MEMORY_NOT_FOUND");
-      const previous = bot.memories[index];
-      if (previous && previous.revision !== input.revision) throw new Error("MEMORY_CONFLICT");
-      if (index >= 0) bot.memories.splice(index, 1);
-      if (input.text !== undefined) {
-        bot.memories.unshift({
-          id: input.id ?? randomUUID(), text: input.text, source, updated: new Date().toISOString(), revision: (previous?.revision ?? 0) + 1,
-        });
-      }
-      return bot.memories;
     }),
   };
 }

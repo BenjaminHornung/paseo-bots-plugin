@@ -25,6 +25,8 @@ export function assistantErrorKey(code: string) {
     case "BOT_AGENT_UNAVAILABLE": return "botAgentUnavailable";
     case "SKILL_USER_OWNED": return "userSkill";
     case "MEMORY_CONFLICT": return "stale";
+    case "MEMORY_ID_REQUIRED": return "stale";
+    case "INVALID_EXPIRES_AT": return "invalidExpiresAt";
     case "REVIEW_NO_CHANGES": return "reviewNoChanges";
     case "TASK_CADENCE_UNSUPPORTED": return "reviewInvalidTiming";
     case "PRIMARY_ASSISTANT": return "protected";
@@ -73,6 +75,9 @@ export function useAssistantData(live = false) {
       }
       return result;
     } catch (failure) {
+      if (!live && failure instanceof Error && failure.message === "MEMORY_CONFLICT" && "id" in input) {
+        await refresh(cache, { id: input.id, area: "details" });
+      }
       setError(label(failure));
       return null;
     }

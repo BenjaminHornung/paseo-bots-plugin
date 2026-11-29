@@ -22,12 +22,12 @@ export function useUiMetrics() {
   return useContext(uiMetrics) ?? { ...getUiTypography(), target: 44, inset: 16 };
 }
 
-export function ModalText({ theme, children, muted, strong, size = "body" }: {
-  theme: Theme; children: ReactNode; muted?: boolean; strong?: boolean; size?: "body" | "caption" | "title";
+export function ModalText({ theme, children, muted, strong, size = "body", numberOfLines }: {
+  theme: Theme; children: ReactNode; muted?: boolean; strong?: boolean; size?: "body" | "caption" | "title"; numberOfLines?: number;
 }) {
   const { fontFamily, fontSize } = useUiMetrics();
   const sizePoints = size === "title" ? fontSize + 4 : size === "caption" ? Math.max(10, fontSize - 2) : fontSize;
-  return <Text style={{ color: muted ? theme.colors.foregroundMuted : theme.colors.foreground,
+  return <Text numberOfLines={numberOfLines} style={{ color: muted ? theme.colors.foregroundMuted : theme.colors.foreground,
     fontFamily, fontSize: sizePoints, lineHeight: Math.ceil(sizePoints * 1.5), fontWeight: strong ? "600" : "400" }}>{children}</Text>;
 }
 
@@ -75,9 +75,9 @@ export function Portrait({ bot, size = 36 }: { bot: Pick<Bot, "portrait" | "colo
   );
 }
 
-export function Button({ theme, label, onPress, icon, primary, danger, disabled, iconOnly, busy, quiet }: {
+export function Button({ theme, label, onPress, icon, primary, danger, disabled, iconOnly, busy, quiet, outline }: {
   theme: Theme; label: string; onPress(): void; icon?: string; primary?: boolean; danger?: boolean;
-  disabled?: boolean; iconOnly?: boolean; busy?: boolean; quiet?: boolean;
+  disabled?: boolean; iconOnly?: boolean; busy?: boolean; quiet?: boolean; outline?: boolean;
 }) {
   const { colors } = theme;
   const { fontFamily, fontSize, target } = useUiMetrics();
@@ -90,9 +90,9 @@ export function Button({ theme, label, onPress, icon, primary, danger, disabled,
       disabled={disabled || busy} onPress={onPress} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
       style={({ pressed, hovered }: PressableStateCallbackType & { hovered?: boolean }) => ({
         ...row, justifyContent: "center", minHeight: target, minWidth: target, paddingHorizontal: iconOnly ? 0 : 12,
-        backgroundColor: filled ? colors.accent : pressed || hovered ? colors.surface2 : iconOnly || quiet ? "transparent" : colors.surface1,
+        backgroundColor: filled ? colors.accent : pressed || hovered ? colors.surface2 : iconOnly || quiet || outline ? "transparent" : colors.surface1,
         borderWidth: 1, borderRadius: 8,
-        borderColor: focused ? colors.accent : danger && primary ? colors.statusDanger : iconOnly || quiet || filled ? "transparent" : colors.border,
+        borderColor: focused ? colors.accent : danger && primary ? colors.statusDanger : iconOnly || quiet || filled ? "transparent" : outline ? colors.foregroundMuted : colors.border,
         opacity: disabled && !busy ? .5 : filled && (pressed || hovered) ? .86 : 1,
       })}>
       {busy ? <ActivityIndicator size={14} color={tint} /> : icon && <Icon name={icon} size={16} color={tint} />}
@@ -117,7 +117,7 @@ export function ConfirmDelete({ theme, data, title, onCancel, onDelete }: {
     <ModalText theme={theme} strong>{title ?? t("removeItem")}</ModalText>
     <Status theme={theme} text={error} />
     <ActionBar>
-      <Button theme={theme} quiet label={t("cancel")} disabled={pending} onPress={onCancel} />
+      <Button theme={theme} outline label={t("cancel")} disabled={pending} onPress={onCancel} />
       <Button theme={theme} label={t("remove")} primary danger busy={pending} onPress={onDelete} />
     </ActionBar>
   </View>;

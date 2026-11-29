@@ -10,18 +10,53 @@ const name = z.string().trim().min(1).max(80);
 const content = z.string().trim().min(1).max(32_000);
 const role = z.string().trim().max(16_000);
 const color = z.string().regex(/^#[0-9A-Fa-f]{6}$/);
-export const profile = z.object({ name, role: role.optional(), portrait: portrait.optional(), color: color.optional() });
+export const profile = z.object({ name, role: role.optional(), portrait: portrait.optional(), color: color.optional(), memoryEnabled: z.boolean().optional() });
 const profileResult = z.object({ name, role, portrait, color });
 export type Profile = z.infer<typeof profileResult>;
 const agentRef = z.object({ kind: z.literal("agent"), id, key: z.string(), hostId: id });
-const memory = z.object({ id, text: z.string(), source: z.enum(["bot", "user"]), updated: z.string(), revision: z.number().int().positive() });
-const bot = profileResult.extend({ id: botId, primary: z.boolean(), agentId: id.nullable(),
-  unread: z.object({ id, failed: z.boolean() }).optional(),
+export const MEMORY_CATEGORIES = ["preferences", "facts", "events", "experience", "rules"] as const;
+export const memoryCategory = z.enum(MEMORY_CATEGORIES);
+export type MemoryCategory = z.infer<typeof memoryCategory>;
+
+const memoryHistoryItem = z.object({
+  revision: z.number().int().positive(),
+  action: z.enum(["add", "update", "merge", "forget", "restore"]),
+  by: z.enum(["bot", "user", "system"]),
+  at: z.string(),
+  reason: z.string().optional(),
+  previousL0: z.string().optional(),
+});
+export type MemoryHistoryItem = z.infer<typeof memoryHistoryItem>;
+
+const memory = z.object({
+  id,
+  uri: z.string().min(1).max(200),
+  category: memoryCategory,
+  l0: z.string().max(200),
+  l1: z.string().max(1200),
+  l2: z.string().max(32_000),
+  tags: z.array(z.string().max(64)).max(10),
+  entities: z.array(z.string().max(80)).max(12),
+  importance: z.number().int().min(1).max(5),
+  pinned: z.boolean(),
+  source: z.enum(["bot", "user"]),
+  expiresAt: z.string().optional(),
+  archived: z.boolean(),
+  revision: z.number().int().positive(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  lastAccessedAt: z.string().optional(),
+  accessCount: z.number().int().min(0),
+  history: z.array(memoryHistoryItem),
+});
+const bot = profileResult.extend({ memoryEnabled: z.boolean().default(true), id: botId, primary: z.boolean(), agentId: id.nullable(),
+  unread: z.object({ id, failed: z.boolean(), agentId: id.optional() }).optional(),
   running: z.boolean().optional(),
+  waiting: z.boolean().optional(),
 });
 export const skillId = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(64);
 const skillDraft = z.object({ id: skillId, description: z.string().trim().min(1).max(1024), body: content, replace: id.optional() });
-export const botEdit = z.object({ targetId: botId.optional(), profile: profile.partial(), replace: id.optional() });
+export const botEdit = z.object({ targetId: botId.optional(), profile: profile.omit({ memoryEnabled: true }).partial(), replace: id.optional() });
 const skill = z.object({
   id: skillId, description: z.string(), body: z.string(), enabled: z.boolean(),
   source: z.enum(["bot", "user", "local", "github", "skills.sh"]),
@@ -47,7 +82,92 @@ export const skillAction = z.discriminatedUnion("action", [
   z.object({ action: z.literal("import"), source: z.string().trim().min(1).max(2048), selected: z.array(skillId).min(1).optional(), revision: z.string().regex(/^[a-f0-9]{40}$/).optional() }),
   z.object({ action: z.literal("preview"), source: z.string().trim().min(1).max(2048) }),
 ]);
-export const memoryAction = z.object({ id: id.optional(), text: content.optional(), revision: z.number().int().positive().optional() });
+const expiresAtField = z.string().trim().max(64).refine(
+  (value) => !value || Number.isFinite(Date.parse(value)),
+  "INVALID_EXPIRES_AT",
+);
+
+export const memoryAction = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("list"),
+    category: memoryCategory.optional(),
+    query: z.string().trim().max(200).optional(),
+    pinnedOnly: z.boolean().optional(),
+    includeArchived: z.boolean().optional(),
+  }),
+  z.object({
+    action: z.literal("save"),
+    id: id.optional(),
+    revision: z.number().int().positive().optional(),
+    category: memoryCategory.default("facts"),
+    l0: z.string().trim().max(200).optional(),
+    l1: z.string().trim().max(1200).optional(),
+    l2: content,
+    tags: z.array(z.string().trim().min(1).max(64)).max(10).optional(),
+    entities: z.array(z.string().trim().min(1).max(80)).max(12).optional(),
+    importance: z.number().int().min(1).max(5).optional(),
+    pinned: z.boolean().optional(),
+    expiresAt: expiresAtField.optional(),
+    reason: z.string().trim().max(240).optional(),
+  }),
+  z.object({
+    action: z.literal("forget"),
+    id,
+    revision: z.number().int().positive(),
+    reason: z.string().trim().max(240).optional(),
+    permanent: z.boolean().optional(),
+  }),
+  z.object({
+    action: z.literal("restore"),
+    id,
+    revision: z.number().int().positive(),
+    reason: z.string().trim().max(240).optional(),
+  }),
+  z.object({ action: z.literal("reset-cache") }),
+]);
+
+export const memLsInput = z.object({
+  category: memoryCategory.optional(),
+  includeArchived: z.boolean().optional(),
+});
+export const memSearchInput = z.object({
+  query: z.string().trim().min(1).max(400),
+  category: memoryCategory.optional(),
+  tags: z.array(z.string().trim().min(1).max(64)).max(10).optional(),
+  minImportance: z.number().int().min(1).max(5).optional(),
+  detailLevel: z.enum(["l0", "l1"]).optional(),
+  limit: z.number().int().min(1).max(20).optional(),
+});
+export const memOverviewInput = z.object({
+  category: memoryCategory.optional(),
+  targets: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
+});
+export const memReadInput = z.object({
+  target: z.string().trim().min(1).max(200),
+  includeHistory: z.boolean().optional(),
+});
+export const memUpsertInput = z.object({
+  id: id.optional(),
+  revision: z.number().int().positive().optional(),
+  uri: z.string().trim().min(1).max(200).optional(),
+  category: memoryCategory,
+  l0: z.string().trim().max(200).optional(),
+  l1: z.string().trim().max(1200).optional(),
+  l2: content,
+  tags: z.array(z.string().trim().min(1).max(64)).max(10).optional(),
+  entities: z.array(z.string().trim().min(1).max(80)).max(12).optional(),
+  importance: z.number().int().min(1).max(5).optional(),
+  pinned: z.boolean().optional(),
+  expiresAt: expiresAtField.optional(),
+  mode: z.enum(["auto", "add", "update", "merge"]).optional(),
+  reason: z.string().trim().max(240).optional(),
+});
+export const memForgetInput = z.object({
+  target: z.string().trim().min(1).max(200),
+  revision: z.number().int().positive(),
+  reason: z.string().trim().max(240).optional(),
+  permanent: z.boolean().optional(),
+});
 export const taskAction = z.discriminatedUnion("action", [
   z.object({ action: z.literal("list") }),
   z.object({ action: z.literal("save"), id: id.optional(), name: name.optional(), prompt: content,

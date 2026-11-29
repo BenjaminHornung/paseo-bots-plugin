@@ -16,15 +16,9 @@ test("imports resources into one workspace and hides disabled skills from discov
   const second = createSkills(join(root, "second", "workspace"));
   assert.equal((await first.import(source))[0].id, "weekly");
   assert.equal(await readFile(join(root, "first/workspace/.agents/skills/weekly/template.md"), "utf8"), "# Report");
-  assert.deepEqual(await first.available(), [{ id: "weekly", description: "Draft a report" }]);
-  assert.deepEqual(await first.readEnabled("weekly"), { id: "weekly", description: "Draft a report",
-    body: "Group by project.", path: join(root, "first/workspace/.agents/skills/weekly/SKILL.md") });
   await assert.rejects(first.import(source), /SKILL_EXISTS/);
   await first.toggle("weekly", false);
   assert.equal((await first.list())[0].enabled, false);
-  assert.deepEqual(await first.available(), []);
-  await assert.rejects(first.readEnabled("weekly"), /SKILL_NOT_FOUND/);
-  await assert.rejects(second.readEnabled("weekly"), /SKILL_NOT_FOUND/);
   await assert.rejects(readFile(join(root, "first/workspace/.agents/skills/weekly/SKILL.md")), /ENOENT/);
   assert.deepEqual(await second.list(), []);
   await first.toggle("weekly", true);

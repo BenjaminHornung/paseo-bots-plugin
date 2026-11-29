@@ -6,8 +6,11 @@ import { setTimeout as delay } from "node:timers/promises";
 import { defineAgentTool, type PluginServerContext } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import { BOT_METADATA_KEY, REVIEW_KIND, SCHEDULE_RESULT_KIND, assistantChanges, assistantRpc, botEdit,
-  memoryAction, profile, reviewChanges, reviewRpc, skillAction, skillId, taskAction, type ChangeTarget, type ReviewDraft, type ReviewRow, type ReviewScope, type Skill, type SkillManagementChange, type TaskAgent, type TaskChange } from "./shared/bots";
-import { selectAgentConfig } from "./server/agent-config";
+  memForgetInput, memLsInput, memOverviewInput, memReadInput, memSearchInput, memUpsertInput,
+  profile, reviewChanges, reviewRpc, skillAction, skillId, taskAction, type ChangeTarget, type ReviewDraft, type ReviewRow, type ReviewScope, type Skill, type SkillManagementChange, type TaskAgent, type TaskChange } from "./shared/bots";
+import { preferredAgentConfig, selectAgentConfig } from "./server/agent-config";
+import { createMemoryStore } from "./server/memory";
+import { EXTRACTOR_METADATA_KEY, extractTurnMemories } from "./server/memory-extractor";
 import { createStore, type Assistant } from "./server/store";
 import { createSkills } from "./server/skills";
 import { applyTaskChange, editTask, localDaemon, moveTasks, previewTaskChange, removeTasks, upgradeTaskPermissions } from "./server/schedules";
@@ -21,7 +24,7 @@ type ScheduledRun = z.infer<typeof runnerSchema>;
 
 type Paseo = Parameters<Parameters<PluginServerContext["addHook"]>[1]>[1]["paseo"];
 const readableErrors = new Set([
-  "PRIMARY_ASSISTANT", "ASSISTANT_NOT_FOUND", "AGENT_NOT_FOUND", "MEMORY_NOT_FOUND", "MEMORY_CONFLICT", "SKILL_EXISTS", "SKILL_USER_OWNED", "SKILL_NO_HISTORY",
+  "PRIMARY_ASSISTANT", "ASSISTANT_NOT_FOUND", "AGENT_NOT_FOUND", "MEMORY_NOT_FOUND", "MEMORY_CONFLICT", "MEMORY_ID_REQUIRED", "INVALID_EXPIRES_AT", "SKILL_EXISTS", "SKILL_USER_OWNED", "SKILL_NO_HISTORY",
   "SKILL_NOT_FOUND", "INVALID_SKILL_NAME", "INVALID_SKILL_SOURCE", "NO_SKILLS_FOUND", "AMBIGUOUS_SKILL_SOURCE",
   "INVALID_SKILL_RESOURCE", "TOO_MANY_SKILLS", "TASK_NOT_FOUND", "TASK_OPERATION_FAILED",
   "TASK_CADENCE_UNSUPPORTED", "TASK_AGENT_UNAVAILABLE", "TASK_UNATTENDED_UNAVAILABLE", "SCHEDULE_HOST_UNAVAILABLE", "BOT_AGENT_UNAVAILABLE", "ASSISTANT_BUSY",
@@ -35,20 +38,81 @@ export default function contribute(server: PluginServerContext) {
   const root = join(home, "plugin-data", "personal-assistants");
   const dataPath = mkdir(root, { recursive: true, mode: 0o700 }).then(() => realpath(root));
   const ready = dataPath.then(createStore);
+  const memoriesReady = Promise.all([dataPath, ready]).then(([path, store]) => createMemoryStore(path, store));
   const reviews = Promise.all([ready, dataPath]).then(([store, path]) => createReviews(store, path));
   type ProposedReview = { agentId: string; id: string; replace?: string; conflict?: boolean };
   const reviewScopes = new Map<string, ReviewScope>();
   const reviewListeners = new Set<(proposed?: ProposedReview) => void>();
   const listeners = new Set<(target: ChangeTarget) => Promise<void>>();
   const serialized = createSerialQueue();
+  const extractionQueues = new Map<string, ReturnType<typeof createSerialQueue>>();
+  function extractionQueue(botId: string) {
+    let queue = extractionQueues.get(botId);
+    if (!queue) {
+      queue = createSerialQueue();
+      extractionQueues.set(botId, queue);
+    }
+    return queue;
+  }
   const lifetime = new AbortController();
   const pendingRuns = new Map<string, "queued" | "running">();
   const openingBots = new Map<string, string>();
   const checkedWorkspaceTitles = new Set<string>();
-  const backgroundTurns = new Map<string, string | null>();
+  const botTurns = new Map<string, { botId: string; turnId: string | null }>();
+  const botPermissions = new Map<string, { botId: string; requestIds: Set<string> }>();
   const scheduledTurns = new Map<string, string>();
   const runners = new Map<string, ScheduledRun>();
   const reportedRunners = new Set<string>();
+
+  type AgentIdentity = {
+    id: string;
+    cwd: string;
+    background?: boolean;
+    parentAgentId?: string | null;
+    labels?: Readonly<Record<string, string>>;
+    metadata?: Readonly<Record<string, unknown>>;
+  };
+
+  function isBotMember(store: Awaited<typeof ready>, bot: Assistant, agent: AgentIdentity) {
+    if (agent.cwd !== store.workspace(bot.id) || bot.history.includes(agent.id)) return false;
+    if (agent.parentAgentId || agent.labels?.["paseo.parent-agent-id"]) return false;
+    if (agent.id === bot.agentId || agent.id === openingBots.get(bot.id)) return true;
+    if (agent.background) return false;
+    if (typeof agent.metadata?.[EXTRACTOR_METADATA_KEY] === "string") return false;
+    const tagged = agent.metadata?.[BOT_METADATA_KEY];
+    return tagged === bot.id || typeof tagged !== "string";
+  }
+
+  function resolveBotForAgent(store: Awaited<typeof ready>, bots: Assistant[], agent: AgentIdentity) {
+    const tagged = agent.metadata?.[BOT_METADATA_KEY];
+    if (typeof tagged === "string") {
+      const bot = bots.find((item) => item.id === tagged);
+      return bot && isBotMember(store, bot, agent) ? bot : undefined;
+    }
+    return bots.find((bot) => isBotMember(store, bot, agent));
+  }
+
+  async function assertBotAgent(paseo: Paseo, store: Awaited<typeof ready>, bot: Assistant, agentId: string) {
+    if (bot.agentId === agentId || reviewScopes.get(agentId)?.botId === bot.id) return;
+    const snapshot = (await paseo.agents?.ref(agentId)?.refresh())?.agent;
+    if (!snapshot || !isBotMember(store, bot, snapshot)) throw new Error("AGENT_NOT_FOUND");
+  }
+
+  type ListedAgent = Awaited<ReturnType<Paseo["agents"]["list"]>>["entries"][number]["agent"];
+
+  async function listWorkspaceAgents(paseo: Paseo, cwd: string) {
+    const found: ListedAgent[] = [];
+    if (!paseo.agents?.list) return found;
+    let cursor: string | undefined;
+    do {
+      const page = await paseo.agents.list({ includeBackground: true, page: { limit: 100, cursor } });
+      for (const { agent } of page.entries) {
+        if (agent.cwd === cwd) found.push(agent);
+      }
+      cursor = page.pageInfo?.nextCursor ?? undefined;
+    } while (cursor);
+    return found;
+  }
 
   function notify(target: ChangeTarget = "list") {
     for (const listener of listeners) void listener(target).catch(() => undefined);
@@ -115,9 +179,12 @@ export default function contribute(server: PluginServerContext) {
     const projectId = knownProject?.projectId ?? await withLocalDaemon(async (client) => {
       const { project, error } = await client.addProject(projectRoot);
       if (!project || error) throw new Error(error ?? "Could not register the Paseo Bots project");
-      if (!project.projectCustomName) await client.renameProject(project.projectId, "Paseo Bots");
+      if (!project.projectCustomName) await client.renameProject(project.projectId, "Bot");
       return project.projectId;
     });
+    if (knownProject?.projectCustomName === "Paseo Bots") {
+      await withLocalDaemon((client) => client.renameProject(projectId, "Bot"));
+    }
     return paseo.workspaces.create({ source: { kind: "directory", path: cwd, projectId }, title: "Bot", background: true,
       idempotencyKey: "personal-assistants:shared-project:" + bot.id });
   }
@@ -129,6 +196,13 @@ export default function contribute(server: PluginServerContext) {
     const workspace = state?.workspaceId && state.cwd === cwd ? paseo.workspaces.ref(state.workspaceId) : null;
     const snapshot = workspace && !checkedWorkspaceTitles.has(workspace.id) ? await workspace.refresh() : null;
     if (workspace && snapshot?.background) {
+      if (snapshot.projectRootPath === join(await dataPath, "bots") && snapshot.projectCustomName === "Paseo Bots") {
+        try {
+          await withLocalDaemon((client) => client.renameProject(snapshot.projectId, "Bot"));
+        } catch (failure) {
+          console.warn("Could not rename bot project:", failure);
+        }
+      }
       const title = snapshot.title?.trim();
       if (!title || title.toLowerCase() === "workspace" || title === bot.name) {
         try {
@@ -156,6 +230,28 @@ export default function contribute(server: PluginServerContext) {
     if (legacy && (legacy.activeTurn || legacy.status === "running" || legacy.status === "initializing")) {
       throw new Error("ASSISTANT_BUSY");
     }
+    if (!legacy) {
+      const candidates = await listWorkspaceAgents(paseo, cwd);
+      const active = candidates
+        .filter((agent) => !agent.archivedAt && isBotMember(store, bot, agent))
+        .sort((a, b) => (b.updatedAt ?? b.createdAt ?? "").localeCompare(a.updatedAt ?? a.createdAt ?? ""))[0];
+      if (active) {
+        if (active.metadata?.[BOT_METADATA_KEY] !== bot.id) {
+          await paseo.agents.ref(active.id).setMetadata({ [BOT_METADATA_KEY]: bot.id }).catch(() => undefined);
+        }
+        if (bot.agentId && bot.agentId !== active.id) {
+          const from = bot.agentId;
+          await withLocalDaemon((client) => moveTasks(client, from, active.id, async () => {
+            await store.bind(bot.id, active.id);
+            await clearReviewDrafts([from]);
+          }));
+        } else {
+          await store.bind(bot.id, active.id);
+        }
+        notify();
+        return paseo.agents.ref(active.id);
+      }
+    }
     if (existing && legacy?.persistence && legacy.workspaceId && !legacy.archivedAt) {
       const workspace = await createBotWorkspace(paseo, bot, cwd);
       const original = legacy.workspaceId;
@@ -177,7 +273,17 @@ export default function contribute(server: PluginServerContext) {
     }
 
     await mkdir(cwd, { recursive: true, mode: 0o700 });
-    const config = await selectAgentConfig(paseo.providers, cwd);
+    let previous = state;
+    if (!previous) {
+      for (const previousId of bot.history) {
+        const historyState = (await paseo.agents.ref(previousId).refresh())?.agent;
+        if (historyState) {
+          previous = historyState;
+          break;
+        }
+      }
+    }
+    const config = await selectAgentConfig(paseo.providers, cwd, preferredAgentConfig(previous));
     const existingWorkspace = state?.workspaceId ? paseo.workspaces.ref(state.workspaceId) : null;
     const workspace = existingWorkspace && (await existingWorkspace.refresh())?.background
       ? existingWorkspace
@@ -264,7 +370,8 @@ export default function contribute(server: PluginServerContext) {
   async function taskOwner(bot: Assistant, agentId = bot.agentId) {
     const directory = join(await dataPath, "bots");
     const store = await ready;
-    return { agentIds: agentId ? [agentId] : [], directory, scheduleIds: [...(bot.scheduleIds ?? [])],
+    const agentIds = [...new Set([agentId, bot.agentId].filter((value): value is string => Boolean(value)))];
+    return { agentIds, directory, scheduleIds: [...(bot.scheduleIds ?? [])],
       setSchedule: (scheduleId: string, owned: boolean) => store.setSchedule(bot.id, scheduleId, owned) };
   }
 
@@ -301,8 +408,8 @@ export default function contribute(server: PluginServerContext) {
       async prepare() {
         const store = await ready;
         const bot = await store.get(botId);
-        if (bot.agentId !== agentId) throw new Error("AGENT_NOT_FOUND");
-        const owner = await taskOwner(bot);
+        await assertBotAgent(paseo, store, bot, agentId);
+        const owner = await taskOwner(bot, agentId);
         let change = requested;
         if (change.action === "save" && (change.agent || !change.id)) {
           const provider = change.agent?.provider ?? (await paseo.agents.ref(agentId).refresh())?.agent.provider;
@@ -409,7 +516,9 @@ export default function contribute(server: PluginServerContext) {
     const { botId, agentId } = input;
     const store = await reviews;
     try {
-      if ((await (await ready).get(botId)).agentId !== agentId) throw new Error("AGENT_NOT_FOUND");
+      const assistantStore = await ready;
+      const bot = await assistantStore.get(botId);
+      await assertBotAgent(paseo, assistantStore, bot, agentId);
       if (input.op === "list") return { drafts: store.list(botId, agentId) };
       const result = await store.resolve(botId, agentId, input.id, input.op);
       const scope = reviewScopes.get(agentId);
@@ -440,9 +549,13 @@ export default function contribute(server: PluginServerContext) {
       try {
         const store = await ready;
         if (input.op === "list") {
-          const runningBots = new Set(scheduledTurns.values());
+          const runningBots = new Set([
+            ...scheduledTurns.values(),
+            ...[...botTurns.values()].map(({ botId }) => botId),
+          ]);
+          const waitingBots = new Set([...botPermissions.values()].map(({ botId }) => botId));
           return { bots: (await store.list()).map((bot) => ({
-            ...bot, running: runningBots.has(bot.id) || (bot.agentId !== null && backgroundTurns.has(bot.agentId)),
+            ...bot, running: runningBots.has(bot.id), waiting: waitingBots.has(bot.id),
           })) };
         }
         if (input.op === "create") {
@@ -452,7 +565,7 @@ export default function contribute(server: PluginServerContext) {
         }
         const bot = await store.get(input.id);
         switch (input.op) {
-          case "get": return { bot, memories: bot.memories };
+          case "get": return { bot, memories: await (await memoriesReady).listEntries(bot.id, { includeArchived: true }) };
           case "viewed": {
             if (await store.markViewed(bot.id, input.agentId, input.resultId)) notify();
             return {};
@@ -464,7 +577,12 @@ export default function contribute(server: PluginServerContext) {
           }
           case "delete": {
             if (bot.primary) throw new Error("PRIMARY_ASSISTANT");
-            const agentIds = bot.agentId ? [bot.agentId, ...bot.history] : bot.history;
+            const workspaceAgents = await listWorkspaceAgents(paseo, store.workspace(bot.id));
+            const agentIds = [...new Set([
+              ...(bot.agentId ? [bot.agentId] : []),
+              ...bot.history,
+              ...workspaceAgents.filter((agent) => !agent.archivedAt).map((agent) => agent.id),
+            ])];
             const directory = join(await dataPath, "bots");
             if (agentIds.length) {
               await withLocalDaemon((client) => removeTasks(client, { agentIds, directory, scheduleIds: bot.scheduleIds }));
@@ -477,9 +595,30 @@ export default function contribute(server: PluginServerContext) {
           }
           case "open": return agentResult(await open(paseo, bot));
           case "memory": {
-            const memories = await store.memory(bot.id, input.change);
-            notify({ id: bot.id, area: "details" });
-            return { memories };
+            const memory = await memoriesReady;
+            const change = input.change;
+            switch (change.action) {
+              case "list": return { memories: await memory.listEntries(bot.id, change) };
+              case "save": {
+                await memory.upsert(bot.id, { ...change, mode: change.id ? "update" : "add" }, "user");
+                notify({ id: bot.id, area: "details" });
+                return { memories: await memory.listEntries(bot.id, { includeArchived: true }) };
+              }
+              case "forget": {
+                await memory.forget(bot.id, { target: change.id, revision: change.revision, reason: change.reason, permanent: change.permanent }, "user");
+                notify({ id: bot.id, area: "details" });
+                return { memories: await memory.listEntries(bot.id, { includeArchived: true }) };
+              }
+              case "restore": {
+                await memory.restore(bot.id, { id: change.id, revision: change.revision, reason: change.reason }, "user");
+                notify({ id: bot.id, area: "details" });
+                return { memories: await memory.listEntries(bot.id, { includeArchived: true }) };
+              }
+              case "reset-cache": {
+                await memory.resetCache(bot.id);
+                return { memories: await memory.listEntries(bot.id, { includeArchived: true }) };
+              }
+            }
           }
           case "skills": return { skills: await manageSkills(bot.id, input.change, "user") };
           case "tasks": return { tasks: await manageTasks(paseo, bot, input.change) };
@@ -489,6 +628,7 @@ export default function contribute(server: PluginServerContext) {
       }
     }
     if (input.op === "list" || input.op === "get" || input.op === "viewed" ||
+        (input.op === "memory" && input.change.action === "list") ||
         (input.op === "tasks" && (input.change.action === "list" || input.change.action === "run")) ||
         (input.op === "skills" && (input.change.action === "list" || input.change.action === "preview"))) return execute();
     if (input.op === "open") {
@@ -511,11 +651,10 @@ export default function contribute(server: PluginServerContext) {
       name, description, input,
       execute: (value, { agent, paseo }) => serialized(async () => {
         try {
-          const id = agent.metadata[BOT_METADATA_KEY];
-          if (typeof id !== "string") throw new Error("ASSISTANT_NOT_FOUND");
           const store = await ready;
-          const bot = await store.get(id);
-          if (bot.agentId !== agent.id) throw new Error("AGENT_NOT_FOUND");
+          const bot = resolveBotForAgent(store, await store.list(), agent);
+          if (!bot) throw new Error(typeof agent.metadata[BOT_METADATA_KEY] === "string" ? "AGENT_NOT_FOUND" : "ASSISTANT_NOT_FOUND");
+          if (name.startsWith("bot_mem_") && !bot.memoryEnabled) throw new Error("MEMORY_DISABLED");
           const result = await execute(bot, value, paseo, agent.id, agent.workspaceId);
           return { text: JSON.stringify(result), structuredContent: result };
         } catch (error) {
@@ -531,22 +670,60 @@ export default function contribute(server: PluginServerContext) {
     return state.values[key];
   }
 
+  function readBotTool<Schema extends z.ZodType>(
+    name: string, description: string, input: Schema,
+    execute: (bot: Assistant, value: z.output<Schema>) => Promise<unknown>,
+  ) {
+    return defineAgentTool({
+      name, description, input,
+      execute: (value, { agent }) => serialized(async () => {
+        try {
+          const store = await ready;
+          const run = runners.get(agent.id);
+          const bot = run ? await store.get(run.botId) : resolveBotForAgent(store, await store.list(), agent);
+          if (!bot) throw new Error(typeof agent.metadata[BOT_METADATA_KEY] === "string" ? "AGENT_NOT_FOUND" : "ASSISTANT_NOT_FOUND");
+          if (name.startsWith("bot_mem_") && !bot.memoryEnabled) throw new Error("MEMORY_DISABLED");
+          const result = await execute(bot, value);
+          return { text: JSON.stringify(result), structuredContent: result };
+        } catch (error) {
+          return { isError: true, text: errorCode(error) };
+        }
+      }),
+    });
+  }
+
+  const readMemoryTools = [
+    readBotTool("bot_mem_ls", "Browse memory categories (preferences, facts, events, experience, rules) and L0 summaries, or list active entries under one category.",
+      memLsInput, async (bot, value) => ({ role: bot.role, ...(await (await memoriesReady).ls(bot.id, value)) })),
+    readBotTool("bot_mem_search", "Search structured memories with hybrid keyword, bigram, tag, entity, importance, and recency ranking. Returns L0 (or L1) matches.",
+      memSearchInput, async (bot, value) => (await memoriesReady).search(bot.id, value)),
+    readBotTool("bot_mem_overview", "Read L1 structured overviews for a category or specific memory IDs/URIs before loading full L2 details.",
+      memOverviewInput, async (bot, value) => (await memoriesReady).overview(bot.id, value)),
+    readBotTool("bot_mem_read", "Read the full L2 content, metadata, and optional change history for one memory by id or mem:// URI.",
+      memReadInput, async (bot, value) => (await memoriesReady).read(bot.id, value)),
+  ];
+
   const tools = [
     botTool("bot_list", "List Bot IDs and profiles to identify the Bot the user wants to update.",
       z.object({}), async () => ({ bots: (await (await ready).list())
         .map(({ id, name, role, portrait, color }) => ({ id, name, role, portrait, color })) })),
     botTool("bot_create", "Propose a new independent Bot. Paseo shows the user a preview and waits for their confirmation. Pass replace to revise an existing pending draft. Report the proposal as pending.",
-      profile.extend({ replace: z.string().optional() }), async (bot, { replace, ...profile }, paseo, agentId, workspaceId) =>
+      profile.omit({ memoryEnabled: true }).extend({ replace: z.string().optional() }), async (bot, { replace, ...profile }, paseo, agentId, workspaceId) =>
         proposeReview(paseo, bot.id, agentId, workspaceId, { kind: "bot.create", profile, replace })),
     botTool("bot_update", "Propose changes to a Bot profile for user confirmation. Omit targetId to update yourself. Use bot_list to identify another Bot. Send only changed fields, and pass replace to revise a pending draft.",
       botEdit, async (bot, { targetId = bot.id, profile, replace }, paseo, agentId, workspaceId) =>
         proposeReview(paseo, bot.id, agentId, workspaceId, { kind: "bot.edit", targetId, profile, replace })),
-    botTool("bot_memory", "Read your current role and durable memories when no fields are supplied. Set text to add, pass the current id and revision with text to edit, or pass the current id and revision without text to forget an entry. Reread after a revision conflict.",
-      memoryAction, async (bot, value) => {
-        if (!value.id && !value.text) return { role: bot.role, memories: bot.memories };
-        const memories = await (await ready).memory(bot.id, value, "bot");
+    botTool("bot_mem_upsert", "Create, update, or merge a structured memory (preferences, facts, events, experience, rules). In auto mode without id, checks similar candidates first and returns conflict_candidates when matching memories exist; pass id + revision to update/merge or mode='add' to create separately.",
+      memUpsertInput, async (bot, value) => {
+        const result = await (await memoriesReady).upsert(bot.id, value, "bot");
+        if (result.status === "applied") notify({ id: bot.id, area: "details" });
+        return result;
+      }),
+    botTool("bot_mem_forget", "Archive (soft-delete) or permanently delete a memory by id or URI with optimistic revision locking.",
+      memForgetInput, async (bot, value) => {
+        const result = await (await memoriesReady).forget(bot.id, value, "bot");
         notify({ id: bot.id, area: "details" });
-        return { memories };
+        return result;
       }),
     botTool("bot_skills", "Manage your private Skills. Changes apply directly or return a draft, depending on the plugin's approval setting. Pass replace to revise a pending draft. Preview a user-supplied URL before importing selected Skills. Never run imported scripts as part of import.",
       z.object({ change: skillAction, replace: z.string().optional() }), async (bot, { change, replace }, paseo, agentId, workspaceId) => {
@@ -589,12 +766,10 @@ export default function contribute(server: PluginServerContext) {
       return serialized(async () => {
         try {
           const store = await ready;
-          const botId = runners.get(agent.id)?.botId ?? agent.metadata[BOT_METADATA_KEY];
-          if (typeof botId !== "string") throw new Error("ASSISTANT_NOT_FOUND");
-          const bot = await store.get(botId);
-          const workspace = store.workspace(bot.id);
-          if (!runners.has(agent.id) && (bot.agentId !== agent.id || agent.cwd !== workspace)) throw new Error("AGENT_NOT_FOUND");
-          const skills = createSkills(workspace);
+          const run = runners.get(agent.id);
+          const bot = run ? await store.get(run.botId) : resolveBotForAgent(store, await store.list(), agent);
+          if (!bot) throw new Error(typeof agent.metadata[BOT_METADATA_KEY] === "string" ? "AGENT_NOT_FOUND" : "ASSISTANT_NOT_FOUND");
+          const skills = createSkills(store.workspace(bot.id));
           return { structuredContent: id ? await skills.readEnabled(id) : { skills: await skills.available() } };
         } catch (error) {
           return { isError: true, text: errorCode(error) };
@@ -602,30 +777,49 @@ export default function contribute(server: PluginServerContext) {
       });
     },
   });
-  server.addHook("agent.open.before", async ({ request }) => {
-    const id = request.metadata[BOT_METADATA_KEY];
+  server.addHook("agent.create.before", async ({ request }) => {
+    if (request.config.internal || typeof request.metadata?.[EXTRACTOR_METADATA_KEY] === "string") return;
+    const store = await ready;
+    const bot = (await store.list()).find((item) => request.config.cwd === store.workspace(item.id));
+    if (!bot || request.metadata?.[BOT_METADATA_KEY] === bot.id) return;
+    return {
+      ...request,
+      metadata: { ...(request.metadata ?? {}), [BOT_METADATA_KEY]: bot.id },
+    };
+  });
+  server.addHook("agent.open.before", async ({ request }, context) => {
+    if (request.purpose !== "interactive") return;
+    if (typeof request.metadata?.[EXTRACTOR_METADATA_KEY] === "string") return;
     const runId = request.labels["paseo.schedule-run"];
-    if (request.purpose !== "interactive" || (typeof id !== "string" && !runId)) return;
     const store = await ready;
     const bots = await store.list();
     const scheduleId = request.labels["paseo.schedule-id"];
     const scheduledBot = runId && scheduleId && request.cwd === join(await dataPath, "bots")
       ? bots.find((bot) => bot.scheduleIds?.includes(scheduleId)) : undefined;
-    const bot = scheduledBot ?? bots.find((bot) => bot.id === id && request.cwd === store.workspace(bot.id) &&
-      (request.agentId === bot.agentId || request.agentId === openingBots.get(bot.id)));
+    const bot = scheduledBot ?? resolveBotForAgent(store, bots, {
+      id: request.agentId,
+      cwd: request.cwd,
+      background: request.background,
+      parentAgentId: request.labels["paseo.parent-agent-id"] ?? null,
+      labels: request.labels,
+      metadata: request.metadata,
+    });
     if (!bot) return;
-    request.tools.push(readBotSkill);
-    if (!scheduledBot) request.tools.push(...tools);
+    if (!scheduledBot && request.metadata[BOT_METADATA_KEY] !== bot.id) {
+      void context?.paseo?.agents?.ref(request.agentId)?.setMetadata?.({ [BOT_METADATA_KEY]: bot.id }).catch(() => undefined);
+    }
+    request.tools.push(readBotSkill, ...(bot.memoryEnabled ? readMemoryTools : []));
+    if (!scheduledBot) request.tools.push(...tools.filter((tool) => bot.memoryEnabled || !tool.name.startsWith("bot_mem_")));
+    const memoryContext = bot.memoryEnabled ? await (await memoriesReady).buildPromptContext(bot.id, 1800) : "";
     request.appendSystemPrompt = [...(request.appendSystemPrompt ?? []), [
       "You are " + bot.name + ", a personal bot in Paseo.",
       bot.role,
-      bot.memories.length ? "Saved preferences and facts, newest first:\n" +
-        bot.memories.map(({ text }) => "- " + text).join("\n").slice(0, 2600) : "",
+      memoryContext,
       scheduledBot ? "You are executing a scheduled task. The Bot's files and private Skills are under " + store.workspace(bot.id) + "."
-        : "For changes made since this session opened, bot_memory returns the latest role and preferences and supersedes the snapshot above.",
+        : bot.memoryEnabled ? "Use bot_mem_ls, bot_mem_search, bot_mem_overview, and bot_mem_read to progressively browse and read L0/L1/L2 memory details on demand." : "",
       "Use bot_read_skill to discover and read enabled private Skills when a workflow may help with the user's request.",
-      scheduledBot ? "" : [
-        "Use bot_memory to read current preferences and role. Autonomously save stable preferences and facts with bot_memory.",
+      scheduledBot ? (bot.memoryEnabled ? "Use bot_mem_ls, bot_mem_search, bot_mem_overview, and bot_mem_read when stored preferences, facts, events, experience, or rules are relevant to this scheduled task." : "") : [
+        bot.memoryEnabled ? "Autonomously save and update durable preferences, facts, events, experience, and rules with bot_mem_upsert and bot_mem_forget (resolve conflict_candidates instead of creating duplicates)." : "",
         "Use bot_create, bot_update, bot_skills and bot_tasks for Bot, Skill and schedule changes. Report drafts as pending, applied changes as saved, and queued runs as queued, according to the tool result. Do not use native Heartbeat tools or edit plugin storage directly for these actions.",
         "After completing each user task and before the final reply, silently consider whether the work is worth reusing as a Skill or repeating as a scheduled task. Skip proposals for one-off questions and simple steps.",
         "Propose a Skill only for a reusable multi-step workflow, durable template or troubleshooting method. Check bot_skills list and read relevant enabled Skills with bot_read_skill. Propose editing a matching Skill only if the new workflow materially improves it. Propose creating a Skill only if a matching workflow does not already exist.",
@@ -646,7 +840,13 @@ export default function contribute(server: PluginServerContext) {
 
   server.addHook("agent.create.after", async ({ agent }, { paseo }) => {
     const run = runners.get(agent.id);
-    if (run) await paseo.agents.ref(agent.id).setMetadata({ [scheduleRunKey]: run });
+    if (run) {
+      await paseo.agents.ref(agent.id).setMetadata({ [scheduleRunKey]: run });
+      return;
+    }
+    if ((agent.background || agent.parentAgentId) && typeof agent.metadata[BOT_METADATA_KEY] === "string") {
+      await paseo.agents.ref(agent.id).setMetadata({ [BOT_METADATA_KEY]: null }).catch(() => undefined);
+    }
   });
 
   async function deliverResult(paseo: Paseo, run: ScheduledRun, name: string | null,
@@ -661,16 +861,33 @@ export default function contribute(server: PluginServerContext) {
     if (await store.recordResult(bot.id, bot.agentId, state !== "completed")) notify();
   }
 
-  server.addHook("agent.permission.before", async ({ agent }, { paseo }) => {
+  server.addHook("agent.permission.before", async ({ agent, request }, context) => {
     const run = scheduledRun(agent);
-    if (!run || reportedRunners.has(agent.id)) return;
-    reportedRunners.add(agent.id);
-    scheduledTurns.delete(agent.id);
-    try {
-      await deliverResult(paseo, run, agent.title, "permission", "");
-    } finally {
-      notify();
+    if (run) {
+      if (reportedRunners.has(agent.id)) return;
+      reportedRunners.add(agent.id);
+      scheduledTurns.delete(agent.id);
+      try {
+        await deliverResult(context.paseo, run, agent.title, "permission", "");
+      } finally {
+        notify();
+      }
+      return;
     }
+    const store = await ready;
+    const bot = resolveBotForAgent(store, await store.list(), agent);
+    if (!bot) return;
+    const entry = botPermissions.get(agent.id) ?? { botId: bot.id, requestIds: new Set<string>() };
+    entry.botId = bot.id;
+    entry.requestIds.add(request.id);
+    botPermissions.set(agent.id, entry);
+    notify();
+  });
+  server.addHook("agent.permission.after", async ({ agent, requestId }) => {
+    const entry = botPermissions.get(agent.id);
+    if (!entry?.requestIds.delete(requestId)) return;
+    if (!entry.requestIds.size) botPermissions.delete(agent.id);
+    notify();
   });
   server.addHook("agent.turn.before", async ({ agent, turnId }) => {
     const run = scheduledRun(agent);
@@ -679,8 +896,10 @@ export default function contribute(server: PluginServerContext) {
       notify();
       return;
     }
-    if (!agent.background || typeof agent.metadata[BOT_METADATA_KEY] !== "string") return;
-    backgroundTurns.set(agent.id, turnId);
+    const store = await ready;
+    const bot = resolveBotForAgent(store, await store.list(), agent);
+    if (!bot) return;
+    botTurns.set(agent.id, { botId: bot.id, turnId });
     notify();
   });
   server.addHook("agent.turn.after", async ({ agent, turnId, outcome }, { paseo }) => {
@@ -706,20 +925,43 @@ export default function contribute(server: PluginServerContext) {
       }
       return;
     }
-    const id = agent.metadata[BOT_METADATA_KEY];
-    if (!agent.background || typeof id !== "string") return;
-    if (backgroundTurns.has(agent.id) && backgroundTurns.get(agent.id) !== turnId) return;
-    const wasRunning = backgroundTurns.delete(agent.id);
+    if (typeof agent.metadata[EXTRACTOR_METADATA_KEY] === "string") return;
+    const tracked = botTurns.get(agent.id);
+    if (tracked && tracked.turnId !== turnId) return;
     const store = await ready;
-    const recorded = await store.recordResult(id, agent.id, outcome.kind === "failed");
-    if (wasRunning || recorded) notify();
+    const bot = resolveBotForAgent(store, await store.list(), agent);
+    const botId = bot?.id ?? tracked?.botId;
+    if (!botId) return;
+    const wasRunning = botTurns.delete(agent.id);
+    const hadPermission = botPermissions.delete(agent.id);
+    const recorded = await store.recordResult(botId, agent.id, outcome.kind === "failed");
+    if (wasRunning || hadPermission || recorded) notify();
+
+    if (outcome.kind === "completed" && !agent.background && !agent.parentAgentId && turnId) {
+      const settingsState = await approvals.read().catch(() => null);
+      const autoExtract = settingsState?.status === "ready"
+        ? (settingsState.values as { autoExtractMemories?: boolean }).autoExtractMemories ?? true
+        : false;
+      if (autoExtract && bot?.memoryEnabled) {
+        void extractionQueue(botId)(async () => {
+          if (!(await store.get(botId)).memoryEnabled) return;
+          const memory = await memoriesReady;
+          const changed = await extractTurnMemories({
+            paseo, memory, botId, agentId: agent.id, cwd: agent.cwd, turnId,
+            botExists: async () => (await store.list()).some((item) => item.id === botId && item.memoryEnabled),
+          });
+          if (changed) notify({ id: botId, area: "details" });
+        }).catch((error) => console.warn("Memory extraction failed:", error));
+      }
+    }
   });
   server.addHook("agent.close.after", async ({ agent }) => {
     runners.delete(agent.id);
     reportedRunners.delete(agent.id);
     const wasScheduled = scheduledTurns.delete(agent.id);
-    const wasBackground = backgroundTurns.delete(agent.id);
-    if (wasScheduled || wasBackground) notify();
+    const wasBotTurn = botTurns.delete(agent.id);
+    const hadPermission = botPermissions.delete(agent.id);
+    if (wasScheduled || wasBotTurn || hadPermission) notify();
   });
   void serialized(async () => {
     const bots = await (await ready).list();

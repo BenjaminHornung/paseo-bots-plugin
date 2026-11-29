@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { SettingsCard, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import { useTranslation } from "@getpaseo/plugin/client";
 import { Pressable, View } from "react-native";
 import { useAssistantData, type AssistantData } from "./data";
@@ -56,6 +57,7 @@ function ProfileEditor({ theme, data, bot, onClose }: {
 }) {
   const [name, setName] = useState(bot?.name ?? "");
   const [role, setRole] = useState(bot?.role ?? "");
+  const [memoryEnabled, setMemoryEnabled] = useState(bot?.memoryEnabled ?? true);
   const [portrait, setPortrait] = useState<Bot["portrait"]>(bot?.portrait ?? "bean");
   const [color, setColor] = useState(bot?.color ?? colors[0][1]);
   const [customizing, setCustomizing] = useState(false);
@@ -64,7 +66,7 @@ function ProfileEditor({ theme, data, bot, onClose }: {
   const { t, pending, error, change, setError } = data;
   async function save() {
     if (!name.trim()) return setError(t("incomplete"));
-    const profile = { name, role, portrait, color };
+    const profile = { name, role, portrait, color, memoryEnabled };
     const result = await change(bot ? { op: "update", id: bot.id, profile } : { op: "create", profile });
     if (result) onClose();
   }
@@ -106,10 +108,11 @@ function ProfileEditor({ theme, data, bot, onClose }: {
       <Field {...{ theme }} label={t("name")} placeholder={t("namePlaceholder")} value={name} onChangeText={setName} maxLength={80} />
       <Field {...{ theme }} label={t("instructions")} placeholder={t("instructionsPlaceholder")} value={role} onChangeText={setRole} multiline maxLength={16_000} />
     </View>
+    <SettingsCard><SettingsSwitch label={t("memoryEnabled")} hint={t("memoryEnabledHint")} value={memoryEnabled} disabled={pending} onValueChange={setMemoryEnabled} /></SettingsCard>
     <Status {...{ theme }} text={error} />
     <ActionBar leading={bot && !bot.primary && <Button {...{ theme }} label={t("removeBot").replace(/[?？]$/, "")}
       icon="Trash2" iconOnly danger disabled={pending} onPress={() => setConfirmDelete(true)} />}>
-      <Button {...{ theme }} quiet label={t("cancel")} onPress={onClose} disabled={pending} />
+      <Button {...{ theme }} outline label={t("cancel")} onPress={onClose} disabled={pending} />
       <Button {...{ theme }} primary label={t(bot ? "save" : "create")} onPress={() => void save()} busy={pending} />
     </ActionBar>
   </View>;
