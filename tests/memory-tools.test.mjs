@@ -107,6 +107,22 @@ test("scheduled runs receive read-only bot_mem_* tools while interactive bots re
   assert.equal(readRes.isError, undefined);
   assert.equal(readRes.structuredContent.entry.l2, "输出始终保持简短直接，附带行动项。");
 
+  const updated = await rpc({ op: "update", id: "primary", profile: { memoryEnabled: false } }, { paseo: {} });
+  assert.equal(updated.bot.memoryEnabled, false);
+  const disabledReq = { ...interactiveReq, tools: [], appendSystemPrompt: [] };
+  await openHook({ request: disabledReq }, { paseo: {} });
+  assert.ok(!disabledReq.tools.some((tool) => tool.name.startsWith("bot_mem_")));
+  assert.ok(!disabledReq.appendSystemPrompt.join("\n").includes("回复简短直接"));
+  const disabledScheduled = { ...scheduledReq, tools: [], appendSystemPrompt: [] };
+  await openHook({ request: disabledScheduled }, { paseo: {} });
+  assert.ok(!disabledScheduled.tools.some((tool) => tool.name.startsWith("bot_mem_")));
+  assert.ok(!disabledScheduled.appendSystemPrompt.join("\n").includes("回复简短直接"));
+  const reenabled = await rpc({ op: "update", id: "primary", profile: { memoryEnabled: true } }, { paseo: {} });
+  assert.equal(reenabled.bot.memoryEnabled, true);
+  const enabledReq = { ...interactiveReq, tools: [], appendSystemPrompt: [] };
+  await openHook({ request: enabledReq }, { paseo: {} });
+  assert.ok(enabledReq.appendSystemPrompt.join("\n").includes("回复简短直接"));
+
   // Single-bot reset-cache RPC clears cache without deleting memories
   const afterReset = await rpc({ op: "memory", id: "primary", change: { action: "reset-cache" } }, { paseo: {} });
   assert.equal(afterReset.error, undefined);

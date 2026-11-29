@@ -102,8 +102,8 @@ export function Collection({ theme, id, data, locale, tab, details }: Props & {
   }
 
   const actions = <>
-    {tab === "memory" && memoryList.length > 0 && <Button theme={theme} quiet icon="RotateCcw" label={t("memResetCache")} onPress={() => edit("reset-cache")} />}
-    {tab === "skills" && <Button theme={theme} quiet label={t("import")} onPress={() => edit("import")} />}
+    {tab === "memory" && memoryList.length > 0 && <Button theme={theme} outline icon="RotateCcw" label={t("memResetCache")} onPress={() => edit("reset-cache")} />}
+    {tab === "skills" && <Button theme={theme} outline label={t("import")} onPress={() => edit("import")} />}
     <Button theme={theme} label={t("create")} icon="Plus" primary onPress={() => edit("new")} />
   </>;
   if (query.isPending) return <ModalLoading theme={theme} label={t("loading")} />;
@@ -190,7 +190,7 @@ function EditorActions({ theme, data, onClose, save, remove, children }: Pick<Pr
     <Status theme={theme} text={error} />
     <ActionBar leading={remove && <Button theme={theme} label={t("remove")}
       icon="Trash2" iconOnly danger disabled={pending} onPress={remove} />}>
-      <Button theme={theme} quiet label={t("cancel")} disabled={pending} onPress={onClose} />
+      <Button theme={theme} outline label={t("cancel")} disabled={pending} onPress={onClose} />
       {children}
       {save && <Button theme={theme} primary label={t("save")} disabled={pending} busy={saving} onPress={save} />}
     </ActionBar>
@@ -204,7 +204,7 @@ function ResetMemoryCache({ theme, id, data, onCancel, onDone }: Props & { onCan
     <ModalText theme={theme} muted>{t("memResetCacheHint")}</ModalText>
     <Status theme={theme} text={error} />
     <ActionBar>
-      <Button theme={theme} quiet label={t("cancel")} disabled={pending} onPress={onCancel} />
+      <Button theme={theme} outline label={t("cancel")} disabled={pending} onPress={onCancel} />
       <Button theme={theme} label={t("memResetCacheConfirm")} primary danger busy={pending}
         onPress={() => void change({ op: "memory", id, change: { action: "reset-cache" } }).then((res) => { if (res) onDone(); })} />
     </ActionBar>
@@ -348,7 +348,7 @@ function MemoryEditor({ theme, id, data, locale, item, onClose }: Props & { loca
 
     <EditorActions {...{ theme, data, onClose }} save={() => void save()}
       remove={item ? () => setDeleting(true) : undefined}>
-      {item?.archived && <Button theme={theme} quiet label={t("memRestore")} disabled={pending} onPress={() => void restore()} />}
+      {item?.archived && <Button theme={theme} outline label={t("memRestore")} disabled={pending} onPress={() => void restore()} />}
     </EditorActions>
   </View>;
 }
@@ -376,7 +376,7 @@ function SkillEditor({ theme, id, data, item, onClose }: Props & { item?: Skill;
     {item && <SettingsCard><SettingsSwitch label={t("enabled")} value={enabled} disabled={pending}
       onValueChange={(value) => void change({ op: "skills", id, change: { action: "toggle", id: item.id, enabled: value } })
         .then((result) => { if (result) setEnabled(value); })} /></SettingsCard>}
-    {item?.canRestore && <View style={wrapRow}><Button {...{ theme }} quiet label={t("restore")} disabled={pending}
+    {item?.canRestore && <View style={wrapRow}><Button {...{ theme }} outline label={t("restore")} disabled={pending}
       onPress={() => void change({ op: "skills", id, change: { action: "restore", id: item.id } }).then((result) => { if (result) onClose(); })} /></View>}
     <EditorActions {...{ theme, data, onClose }} save={() => void commit()}
       remove={item ? () => setDeleting(true) : undefined} />
@@ -497,9 +497,9 @@ function TaskEditor({ theme, id, data, item, days, onClose, onRun }: Props & { i
     </SettingsCard>}
     {agentFields}
     {item && item.status !== "completed" && <View style={wrapRow}>
-      <Button {...{ theme }} quiet label={t(item.status === "paused" ? "resume" : "pause")} disabled={pending}
+      <Button {...{ theme }} outline label={t(item.status === "paused" ? "resume" : "pause")} disabled={pending}
         onPress={() => void action(item.status === "paused" ? "resume" : "pause")} />
-      <Button {...{ theme }} quiet label={t("run")} disabled={pending} onPress={() => void action("run")} />
+      <Button {...{ theme }} outline label={t("run")} disabled={pending} onPress={() => void action("run")} />
     </View>}
     <EditorActions {...{ theme, data, onClose }} save={() => void save()}
       remove={item ? () => setDeleting(true) : undefined} />

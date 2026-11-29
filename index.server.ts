@@ -644,6 +644,7 @@ export default function contribute(server: PluginServerContext) {
           const store = await ready;
           const bot = resolveBotForAgent(store, await store.list(), agent);
           if (!bot) throw new Error(typeof agent.metadata[BOT_METADATA_KEY] === "string" ? "AGENT_NOT_FOUND" : "ASSISTANT_NOT_FOUND");
+          if (name.startsWith("bot_mem_") && !bot.memoryEnabled) throw new Error("MEMORY_DISABLED");
           const result = await execute(bot, value, paseo, agent.id, agent.workspaceId);
           return { text: JSON.stringify(result), structuredContent: result };
         } catch (error) {
@@ -671,6 +672,7 @@ export default function contribute(server: PluginServerContext) {
           const run = runners.get(agent.id);
           const bot = run ? await store.get(run.botId) : resolveBotForAgent(store, await store.list(), agent);
           if (!bot) throw new Error(typeof agent.metadata[BOT_METADATA_KEY] === "string" ? "AGENT_NOT_FOUND" : "ASSISTANT_NOT_FOUND");
+          if (name.startsWith("bot_mem_") && !bot.memoryEnabled) throw new Error("MEMORY_DISABLED");
           const result = await execute(bot, value);
           return { text: JSON.stringify(result), structuredContent: result };
         } catch (error) {
@@ -696,7 +698,7 @@ export default function contribute(server: PluginServerContext) {
       z.object({}), async () => ({ bots: (await (await ready).list())
         .map(({ id, name, role, portrait, color }) => ({ id, name, role, portrait, color })) })),
     botTool("bot_create", "Propose a new independent Bot. Paseo shows the user a preview and waits for their confirmation. Pass replace to revise an existing pending draft. Report the proposal as pending.",
-      profile.extend({ replace: z.string().optional() }), async (bot, { replace, ...profile }, paseo, agentId, workspaceId) =>
+      profile.omit({ memoryEnabled: true }).extend({ replace: z.string().optional() }), async (bot, { replace, ...profile }, paseo, agentId, workspaceId) =>
         proposeReview(paseo, bot.id, agentId, workspaceId, { kind: "bot.create", profile, replace })),
     botTool("bot_update", "Propose changes to a Bot profile for user confirmation. Omit targetId to update yourself. Use bot_list to identify another Bot. Send only changed fields, and pass replace to revise a pending draft.",
       botEdit, async (bot, { targetId = bot.id, profile, replace }, paseo, agentId, workspaceId) =>
@@ -796,18 +798,18 @@ export default function contribute(server: PluginServerContext) {
     if (!scheduledBot && request.metadata[BOT_METADATA_KEY] !== bot.id) {
       void context?.paseo?.agents?.ref(request.agentId)?.setMetadata?.({ [BOT_METADATA_KEY]: bot.id }).catch(() => undefined);
     }
-    request.tools.push(readBotSkill, ...readMemoryTools);
-    if (!scheduledBot) request.tools.push(...tools);
-    const memoryContext = await (await memoriesReady).buildPromptContext(bot.id, 1800);
+    request.tools.push(readBotSkill, ...(bot.memoryEnabled ? readMemoryTools : []));
+    if (!scheduledBot) request.tools.push(...tools.filter((tool) => bot.memoryEnabled || !tool.name.startsWith("bot_mem_")));
+    const memoryContext = bot.memoryEnabled ? await (await memoriesReady).buildPromptContext(bot.id, 1800) : "";
     request.appendSystemPrompt = [...(request.appendSystemPrompt ?? []), [
       "You are " + bot.name + ", a personal bot in Paseo.",
       bot.role,
       memoryContext,
       scheduledBot ? "You are executing a scheduled task. The Bot's files and private Skills are under " + store.workspace(bot.id) + "."
-        : "Use bot_mem_ls, bot_mem_search, bot_mem_overview, and bot_mem_read to progressively browse and read L0/L1/L2 memory details on demand.",
+        : bot.memoryEnabled ? "Use bot_mem_ls, bot_mem_search, bot_mem_overview, and bot_mem_read to progressively browse and read L0/L1/L2 memory details on demand." : "",
       "Use bot_read_skill to discover and read enabled private Skills when a workflow may help with the user's request.",
-      scheduledBot ? "Use bot_mem_ls, bot_mem_search, bot_mem_overview, and bot_mem_read when stored preferences, facts, events, experience, or rules are relevant to this scheduled task." : [
-        "Autonomously save and update durable preferences, facts, events, experience, and rules with bot_mem_upsert and bot_mem_forget (resolve conflict_candidates instead of creating duplicates).",
+      scheduledBot ? (bot.memoryEnabled ? "Use bot_mem_ls, bot_mem_search, bot_mem_overview, and bot_mem_read when stored preferences, facts, events, experience, or rules are relevant to this scheduled task." : "") : [
+        bot.memoryEnabled ? "Autonomously save and update durable preferences, facts, events, experience, and rules with bot_mem_upsert and bot_mem_forget (resolve conflict_candidates instead of creating duplicates)." : "",
         "Use bot_create, bot_update, bot_skills and bot_tasks for Bot, Skill and schedule changes. Report drafts as pending, applied changes as saved, and queued runs as queued, according to the tool result. Do not use native Heartbeat tools or edit plugin storage directly for these actions.",
         "After completing each user task and before the final reply, silently consider whether the work is worth reusing as a Skill or repeating as a scheduled task. Skip proposals for one-off questions and simple steps.",
         "Propose a Skill only for a reusable multi-step workflow, durable template or troubleshooting method. Check bot_skills list and read relevant enabled Skills with bot_read_skill. Propose editing a matching Skill only if the new workflow materially improves it. Propose creating a Skill only if a matching workflow does not already exist.",
@@ -930,12 +932,13 @@ export default function contribute(server: PluginServerContext) {
       const autoExtract = settingsState?.status === "ready"
         ? (settingsState.values as { autoExtractMemories?: boolean }).autoExtractMemories ?? true
         : false;
-      if (autoExtract) {
+      if (autoExtract && bot?.memoryEnabled) {
         void extractionQueue(botId)(async () => {
+          if (!(await store.get(botId)).memoryEnabled) return;
           const memory = await memoriesReady;
           const changed = await extractTurnMemories({
             paseo, memory, botId, agentId: agent.id, cwd: agent.cwd, turnId,
-            botExists: async () => (await store.list()).some((item) => item.id === botId),
+            botExists: async () => (await store.list()).some((item) => item.id === botId && item.memoryEnabled),
           });
           if (changed) notify({ id: botId, area: "details" });
         }).catch((error) => console.warn("Memory extraction failed:", error));

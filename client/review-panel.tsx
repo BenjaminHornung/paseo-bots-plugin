@@ -167,9 +167,9 @@ export function ReviewPanel({ draft, theme, t, error, changed, loading, pending,
     <View style={{ paddingHorizontal: inset, paddingTop: 8, paddingBottom: 16 }}>
       {changed && <ModalText theme={theme} muted>{t("reviewRecheck")}</ModalText>}
       <Status theme={theme} text={error} />
-      <ActionBar leading={draft && <Button theme={theme} label={t("reviewDiscard")} quiet
+      <ActionBar leading={draft && <Button theme={theme} label={t("reviewDiscard")} outline
         disabled={pending !== null} busy={pending === "discard"} onPress={() => onResolve("discard")} />}>
-        <Button theme={theme} quiet label={t("reviewLater")} disabled={pending !== null} onPress={onClose} />
+        <Button theme={theme} outline label={t("reviewLater")} disabled={pending !== null} onPress={onClose} />
         {labels ? <Button theme={theme} label={t(labels.confirm)} primary danger={labels.confirm === "remove"}
           disabled={pending !== null} busy={pending === "confirm"} onPress={() => onResolve("confirm")} />
           : error && <Button theme={theme} label={t("retry")} primary onPress={onRetry} />}

@@ -27,10 +27,10 @@ export function createStore(root: string) {
   }
   async function read(): Promise<Assistant[]> {
     try {
-      return JSON.parse(await readFile(file, "utf8")) as Assistant[];
+      return (JSON.parse(await readFile(file, "utf8")) as Assistant[]).map((bot) => ({ ...bot, memoryEnabled: bot.memoryEnabled ?? true }));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      const bots = [{ ...initial, id: "primary", primary: true, agentId: null, history: [] }];
+      const bots = [{ ...initial, memoryEnabled: true, id: "primary", primary: true, agentId: null, history: [] }];
       await save(bots);
       return bots;
     }
@@ -52,13 +52,13 @@ export function createStore(root: string) {
     list: () => serialized(read),
     get: (id: string) => serialized(async () => find(await read(), id)),
     workspace: (id: string) => join(root, "bots", id, "workspace"),
-    create: (profile: Pick<Profile, "name"> & Partial<Profile>) => mutate((bots) => {
+    create: (profile: Pick<Profile, "name"> & Partial<Profile> & { memoryEnabled?: boolean }) => mutate((bots) => {
       const bot: Assistant = { ...newProfile(profile),
-        id: randomUUID(), primary: false, agentId: null, history: [] };
+        memoryEnabled: profile.memoryEnabled ?? true, id: randomUUID(), primary: false, agentId: null, history: [] };
       bots.push(bot);
       return bot;
     }),
-    update: (id: string, profile: Partial<Profile>) => mutate((bots) => Object.assign(find(bots, id), profile)),
+    update: (id: string, profile: Partial<Profile> & { memoryEnabled?: boolean }) => mutate((bots) => Object.assign(find(bots, id), profile)),
     remove: (id: string) => mutate((bots) => {
       const bot = find(bots, id);
       if (bot.primary) throw new Error("PRIMARY_ASSISTANT");

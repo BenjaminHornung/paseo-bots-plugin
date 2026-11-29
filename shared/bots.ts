@@ -10,7 +10,7 @@ const name = z.string().trim().min(1).max(80);
 const content = z.string().trim().min(1).max(32_000);
 const role = z.string().trim().max(16_000);
 const color = z.string().regex(/^#[0-9A-Fa-f]{6}$/);
-export const profile = z.object({ name, role: role.optional(), portrait: portrait.optional(), color: color.optional() });
+export const profile = z.object({ name, role: role.optional(), portrait: portrait.optional(), color: color.optional(), memoryEnabled: z.boolean().optional() });
 const profileResult = z.object({ name, role, portrait, color });
 export type Profile = z.infer<typeof profileResult>;
 const agentRef = z.object({ kind: z.literal("agent"), id, key: z.string(), hostId: id });
@@ -49,14 +49,14 @@ const memory = z.object({
   accessCount: z.number().int().min(0),
   history: z.array(memoryHistoryItem),
 });
-const bot = profileResult.extend({ id: botId, primary: z.boolean(), agentId: id.nullable(),
+const bot = profileResult.extend({ memoryEnabled: z.boolean().default(true), id: botId, primary: z.boolean(), agentId: id.nullable(),
   unread: z.object({ id, failed: z.boolean(), agentId: id.optional() }).optional(),
   running: z.boolean().optional(),
   waiting: z.boolean().optional(),
 });
 export const skillId = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(64);
 const skillDraft = z.object({ id: skillId, description: z.string().trim().min(1).max(1024), body: content, replace: id.optional() });
-export const botEdit = z.object({ targetId: botId.optional(), profile: profile.partial(), replace: id.optional() });
+export const botEdit = z.object({ targetId: botId.optional(), profile: profile.omit({ memoryEnabled: true }).partial(), replace: id.optional() });
 const skill = z.object({
   id: skillId, description: z.string(), body: z.string(), enabled: z.boolean(),
   source: z.enum(["bot", "user", "local", "github", "skills.sh"]),
