@@ -179,9 +179,12 @@ export default function contribute(server: PluginServerContext) {
     const projectId = knownProject?.projectId ?? await withLocalDaemon(async (client) => {
       const { project, error } = await client.addProject(projectRoot);
       if (!project || error) throw new Error(error ?? "Could not register the Paseo Bots project");
-      if (!project.projectCustomName) await client.renameProject(project.projectId, "Paseo Bots");
+      if (!project.projectCustomName) await client.renameProject(project.projectId, "Bot");
       return project.projectId;
     });
+    if (knownProject?.projectCustomName === "Paseo Bots") {
+      await withLocalDaemon((client) => client.renameProject(projectId, "Bot"));
+    }
     return paseo.workspaces.create({ source: { kind: "directory", path: cwd, projectId }, title: "Bot", background: true,
       idempotencyKey: "personal-assistants:shared-project:" + bot.id });
   }
@@ -193,6 +196,13 @@ export default function contribute(server: PluginServerContext) {
     const workspace = state?.workspaceId && state.cwd === cwd ? paseo.workspaces.ref(state.workspaceId) : null;
     const snapshot = workspace && !checkedWorkspaceTitles.has(workspace.id) ? await workspace.refresh() : null;
     if (workspace && snapshot?.background) {
+      if (snapshot.projectRootPath === join(await dataPath, "bots") && snapshot.projectCustomName === "Paseo Bots") {
+        try {
+          await withLocalDaemon((client) => client.renameProject(snapshot.projectId, "Bot"));
+        } catch (failure) {
+          console.warn("Could not rename bot project:", failure);
+        }
+      }
       const title = snapshot.title?.trim();
       if (!title || title.toLowerCase() === "workspace" || title === bot.name) {
         try {
