@@ -3,35 +3,37 @@ import type { PluginHostProps } from "@getpaseo/plugin/client";
 import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
 import { ActivityIndicator, Pressable, Text, View, type PressableStateCallbackType } from "react-native";
 import type { Bot } from "../shared/bots";
-import { getUiFontSize, subscribeToUiFontSize } from "./web";
+import type { AssistantData } from "./data";
+import { getUiTypography, subscribeToUiTypography } from "./web";
 
 export type Theme = PluginHostProps["theme"];
 export const row = { flexDirection: "row" as const, gap: 8, alignItems: "center" as const };
 export const wrapRow = { ...row, flexWrap: "wrap" as const };
 
-const uiMetrics = createContext({ fontSize: 13, target: 44 });
+const uiMetrics = createContext<ReturnType<typeof getUiTypography> & { target: number; inset: number } | null>(null);
 
 export function UiMetrics({ compact, children }: { compact: boolean; children: ReactNode }) {
-  const fontSize = useSyncExternalStore(subscribeToUiFontSize, getUiFontSize, getUiFontSize);
-  const target = Math.max(compact ? 44 : 32, Math.ceil(fontSize * 1.4) + 12);
-  return <uiMetrics.Provider value={{ fontSize, target }}>{children}</uiMetrics.Provider>;
+  const typography = useSyncExternalStore(subscribeToUiTypography, getUiTypography, getUiTypography);
+  const target = Math.max(compact ? 44 : 32, Math.ceil(typography.fontSize * 1.4) + 12);
+  return <uiMetrics.Provider value={{ ...typography, target, inset: compact ? 16 : 24 }}>{children}</uiMetrics.Provider>;
 }
 
 export function useUiMetrics() {
-  return useContext(uiMetrics);
+  return useContext(uiMetrics) ?? { ...getUiTypography(), target: 44, inset: 16 };
 }
 
-export function ModalText({ theme, children, muted, strong }: {
-  theme: Theme; children: ReactNode; muted?: boolean; strong?: boolean;
+export function ModalText({ theme, children, muted, strong, size = "body", numberOfLines }: {
+  theme: Theme; children: ReactNode; muted?: boolean; strong?: boolean; size?: "body" | "caption" | "title"; numberOfLines?: number;
 }) {
-  const { fontSize } = useUiMetrics();
-  return <Text style={{ color: muted ? theme.colors.foregroundMuted : theme.colors.foreground,
-    fontSize, fontWeight: strong ? "600" : "400" }}>{children}</Text>;
+  const { fontFamily, fontSize } = useUiMetrics();
+  const sizePoints = size === "title" ? fontSize + 4 : size === "caption" ? Math.max(10, fontSize - 2) : fontSize;
+  return <Text numberOfLines={numberOfLines} style={{ color: muted ? theme.colors.foregroundMuted : theme.colors.foreground,
+    fontFamily, fontSize: sizePoints, lineHeight: Math.ceil(sizePoints * 1.5), fontWeight: strong ? "600" : "400" }}>{children}</Text>;
 }
 
 export function ModalLoading({ theme, label }: { theme: Theme; label: string }) {
   return <View accessibilityRole="progressbar" accessibilityLabel={label}
-    style={{ minHeight: 116, alignItems: "center", justifyContent: "center" }} testID="paseo-bots-settings-loading">
+    style={{ minHeight: 128, alignItems: "center", justifyContent: "center" }} testID="paseo-bots-settings-loading">
     <ActivityIndicator color={theme.colors.foregroundMuted} size="small" />
   </View>;
 }
@@ -39,11 +41,10 @@ export function ModalLoading({ theme, label }: { theme: Theme; label: string }) 
 export function ModalState({ theme, text, icon, children, error }: {
   theme: Theme; text: string; icon: string; children?: ReactNode; error?: boolean;
 }) {
-  return <View style={{ minHeight: 116, padding: 16, gap: 12, alignItems: "center", justifyContent: "center",
-    borderWidth: 1, borderColor: theme.colors.border, borderRadius: 8 }}>
+  return <View style={{ paddingVertical: 32, paddingHorizontal: 16, gap: 12, alignItems: "center", justifyContent: "center" }}>
     <Icon name={icon} size={18} color={theme.colors.foregroundMuted} />
     {error ? <Status theme={theme} text={text} /> : <ModalText theme={theme} muted>{text}</ModalText>}
-    {children && <View style={{ ...wrapRow, justifyContent: "center" }}>{children}</View>}
+    {children && <View style={{ ...wrapRow, justifyContent: "center", marginTop: 4 }}>{children}</View>}
   </View>;
 }
 
@@ -74,27 +75,28 @@ export function Portrait({ bot, size = 36 }: { bot: Pick<Bot, "portrait" | "colo
   );
 }
 
-export function Button({ theme, label, onPress, icon, primary, danger, disabled, iconOnly, busy }: {
+export function Button({ theme, label, onPress, icon, primary, danger, disabled, iconOnly, busy, quiet }: {
   theme: Theme; label: string; onPress(): void; icon?: string; primary?: boolean; danger?: boolean;
-  disabled?: boolean; iconOnly?: boolean; busy?: boolean;
+  disabled?: boolean; iconOnly?: boolean; busy?: boolean; quiet?: boolean;
 }) {
   const { colors } = theme;
-  const { fontSize, target } = useUiMetrics();
+  const { fontFamily, fontSize, target } = useUiMetrics();
   const [focused, setFocused] = useState(false);
   const filled = primary && !danger;
-  const tint = danger ? colors.statusDanger : filled ? colors.accentForeground : colors.foreground;
+  const tint = filled ? colors.accentForeground : danger && primary ? colors.statusDanger
+    : quiet || iconOnly ? colors.foregroundMuted : colors.foreground;
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: disabled || busy, busy }}
       disabled={disabled || busy} onPress={onPress} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
       style={({ pressed, hovered }: PressableStateCallbackType & { hovered?: boolean }) => ({
         ...row, justifyContent: "center", minHeight: target, minWidth: target, paddingHorizontal: iconOnly ? 0 : 12,
-        backgroundColor: filled ? colors.accent : pressed || hovered ? colors.surface2 : iconOnly ? "transparent" : colors.surface1,
+        backgroundColor: filled ? colors.accent : pressed || hovered ? colors.surface2 : iconOnly || quiet ? "transparent" : colors.surface1,
         borderWidth: 1, borderRadius: 8,
-        borderColor: focused ? colors.accent : danger && primary ? colors.statusDanger : iconOnly || filled ? "transparent" : colors.border,
+        borderColor: focused ? colors.accent : danger && primary ? colors.statusDanger : iconOnly || quiet || filled ? "transparent" : colors.border,
         opacity: disabled && !busy ? .5 : filled && (pressed || hovered) ? .86 : 1,
       })}>
       {busy ? <ActivityIndicator size={14} color={tint} /> : icon && <Icon name={icon} size={16} color={tint} />}
-      {!iconOnly && <Text style={{ color: tint, fontWeight: "600", fontSize }}>{label}</Text>}
+      {!iconOnly && <Text style={{ color: tint, fontWeight: primary ? "600" : "500", fontFamily, fontSize }}>{label}</Text>}
     </Pressable>
   );
 }
@@ -106,32 +108,47 @@ export function ActionBar({ leading, children }: { leading?: ReactNode; children
   </View>;
 }
 
+export function ConfirmDelete({ theme, data, title, onCancel, onDelete }: {
+  theme: Theme; data: Pick<AssistantData, "t" | "error" | "pending">;
+  title?: string; onCancel(): void; onDelete(): void;
+}) {
+  const { t, error, pending } = data;
+  return <View style={{ gap: 16 }}>
+    <ModalText theme={theme} strong>{title ?? t("removeItem")}</ModalText>
+    <Status theme={theme} text={error} />
+    <ActionBar>
+      <Button theme={theme} quiet label={t("cancel")} disabled={pending} onPress={onCancel} />
+      <Button theme={theme} label={t("remove")} primary danger busy={pending} onPress={onDelete} />
+    </ActionBar>
+  </View>;
+}
+
 export function Field({ theme, label, placeholder, value, onChangeText, multiline, code, maxLength }: {
   theme: Theme; label: string; value: string; onChangeText(value: string): void;
   placeholder?: string; multiline?: boolean; code?: boolean; maxLength?: number;
 }) {
-  const { fontSize, target } = useUiMetrics();
+  const { fontFamily, fontSize, target } = useUiMetrics();
   return (
     <View style={{ gap: 8 }}>
-      <ModalText theme={theme} strong>{label}</ModalText>
+      <ModalText theme={theme} strong size="caption">{label}</ModalText>
       <TextInput accessibilityLabel={label} value={value} onChangeText={onChangeText} multiline={multiline}
         placeholder={placeholder} placeholderTextColor={theme.colors.foregroundMuted}
         autoCapitalize={code ? "none" : "sentences"} autoCorrect={!code} textAlignVertical={multiline ? "top" : "center"}
         maxLength={maxLength} style={{
           borderColor: theme.colors.border, borderWidth: 1, borderRadius: 8,
-          minHeight: multiline ? Math.max(72, Math.ceil(fontSize * 4.5)) : target,
-          paddingHorizontal: 10, paddingVertical: 6, color: theme.colors.foreground, backgroundColor: theme.colors.surface0,
-          fontSize,
+          minHeight: multiline ? Math.max(96, Math.ceil(fontSize * 6)) : Math.max(target, 36),
+          paddingHorizontal: 12, paddingVertical: 8, color: theme.colors.foreground, backgroundColor: theme.colors.surface0,
+          fontFamily, fontSize, lineHeight: Math.ceil(fontSize * 1.5),
         }} />
     </View>
   );
 }
 
 export function Muted({ theme, children }: { theme: Theme; children: ReactNode }) {
-  return <ModalText theme={theme} muted>{children}</ModalText>;
+  return <ModalText theme={theme} size="caption" muted>{children}</ModalText>;
 }
 
 export function Status({ theme, text }: { theme: Theme; text?: string }) {
-  const { fontSize } = useUiMetrics();
-  return text ? <Text accessibilityRole="alert" style={{ color: theme.colors.statusDanger, fontSize }}>{text}</Text> : null;
+  const { fontFamily, fontSize } = useUiMetrics();
+  return text ? <Text accessibilityRole="alert" style={{ color: theme.colors.statusDanger, fontFamily, fontSize }}>{text}</Text> : null;
 }

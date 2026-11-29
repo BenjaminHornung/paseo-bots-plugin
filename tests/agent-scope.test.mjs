@@ -1,0 +1,167 @@
+import assert from "node:assert/strict";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { registerHooks } from "node:module";
+import { tmpdir } from "node:os";
+import { extname, join } from "node:path";
+import { test } from "node:test";
+
+test("only the Bot's bound or pending Agent receives its prompt and tools", async (t) => {
+  const home = await realpath(await mkdtemp(join(tmpdir(), "paseo-bot-scope-")));
+  const previousHome = process.env.PASEO_HOME;
+  process.env.PASEO_HOME = home;
+  t.after(async () => {
+    if (previousHome === undefined) delete process.env.PASEO_HOME;
+    else process.env.PASEO_HOME = previousHome;
+    await rm(home, { recursive: true, force: true });
+  });
+  const repo = new URL("../", import.meta.url).href;
+  const loader = registerHooks({ resolve(specifier, context, nextResolve) {
+    return nextResolve(context.parentURL?.startsWith(repo) && !context.parentURL.includes("/node_modules/") &&
+      specifier.startsWith(".") && !extname(specifier) ? specifier + ".ts" : specifier, context);
+  } });
+  let contribute;
+  try {
+    ({ default: contribute } = await import("../index.server.ts"));
+  } finally {
+    loader.deregister();
+  }
+  const hooks = new Map();
+  const handlers = new Map();
+  t.after(contribute({
+    registerSettings: () => ({
+      read: async () => ({ status: "ready", values: { approveSkillChanges: false, approveTaskChanges: true } }),
+    }),
+    addHook: (name, handler) => hooks.set(name, handler),
+    handle: ({ name }, handler) => handlers.set(name, handler),
+  }));
+  const root = join(home, "plugin-data", "personal-assistants", "bots");
+  const cwd = join(root, "primary", "workspace");
+  const metadata = { "personal-assistants.bot-id": "primary" };
+  const createBefore = hooks.get("agent.create.before");
+  const open = hooks.get("agent.open.before");
+  const permissionBefore = hooks.get("agent.permission.before");
+  const permissionAfter = hooks.get("agent.permission.after");
+  const turnBefore = hooks.get("agent.turn.before");
+  const turnAfter = hooks.get("agent.turn.after");
+  const closeAfter = hooks.get("agent.close.after");
+  const metadataUpdates = [];
+  function request(agentId, tags = metadata, overrides = {}) {
+    return { agentId, cwd, metadata: tags, purpose: "interactive", labels: {}, tools: [], ...overrides };
+  }
+  let opened;
+  const workspace = { agents: { async create({ agentId, metadata }) {
+    const extra = request("extra", metadata, { background: true });
+    await open({ request: extra }, { paseo });
+    assert.equal(extra.tools.length, 0);
+    assert.equal(extra.appendSystemPrompt, undefined);
+    opened = request(agentId, metadata);
+    await open({ request: opened }, { paseo });
+    return { id: agentId, address: { serverId: "host" } };
+  } } };
+  const paseo = {
+    providers: {
+      listAvailable: async () => ({ providers: [{ provider: "codex", available: true }] }),
+      listModels: async () => ({ models: [{ id: "model" }] }),
+    },
+    projects: { list: async () => ({ projects: [{ projectId: "project", projectRootPath: root }] }) },
+    workspaces: { create: async () => workspace },
+    agents: {
+      ref: (id) => ({
+        setMetadata: async (patch) => { metadataUpdates.push({ id, patch }); },
+        refresh: async () => ({ agent: { id, cwd, background: false, parentAgentId: null, metadata } }),
+        timeline: { append: async () => ({}) },
+      }),
+    },
+  };
+
+  assert.equal(typeof createBefore, "function", "agent.create.before hook must be registered");
+  const createdNewTab = await createBefore({
+    request: { config: { provider: "codex", cwd }, metadata: {}, workspaceId: "wks-1" },
+  });
+  assert.equal(createdNewTab?.metadata?.["personal-assistants.bot-id"], "primary");
+  const createdInternal = await createBefore({
+    request: { config: { provider: "codex", cwd, internal: true }, metadata: {}, workspaceId: "wks-1" },
+  });
+  assert.equal(createdInternal, undefined);
+
+  const rpc = handlers.get("assistants");
+  assert.ok((await rpc({ op: "open", id: "primary" }, { paseo })).agent.id);
+  assert.ok(opened.tools.some(({ name }) => name === "bot_mem_ls"));
+  assert.ok(!opened.tools.some(({ name }) => name === "bot_memory"));
+
+  for (const isolated of [
+    request("subagent", metadata, { labels: { "paseo.parent-agent-id": opened.agentId } }),
+    request("background-helper", metadata, { background: true }),
+    request("other-bot", { "personal-assistants.bot-id": "other" }),
+    request("other-workspace", metadata, { cwd: join(home, "other") }),
+  ]) {
+    await open({ request: isolated }, { paseo });
+    assert.deepEqual(isolated.tools, []);
+    assert.equal(isolated.appendSystemPrompt, undefined);
+  }
+
+  const newTab = request("new-tab-agent", metadata);
+  await open({ request: newTab }, { paseo });
+  assert.ok(newTab.tools.some(({ name }) => name === "bot_mem_upsert"));
+  assert.ok(newTab.tools.some(({ name }) => name === "bot_skills"));
+  assert.ok(newTab.appendSystemPrompt?.length);
+
+  const memoryTool = newTab.tools.find(({ name }) => name === "bot_mem_ls");
+  const memoryResult = await memoryTool.execute({}, {
+    agent: { id: "new-tab-agent", workspaceId: "wks-1", parentAgentId: null, provider: "codex", cwd, title: null, background: false, metadata },
+    paseo,
+  });
+  assert.equal(memoryResult.isError, undefined);
+
+  const botCreateTool = newTab.tools.find(({ name }) => name === "bot_create");
+  const draftResult = await botCreateTool.execute({ name: "Tab Child" }, {
+    agent: { id: "new-tab-agent", workspaceId: "wks-1", parentAgentId: null, provider: "codex", cwd, title: null, background: false, metadata },
+    paseo,
+  });
+  assert.equal(draftResult.isError, undefined);
+  const reviewHandler = handlers.get("assistant-reviews");
+  const reviewList = await reviewHandler({ botId: "primary", agentId: "new-tab-agent", op: "list" }, { paseo });
+  assert.equal(reviewList.error, undefined);
+  assert.equal(reviewList.drafts.length, 1);
+  const discardResult = await reviewHandler({ botId: "primary", agentId: "new-tab-agent", op: "discard", id: reviewList.drafts[0].id }, { paseo });
+  assert.equal(discardResult.error, undefined);
+
+  const legacyNewTab = request("legacy-new-tab", {});
+  await open({ request: legacyNewTab }, { paseo });
+  assert.ok(legacyNewTab.tools.some(({ name }) => name === "bot_mem_ls"));
+  assert.ok(legacyNewTab.appendSystemPrompt?.length);
+  assert.ok(metadataUpdates.some((item) => item.id === "legacy-new-tab" && item.patch["personal-assistants.bot-id"] === "primary"));
+
+  const reopened = request(opened.agentId);
+  await open({ request: reopened }, { paseo });
+  assert.ok(reopened.tools.some(({ name }) => name === "bot_skills"));
+  assert.ok(reopened.appendSystemPrompt?.length);
+
+  await t.test("new-tab interactive turns and permissions update Bot running, waiting, and unread state", async () => {
+    const tabAgent = { id: "new-tab-agent", workspaceId: "wks-1", parentAgentId: null, provider: "codex", cwd, title: null, background: false, metadata };
+    await turnBefore({ agent: tabAgent, turnId: "tab-turn" });
+    assert.equal((await rpc({ op: "list" }, { paseo })).bots[0].running, true);
+    await permissionBefore({ agent: tabAgent, request: { id: "perm-1" } }, { paseo });
+    assert.equal((await rpc({ op: "list" }, { paseo })).bots[0].waiting, true);
+    await permissionAfter({ agent: tabAgent, requestId: "perm-1", resolution: { behavior: "allow" } });
+    assert.equal((await rpc({ op: "list" }, { paseo })).bots[0].waiting, false);
+    await turnAfter({ agent: tabAgent, turnId: "tab-turn", outcome: { kind: "completed" } }, { paseo });
+    const afterTurn = (await rpc({ op: "list" }, { paseo })).bots[0];
+    assert.equal(afterTurn.running, false);
+    assert.ok(afterTurn.unread);
+    assert.equal(afterTurn.unread.agentId, "new-tab-agent");
+    await rpc({ op: "viewed", id: "primary", agentId: "new-tab-agent", resultId: afterTurn.unread.id }, { paseo });
+    assert.equal((await rpc({ op: "list" }, { paseo })).bots[0].unread, undefined);
+  });
+
+  await t.test("closing a session clears both kinds of running indicators", async () => {
+    const agent = { id: opened.agentId, cwd, background: true, metadata };
+    await turnBefore({ agent, turnId: "background-turn" });
+    await turnBefore({ agent: { ...agent, metadata: { ...metadata,
+      "personal-assistants.schedule-run": { botId: "primary", runId: "schedule-run" },
+    } }, turnId: "scheduled-turn" });
+    assert.equal((await rpc({ op: "list" }, { paseo })).bots[0].running, true);
+    await closeAfter({ agent });
+    assert.equal((await rpc({ op: "list" }, { paseo })).bots[0].running, false);
+  });
+});

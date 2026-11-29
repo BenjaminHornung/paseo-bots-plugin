@@ -1,0 +1,107 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import * as storeModule from "../server/store.ts";
+import * as skillModule from "../server/skills.ts";
+
+async function fixture(t) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "paseo-review-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const store = storeModule.createStore(root);
+  await store.bind("primary", "agent-one");
+  const { createReviews } = await import("../server/reviews.ts");
+  return { store, reviews: createReviews(store, root), root };
+}
+
+test("Bot proposals write only the revision the user approved and are consumed once", async (t) => {
+  const { store, reviews } = await fixture(t);
+  const draft = await reviews.propose("primary", "agent-one", {
+    kind: "bot.create", profile: { name: "Release desk" },
+  });
+  assert.deepEqual(draft.after, { name: "Release desk", role: "", portrait: "bean", color: "#89D3AE" });
+  assert.equal((await store.list()).length, 1);
+  const newer = await reviews.propose("primary", "agent-one", {
+    kind: "bot.create", profile: { name: "Launch desk" }, replace: draft.id,
+  });
+  assert.deepEqual(reviews.list("primary", "agent-one").map(({ id }) => id), [newer.id]);
+  await assert.rejects(reviews.resolve("primary", "agent-one", draft.id, "confirm"), /REVIEW_NOT_FOUND/);
+  await assert.rejects(reviews.resolve("primary", "agent-other", newer.id, "confirm"), /REVIEW_NOT_FOUND/);
+  const attempts = await Promise.allSettled([
+    reviews.resolve("primary", "agent-one", newer.id, "confirm"),
+    reviews.resolve("primary", "agent-one", newer.id, "confirm"),
+  ]);
+  assert.equal(attempts.filter(({ status }) => status === "fulfilled").length, 1);
+  assert.deepEqual((await store.list()).map(({ name }) => name), ["Ally", "Launch desk"]);
+});
+
+test("updating a Bot checks changes to its profile and lets the user review again", async (t) => {
+  const { store, reviews } = await fixture(t);
+  const target = await store.create({ name: "Release desk", role: "Summarize notes." });
+  const draft = await reviews.propose("primary", "agent-one", {
+    kind: "bot.edit", targetId: target.id, profile: { role: "Lead with blockers." },
+  });
+  assert.equal(draft.before.role, "Summarize notes.");
+  assert.equal(draft.after.role, "Lead with blockers.");
+  await store.update(target.id, { role: "Lead with deadlines." });
+  const { replacement } = await reviews.resolve("primary", "agent-one", draft.id, "confirm");
+  assert.equal(replacement.before.role, "Lead with deadlines.");
+  assert.equal((await store.get(target.id)).role, "Lead with deadlines.");
+  await reviews.resolve("primary", "agent-one", replacement.id, "confirm");
+  assert.equal((await store.get(target.id)).role, "Lead with blockers.");
+});
+
+test("Skill previews match the saved file and discarding an edit leaves that file intact", async (t) => {
+  const { root, store, reviews } = await fixture(t);
+  const workspace = store.workspace("primary");
+  const skills = skillModule.createSkills(workspace, root);
+  const input = { id: "launch-update", description: "Summarize release progress", body: "Start with blockers." };
+  const draft = await reviews.propose("primary", "agent-one", { kind: "skill.create", skill: input });
+  assert.deepEqual(await skills.list(), []);
+  await reviews.resolve("primary", "agent-one", draft.id, "confirm");
+  const file = join(workspace, ".agents", "skills", input.id, "SKILL.md");
+  const original = await readFile(file, "utf8");
+  assert.equal(draft.after, original);
+  const edit = await reviews.propose("primary", "agent-one", {
+    kind: "skill.edit", skill: { ...input, body: "Start with the next decision." },
+  });
+  assert.equal(edit.before, original);
+  assert.match(edit.after, /Start with the next decision/);
+  await reviews.resolve("primary", "agent-one", edit.id, "discard");
+  assert.equal(await readFile(file, "utf8"), original);
+  assert.deepEqual(reviews.list("primary", "agent-one"), []);
+});
+
+test("confirming a Skill only depends on the file being approved", async (t) => {
+  const { root, store, reviews } = await fixture(t);
+  const workspace = store.workspace("primary");
+  await skillModule.createSkills(workspace, root).write({
+    id: "unrelated", description: "Unrelated", body: "Notes.",
+  }, "bot", true);
+  await writeFile(join(workspace, "..", "skill-sources", "unrelated.json"), "invalid");
+  const draft = await reviews.propose("primary", "agent-one", {
+    kind: "skill.create", skill: { id: "approved", description: "Approved", body: "Summarize notes." },
+  });
+  await reviews.resolve("primary", "agent-one", draft.id, "confirm");
+  assert.equal(await readFile(join(workspace, ".agents", "skills", "approved", "SKILL.md"), "utf8"), draft.after);
+  assert.deepEqual(reviews.list("primary", "agent-one"), []);
+});
+
+test("the agent tool schema accepts the same hex colors shown in Bot settings", async () => {
+  const { z } = await import("zod");
+  const { profile } = await import("../shared/bots.ts");
+  const wireSchema = z.fromJSONSchema(z.toJSONSchema(profile));
+  assert.equal(wireSchema.safeParse({ name: "Release desk", color: "#7FB8E4" }).success, true);
+});
+
+test("retiring a chat clears only its pending drafts", async (t) => {
+  const { reviews } = await fixture(t);
+  const profile = { name: "Report desk" };
+  const old = await reviews.propose("primary", "agent-one", { kind: "bot.create", profile });
+  const current = await reviews.propose("primary", "agent-two", { kind: "bot.create", profile });
+  await reviews.clearAgent("agent-one");
+  assert.deepEqual(reviews.list("primary", "agent-one"), []);
+  await assert.rejects(reviews.resolve("primary", "agent-one", old.id, "confirm"), /REVIEW_NOT_FOUND/);
+  assert.deepEqual(reviews.list("primary", "agent-two"), [current]);
+});

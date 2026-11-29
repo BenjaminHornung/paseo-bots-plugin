@@ -56,6 +56,7 @@ test("creates a native independent runner with the selected permissions", async 
   t.after(() => rm(directory, { recursive: true, force: true }));
   const schedules = [];
   const daemon = {
+    listProviderModes: async () => ({ modes: [{ id: "full-access" }] }),
     scheduleCreate: async (input) => {
       assert.equal(input.target.type, "new-agent");
       assert.equal(input.target.config.cwd, directory);

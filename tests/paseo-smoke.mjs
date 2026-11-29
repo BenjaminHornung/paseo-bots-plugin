@@ -12,6 +12,7 @@ const client = createHostClient(listen, {
   localCredential: async () => (await readFile(join(home, "local-credential"), "utf8")).trim(),
 });
 const call = (input) => client.invokePluginRpc("personal-assistants", "assistants", input);
+const review = (input) => client.invokePluginRpc("personal-assistants", "assistant-reviews", input);
 const rpc = async (input) => {
   const result = await call(input);
   assert.equal(result.error, undefined, JSON.stringify(input));
@@ -31,9 +32,9 @@ try {
   cleanup.push(bot.id);
   const { bot: renamed } = await rpc({ op: "update", id: bot.id, profile: { name: tag + " renamed" } });
   assert.equal(renamed.name, tag + " renamed");
-  const { memories } = await rpc({ op: "memory", id: bot.id, change: { text: tag } });
-  assert.equal(memories[0].text, tag);
-  assert.ok(!(await rpc({ op: "get", id: primary[0].id })).memories.some((memory) => memory.text === tag));
+  const { memories } = await rpc({ op: "memory", id: bot.id, change: { action: "save", category: "facts", l2: tag } });
+  assert.equal(memories[0].l2, tag);
+  assert.ok(!(await rpc({ op: "get", id: primary[0].id })).memories.some((memory) => memory.l2 === tag));
   const skill = await rpc({ op: "skills", id: bot.id, change: {
     action: "create", id: "verify-local", description: "Test private skill", body: "Say verified.",
   } });
@@ -55,29 +56,25 @@ try {
   const visibleWorkspaces = await paseo.workspaces.list({ page: { limit: 200 } });
   assert.ok(!visibleWorkspaces.entries.some((workspace) => workspace.id === snapshot.workspaceId));
 
-  console.log("PASS 原生 Agent 创建及重复打开");
+  const tabHandle = await paseo.workspaces.ref(snapshot.workspaceId).agents.create({
+    config: { provider: snapshot.model ? `${snapshot.provider}/${snapshot.model}` : snapshot.provider },
+  });
+  const tabSnapshot = (await tabHandle.refresh())?.agent;
+  assert.equal(tabSnapshot?.metadata?.["personal-assistants.bot-id"], bot.id);
+
+  console.log("PASS 原生 Agent 创建、同工作区新标签页自动关联及重复打开");
 
   if (process.argv.includes("--conversation")) {
     const handle = createPaseoApi(client).agents.ref(agent.id);
     const childName = tag + "_CHILD";
     const jobName = tag + "_CHAT_TASK";
-    let child;
-    try {
-      let result = await handle.run(
-        "Use the exact tools bot_create, bot_memory, bot_skills and bot_tasks to perform all four operations now. Only use those four tools: " +
-        "1. Create a new bot with the exact name " + childName + " and role Collect reports. " +
-        "2. Remember the exact fact " + tag + "_CHAT_MEMORY. " +
-        "3. Create a private skill named conversation-proof with the description Save integration evidence and body Record verified results. " +
-        "4. Schedule a heartbeat named " + jobName + " every Monday at 09:00 Asia/Shanghai to summarize the past week. " +
-        "Do not use the built-in create_heartbeat tool. No shell, files, or CLI. Reply when done.",
-        { timeoutMs: 120_000 },
-      );
+    async function runTools(prompt, expected) {
+      let result = await handle.run(prompt, { timeoutMs: 120_000 });
       for (let count = 0; result.status === "permission" && count < 8; count++) {
         const pending = result.final?.pendingPermissions ?? [];
-        const expected = /bot_(create|memory|skills|tasks)/;
         assert.ok(pending.length > 0 && pending.every((permission) =>
           permission.kind === "tool" && (expected.test(permission.name) ||
-            (permission.name === "CodexMcpElicitation" && permission.metadata?.serverName === "paseo" && expected.test(permission.description ?? "")))),
+            (permission.metadata?.serverName === "paseo" && expected.test(permission.description ?? "")))),
         "Unexpected test permission: " + JSON.stringify(pending.map(({ name, kind, title, description }) => ({ name, kind, title, description }))));
         for (const request of pending) {
           await handle.respondToPermission({ requestId: request.id, response: { behavior: "allow" } });
@@ -85,18 +82,61 @@ try {
         result = await handle.waitForFinish(120_000);
       }
       assert.equal(result.status, "idle", result.error ?? undefined);
+    }
+    let child;
+    try {
+      await runTools(
+        "Use the exact tools bot_create, bot_mem_upsert, bot_skills and bot_tasks to perform all four operations now. Only use those four tools: " +
+        "1. Propose a new bot with the exact name " + childName + ' and exact role "Collect reports.". Set its color to #7FB8E4. ' +
+        "2. Remember the exact fact " + tag + "_CHAT_MEMORY under category facts. " +
+        "3. Propose a private skill named conversation-proof with the description Save integration evidence and body Record verified results. " +
+        "4. Schedule a heartbeat named " + jobName + " every Monday at 09:00 Asia/Shanghai to summarize the past week. " +
+        "Do not use the built-in create_heartbeat tool. No shell, files, or CLI. Reply when done.",
+        /bot_(create|mem_upsert|skills|tasks)/,
+      );
+      const scope = { botId: bot.id, agentId: agent.id };
+      const { drafts } = await review({ ...scope, op: "list" });
+      const botDraft = drafts.find((draft) => draft.kind === "bot.create" && draft.after.name === childName);
+      const skillDraft = drafts.find((draft) => draft.kind === "skill.create" && draft.skill === "conversation-proof");
+      assert.ok(botDraft && skillDraft, "chat tools should propose both drafts");
+      assert.equal(botDraft.after.color.toUpperCase(), "#7FB8E4");
+      assert.ok(!(await rpc({ op: "list" })).bots.some((item) => item.name === childName));
+      assert.ok(!(await rpc({ op: "skills", id: bot.id, change: { action: "list" } })).skills.some((item) => item.id === "conversation-proof"));
+      for (const draft of [botDraft, skillDraft]) {
+        assert.equal((await review({ ...scope, op: "confirm", id: draft.id })).error, undefined);
+      }
     } finally {
       child = (await rpc({ op: "list" })).bots.find((item) => item.name === childName);
       if (child) cleanup.push(child.id);
     }
     assert.ok(child, "natural language should create a bot");
-    assert.ok((await rpc({ op: "get", id: bot.id })).memories.some((item) => item.text === tag + "_CHAT_MEMORY"));
+    assert.ok((await rpc({ op: "get", id: bot.id })).memories.some((item) => item.l2 === tag + "_CHAT_MEMORY"));
     assert.ok((await rpc({ op: "skills", id: bot.id, change: { action: "list" } })).skills.some((item) => item.id === "conversation-proof"));
     const chatTask = (await rpc({ op: "tasks", id: bot.id, change: { action: "list" } })).tasks.find((item) => item.name === jobName);
     assert.ok(chatTask);
     assert.equal(chatTask.cron, "0 9 * * 1");
     await rpc({ op: "tasks", id: bot.id, change: { action: "delete", id: chatTask.id } });
-    console.log("PASS 自然语言创建助手、记忆、Skill 和定时任务");
+    console.log("PASS 聊天发起 Bot 与 Skill 草稿，确认后创建，记忆及定时任务");
+
+    await runTools(
+      "Only call bot_update and bot_skills. First call bot_update with targetId " + child.id +
+      ' and profile.role "Lead with blockers." Then call bot_skills with change.action "edit", id "conversation-proof", ' +
+      'description "Save integration evidence", and body "Record the next decision." Both changes are user-confirmed drafts.',
+      /bot_(update|skills)/,
+    );
+    const scope = { botId: bot.id, agentId: agent.id };
+    const { drafts } = await review({ ...scope, op: "list" });
+    const botEdit = drafts.find((draft) => draft.kind === "bot.edit");
+    const skillEdit = drafts.find((draft) => draft.kind === "skill.edit" && draft.skill === "conversation-proof");
+    assert.ok(botEdit && skillEdit);
+    assert.equal((await rpc({ op: "get", id: child.id })).bot.role, "Collect reports.");
+    assert.match(skillEdit.before, /Record verified results/);
+    assert.match(skillEdit.after, /Record the next decision/);
+    assert.equal((await review({ ...scope, op: "confirm", id: botEdit.id })).error, undefined);
+    assert.equal((await review({ ...scope, op: "discard", id: skillEdit.id })).error, undefined);
+    assert.equal((await rpc({ op: "get", id: child.id })).bot.role, "Lead with blockers.");
+    assert.match((await rpc({ op: "skills", id: bot.id, change: { action: "list" } })).skills[0].body, /Record verified results/);
+    console.log("PASS 聊天发起 Bot 与 Skill 编辑，确认更新 Bot，放弃 Skill 后保留原内容");
   }
 
   const task = (await rpc({ op: "tasks", id: bot.id, change: { action: "save",

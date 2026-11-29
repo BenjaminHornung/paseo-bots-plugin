@@ -6,7 +6,7 @@ import { useAssistantData, type AssistantData } from "./data";
 import { Collection } from "./collection";
 import { ColorPicker } from "./color-picker";
 import { messages } from "./strings";
-import { ActionBar, Button, Field, ModalLoading, ModalState, ModalText, Portrait, Status, row, wrapRow, useUiMetrics, type Theme } from "./ui";
+import { ActionBar, Button, ConfirmDelete, Field, ModalLoading, ModalState, ModalText, Portrait, Status, row, wrapRow, useUiMetrics, type Theme } from "./ui";
 import type { Bot } from "../shared/bots";
 
 const tabs = ["role", "memory", "skills", "tasks"] as const;
@@ -32,13 +32,17 @@ export function AssistantSettings({ theme, id, live, onClose }: {
     </ModalState>;
   }
 
-  return <View style={{ gap: 12 }}>
-    {id && <View style={{ ...row, gap: 4, padding: 2, borderRadius: 8, backgroundColor: theme.colors.surface1 }}>
+  return <View style={{ gap: 24 }}>
+    {id && <View accessibilityRole="tablist" style={{ flexDirection: "row", gap: 4,
+      borderBottomWidth: 1, borderBottomColor: theme.colors.border }}>
       {tabs.map((value) => <Pressable key={value} accessibilityRole="tab" accessibilityState={{ selected: tab === value }}
         onPress={() => { data.setError(""); setTab(value); }}
-        style={{ minHeight: target, minWidth: 0, flex: 1, alignItems: "center", justifyContent: "center",
-          borderRadius: 6, paddingHorizontal: 4, paddingVertical: 2,
-          backgroundColor: tab === value ? theme.colors.surface0 : "transparent" }}>
+        style={({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) => ({
+          minHeight: target, minWidth: 0, flex: 1, alignItems: "center", justifyContent: "center",
+          paddingHorizontal: 4, paddingVertical: 4, borderBottomWidth: 2,
+          borderBottomColor: tab === value ? theme.colors.foreground : "transparent",
+          backgroundColor: hovered || pressed ? theme.colors.surface1 : "transparent",
+        })}>
         <ModalText theme={theme} muted={tab !== value} strong={tab === value}>{t(value)}</ModalText>
       </Pressable>)}
     </View>}
@@ -64,37 +68,32 @@ function ProfileEditor({ theme, data, bot, onClose }: {
     const result = await change(bot ? { op: "update", id: bot.id, profile } : { op: "create", profile });
     if (result) onClose();
   }
-  if (confirmDelete) return <View style={{ gap: 12 }}>
-    <ModalText theme={theme} strong>{t("removeBot")}</ModalText>
-    <Status {...{ theme }} text={error} />
-    <ActionBar>
-      <Button {...{ theme }} label={t("cancel")} onPress={() => setConfirmDelete(false)} disabled={pending} />
-      <Button {...{ theme }} label={t("remove")} primary danger busy={pending} onPress={() => {
-          if (bot) void change({ op: "delete", id: bot.id }).then((result) => { if (result) onClose(); });
-      }} />
-    </ActionBar>
-  </View>;
+  if (bot && confirmDelete) return <ConfirmDelete {...{ theme, data }} title={t("removeBot")}
+    onCancel={() => setConfirmDelete(false)}
+    onDelete={() => void change({ op: "delete", id: bot.id }).then((result) => { if (result) onClose(); })} />;
 
-  return <View style={{ gap: 12 }}>
+  return <View style={{ gap: 20 }}>
     <View style={{ gap: 8 }}>
-      <ModalText theme={theme} strong>{t("avatar")}</ModalText>
+      <ModalText theme={theme} strong size="caption">{t("avatar")}</ModalText>
       <View style={row}>{portraits.map((value) => <Pressable key={value} accessibilityRole="button"
         accessibilityLabel={t(value)} accessibilityState={{ selected: value === portrait }} onPress={() => setPortrait(value)}
-        style={{ flex: 1, minHeight: Math.max(target, 40), alignItems: "center", justifyContent: "center", borderRadius: 8, borderWidth: 1,
-          borderColor: value === portrait ? theme.colors.accent : theme.colors.border,
-          backgroundColor: value === portrait ? theme.colors.surface1 : "transparent" }}>
+        style={({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) => ({
+          flex: 1, minHeight: Math.max(target, 48), alignItems: "center", justifyContent: "center", borderRadius: 8, borderWidth: 1,
+          borderColor: value === portrait ? theme.colors.border : "transparent",
+          backgroundColor: value === portrait || hovered || pressed ? theme.colors.surface1 : "transparent",
+        })}>
         <Portrait bot={{ portrait: value, color }} size={32} />
       </Pressable>)}</View>
     </View>
     <View style={{ gap: 8 }}>
-      <ModalText theme={theme} strong>{t("colors")}</ModalText>
+      <ModalText theme={theme} strong size="caption">{t("colors")}</ModalText>
       <View style={{ ...wrapRow, gap: 4 }}>
         {colors.map(([label, value]) => {
           const selected = color.toUpperCase() === value;
           return <Pressable key={value} accessibilityRole="button" accessibilityLabel={t(label)}
             accessibilityState={{ selected }} onPress={() => { setColor(value); setCustomizing(false); }}
             style={{ width: target, height: target, alignItems: "center", justifyContent: "center",
-              borderRadius: target / 2, borderWidth: 1, borderColor: selected ? theme.colors.accent : "transparent" }}>
+              borderRadius: target / 2, borderWidth: 1, borderColor: selected ? theme.colors.foregroundMuted : "transparent" }}>
             <View style={{ width: 22, height: 22, backgroundColor: value, borderRadius: 11 }} />
           </Pressable>;
         })}
@@ -103,12 +102,14 @@ function ProfileEditor({ theme, data, bot, onClose }: {
       {customizing && <ColorPicker {...{ theme, color }} onChange={setColor}
         labels={{ field: t("colorField"), hue: t("colorHue"), hex: t("colorHex") }} />}
     </View>
-    <Field {...{ theme }} label={t("name")} placeholder={t("namePlaceholder")} value={name} onChangeText={setName} maxLength={80} />
-    <Field {...{ theme }} label={t("instructions")} placeholder={t("instructionsPlaceholder")} value={role} onChangeText={setRole} multiline maxLength={16_000} />
+    <View style={{ gap: 16 }}>
+      <Field {...{ theme }} label={t("name")} placeholder={t("namePlaceholder")} value={name} onChangeText={setName} maxLength={80} />
+      <Field {...{ theme }} label={t("instructions")} placeholder={t("instructionsPlaceholder")} value={role} onChangeText={setRole} multiline maxLength={16_000} />
+    </View>
     <Status {...{ theme }} text={error} />
     <ActionBar leading={bot && !bot.primary && <Button {...{ theme }} label={t("removeBot").replace(/[?？]$/, "")}
       icon="Trash2" iconOnly danger disabled={pending} onPress={() => setConfirmDelete(true)} />}>
-      <Button {...{ theme }} label={t("cancel")} onPress={onClose} disabled={pending} />
+      <Button {...{ theme }} quiet label={t("cancel")} onPress={onClose} disabled={pending} />
       <Button {...{ theme }} primary label={t(bot ? "save" : "create")} onPress={() => void save()} busy={pending} />
     </ActionBar>
   </View>;

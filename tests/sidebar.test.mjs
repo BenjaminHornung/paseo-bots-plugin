@@ -11,6 +11,7 @@ import ts from "typescript";
 const { QueryClient, QueryClientProvider } = query;
 const require = createRequire(import.meta.url);
 let agentStatus = null;
+let agentAttentionReason = null;
 let focusedComposers = [];
 let onAssistantChange;
 const opened = { kind: "agent", id: "agent", hostId: "host", key: '["host","agent"]' };
@@ -35,7 +36,9 @@ const stubs = {
       requests.push(request);
       return request.op === "open" ? { agent: opened } : { bots: [fixture] };
     },
-    useAgent: (id, select) => id === opened.id && agentStatus ? select({ status: agentStatus }) : null,
+    useAgent: (id, select) => id === opened.id && agentStatus ? select({
+      status: agentStatus, attentionReason: agentAttentionReason, requiresAttention: agentAttentionReason !== null,
+    }) : null,
     useComposers: () => focusedComposers,
     useSubscription: (_, __, listener) => {
       onAssistantChange = listener;
@@ -49,7 +52,9 @@ const stubs = {
     SidebarRow: () => { throw new Error("SidebarRow must render inside a sidebar item"); },
     SidebarSeparator: () => { throw new Error("SidebarSeparator must render inside a sidebar item"); },
   },
-  "react-native": { View: element("div"), Text: element("span"), ActivityIndicator: element("span"), Pressable: ({ onPress, ...props }) => {
+  "react-native": { Platform: { OS: "web" }, View: element("div"), Text: element("span"), ActivityIndicator: element("span"),
+    Animated: { View: element("div"), Value: class { interpolate() { return "0deg"; } } },
+    Pressable: ({ onPress, ...props }) => {
     pressHandlers.set(props.accessibilityLabel, onPress);
     const style = typeof props.style === "function" ? props.style({pressed: false}) : props.style;
     pressStyles.set(props.accessibilityLabel, style);
@@ -75,9 +80,14 @@ function loadModule(path) {
 test("registers the assistant list in the default sidebar", () => {
   const contribute = loadModule(resolve(import.meta.dirname, "../index.client")).default;
   const registered = [];
-  const client = new Proxy({}, { get: (_, name) => (contribution) => { registered.push([name, contribution.id ?? contribution.kind]); } });
+  const client = new Proxy({ subscribe: () => Object.assign(() => {}, { ready: Promise.resolve() }) }, {
+    get: (target, name) => target[name] ?? ((contribution) => {
+      registered.push([name, contribution.id ?? contribution.kind]);
+    }),
+  });
   contribute(client);
-  assert.deepEqual(registered, [["addSidebarHeaderItem", "assistants"], ["addScreen", "open-chat"], ["addTimelineRenderer", "bot-schedule-result"]]);
+  assert.deepEqual(registered, [["addSidebarHeaderItem", "assistants"], ["addSettingsScreen", "approvals"],
+    ["addScreen", "open-chat"], ["addTimelineRenderer", "bot-schedule-result"], ["addTimelineRenderer", "bot-change-review"]]);
 });
 
 function renderSidebar(options = {}) {
@@ -108,6 +118,26 @@ test("shows running, then unread completion, then no badge after viewing", () =>
   } finally {
     cache.setQueryData(key, { bots: [fixture] });
     agentStatus = null;
+  }
+});
+
+test("a mobile Bot with a review waiting shows the pending light until the last draft is resolved", () => {
+  const key = ["assistants", "list", "host"];
+  try {
+    cache.setQueryData(key, { bots: [{ ...fixture, agentId: opened.id }] });
+    agentStatus = "running";
+    const layout = { compact: true, platform: "ios" };
+    const reviewScopes = new Map([[opened.id, { draftIds: ["draft-one"] }]]);
+    const waiting = renderSidebar({ layout, reviewScopes });
+    assert.match(waiting, /aria-label="botPendingReview"[^>]*data-testid="paseo-bot-status-pending"/);
+    assert.doesNotMatch(waiting, /paseo-bot-status-running/);
+    assert.match(renderSidebar({ layout, reviewScopes: new Map() }), /paseo-bot-status-running-ring/);
+    agentAttentionReason = "permission";
+    assert.match(renderSidebar({ layout }), /aria-label="botPendingReview"[^>]*data-testid="paseo-bot-status-pending"/);
+  } finally {
+    cache.setQueryData(key, { bots: [fixture] });
+    agentStatus = null;
+    agentAttentionReason = null;
   }
 });
 
@@ -171,6 +201,14 @@ test("the sidebar selects the bot whose native chat is focused", () => {
 
     focusedComposers = [{ agent: { metadata: {} } }];
     assert.doesNotMatch(renderSidebar(), /aria-selected="true"/);
+
+    const tabWaiting = { ...fixture, agentId: "main-agent", waiting: true };
+    cache.setQueryData(key, { bots: [tabWaiting, second] });
+    assert.match(renderSidebar(), /aria-label="botPendingReview"[^>]*data-testid="paseo-bot-status-pending"/);
+
+    cache.setQueryData(key, { bots: [{ ...fixture, agentId: "main-agent" }, second] });
+    const tabReviewScopes = new Map([["new-tab-agent", { botId: fixture.id, draftIds: ["draft-tab"] }]]);
+    assert.match(renderSidebar({ reviewScopes: tabReviewScopes }), /aria-label="botPendingReview"[^>]*data-testid="paseo-bot-status-pending"/);
   } finally {
     focusedComposers = [];
     cache.setQueryData(key, { bots: [fixture] });
