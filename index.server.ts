@@ -8,7 +8,7 @@ import { z } from "zod";
 import { BOT_METADATA_KEY, REVIEW_KIND, SCHEDULE_RESULT_KIND, assistantChanges, assistantRpc, botEdit,
   memForgetInput, memLsInput, memOverviewInput, memReadInput, memSearchInput, memUpsertInput,
   profile, reviewChanges, reviewRpc, skillAction, skillId, taskAction, type ChangeTarget, type ReviewDraft, type ReviewRow, type ReviewScope, type Skill, type SkillManagementChange, type TaskAgent, type TaskChange } from "./shared/bots";
-import { selectAgentConfig } from "./server/agent-config";
+import { preferredAgentConfig, selectAgentConfig } from "./server/agent-config";
 import { createMemoryStore } from "./server/memory";
 import { EXTRACTOR_METADATA_KEY, extractTurnMemories } from "./server/memory-extractor";
 import { createStore, type Assistant } from "./server/store";
@@ -69,14 +69,16 @@ export default function contribute(server: PluginServerContext) {
     cwd: string;
     background?: boolean;
     parentAgentId?: string | null;
+    labels?: Readonly<Record<string, string>>;
     metadata?: Readonly<Record<string, unknown>>;
   };
 
   function isBotMember(store: Awaited<typeof ready>, bot: Assistant, agent: AgentIdentity) {
     if (agent.cwd !== store.workspace(bot.id) || bot.history.includes(agent.id)) return false;
-    if (agent.parentAgentId) return false;
+    if (agent.parentAgentId || agent.labels?.["paseo.parent-agent-id"]) return false;
     if (agent.id === bot.agentId || agent.id === openingBots.get(bot.id)) return true;
     if (agent.background) return false;
+    if (typeof agent.metadata?.[EXTRACTOR_METADATA_KEY] === "string") return false;
     const tagged = agent.metadata?.[BOT_METADATA_KEY];
     return tagged === bot.id || typeof tagged !== "string";
   }
@@ -103,7 +105,7 @@ export default function contribute(server: PluginServerContext) {
     if (!paseo.agents?.list) return found;
     let cursor: string | undefined;
     do {
-      const page = await paseo.agents.list({ page: { limit: 100, cursor } });
+      const page = await paseo.agents.list({ includeBackground: true, page: { limit: 100, cursor } });
       for (const { agent } of page.entries) {
         if (agent.cwd === cwd) found.push(agent);
       }
@@ -220,8 +222,13 @@ export default function contribute(server: PluginServerContext) {
     }
     if (!legacy) {
       const candidates = await listWorkspaceAgents(paseo, cwd);
-      const active = candidates.find((agent) => !agent.archivedAt && isBotMember(store, bot, agent));
+      const active = candidates
+        .filter((agent) => !agent.archivedAt && isBotMember(store, bot, agent))
+        .sort((a, b) => (b.updatedAt ?? b.createdAt ?? "").localeCompare(a.updatedAt ?? a.createdAt ?? ""))[0];
       if (active) {
+        if (active.metadata?.[BOT_METADATA_KEY] !== bot.id) {
+          await paseo.agents.ref(active.id).setMetadata({ [BOT_METADATA_KEY]: bot.id }).catch(() => undefined);
+        }
         if (bot.agentId && bot.agentId !== active.id) {
           const from = bot.agentId;
           await withLocalDaemon((client) => moveTasks(client, from, active.id, async () => {
@@ -256,7 +263,17 @@ export default function contribute(server: PluginServerContext) {
     }
 
     await mkdir(cwd, { recursive: true, mode: 0o700 });
-    const config = await selectAgentConfig(paseo.providers, cwd);
+    let previous = state;
+    if (!previous) {
+      for (const previousId of bot.history) {
+        const historyState = (await paseo.agents.ref(previousId).refresh())?.agent;
+        if (historyState) {
+          previous = historyState;
+          break;
+        }
+      }
+    }
+    const config = await selectAgentConfig(paseo.providers, cwd, preferredAgentConfig(previous));
     const existingWorkspace = state?.workspaceId ? paseo.workspaces.ref(state.workspaceId) : null;
     const workspace = existingWorkspace && (await existingWorkspace.refresh())?.background
       ? existingWorkspace
@@ -772,6 +789,7 @@ export default function contribute(server: PluginServerContext) {
       cwd: request.cwd,
       background: request.background,
       parentAgentId: request.labels["paseo.parent-agent-id"] ?? null,
+      labels: request.labels,
       metadata: request.metadata,
     });
     if (!bot) return;

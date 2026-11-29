@@ -42,7 +42,7 @@ try {
   assert.ok(!(await rpc({ op: "skills", id: primary[0].id, change: { action: "list" } })).skills.some((item) => item.id === "verify-local"));
   console.log("PASS 改名、记忆与专属 Skills 隔离");
 
-  const { agent } = await rpc({ op: "open", id: bot.id });
+  let { agent } = await rpc({ op: "open", id: bot.id });
   assert.ok(agent.id && agent.hostId);
   assert.equal((await rpc({ op: "open", id: bot.id })).agent.id, agent.id);
   const paseo = createPaseoApi(client);
@@ -56,13 +56,31 @@ try {
   const visibleWorkspaces = await paseo.workspaces.list({ page: { limit: 200 } });
   assert.ok(!visibleWorkspaces.entries.some((workspace) => workspace.id === snapshot.workspaceId));
 
-  const tabHandle = await paseo.workspaces.ref(snapshot.workspaceId).agents.create({
-    config: { provider: snapshot.model ? `${snapshot.provider}/${snapshot.model}` : snapshot.provider },
-  });
+  const providerModels = (await paseo.providers.listModels(snapshot.provider, { cwd: snapshot.cwd }))
+    .models?.filter((item) => item.isSelectable !== false) ?? [];
+  const altModel = providerModels.find((item) => item.id !== snapshot.model);
+  const tabConfig = {
+    provider: altModel ? `${snapshot.provider}/${altModel.id}`
+      : snapshot.model ? `${snapshot.provider}/${snapshot.model}` : snapshot.provider,
+  };
+  const tabHandle = await paseo.workspaces.ref(snapshot.workspaceId).agents.create({ config: tabConfig });
   const tabSnapshot = (await tabHandle.refresh())?.agent;
   assert.equal(tabSnapshot?.metadata?.["personal-assistants.bot-id"], bot.id);
 
-  console.log("PASS 原生 Agent 创建、同工作区新标签页自动关联及重复打开");
+  await paseo.agents.ref(agent.id).archive();
+  agent = (await rpc({ op: "open", id: bot.id })).agent;
+  assert.equal(agent.id, tabHandle.id, "open must reuse an active tab in the background workspace");
+
+  if (altModel) {
+    await paseo.agents.ref(agent.id).archive();
+    agent = (await rpc({ op: "open", id: bot.id })).agent;
+    assert.notEqual(agent.id, tabHandle.id);
+    const replacementSnapshot = (await paseo.agents.ref(agent.id).refresh())?.agent;
+    assert.equal(replacementSnapshot?.provider, snapshot.provider);
+    assert.equal(replacementSnapshot?.model, altModel.id, "replacement session must keep the previous model");
+  }
+
+  console.log("PASS 原生 Agent 创建、同工作区新标签页复用、模型继承及重复打开");
 
   if (process.argv.includes("--conversation")) {
     const handle = createPaseoApi(client).agents.ref(agent.id);

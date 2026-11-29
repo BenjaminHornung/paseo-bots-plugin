@@ -164,4 +164,79 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
     await closeAfter({ agent });
     assert.equal((await rpc({ op: "list" }, { paseo })).bots[0].running, false);
   });
+
+  await t.test("reuses an active session inside the Bot background workspace instead of creating a new one", async () => {
+    const { bot: tabBot } = await rpc({ op: "create", profile: { name: "Tab Bot" } }, { paseo });
+    const tabCwd = join(root, tabBot.id, "workspace");
+    const existingTab = {
+      id: "user-tab",
+      cwd: tabCwd,
+      background: false,
+      labels: {},
+      metadata: { "personal-assistants.bot-id": tabBot.id },
+      updatedAt: "2026-11-29T10:57:00.000Z",
+    };
+    const helperAgent = {
+      id: "bg-helper",
+      cwd: tabCwd,
+      background: true,
+      labels: {},
+      metadata: {},
+      updatedAt: "2026-11-29T10:58:00.000Z",
+    };
+    const childTitleAgent = {
+      id: "title-child",
+      cwd: tabCwd,
+      background: false,
+      labels: { "paseo.parent-agent-id": "some-parent" },
+      metadata: {},
+      updatedAt: "2026-11-29T10:59:00.000Z",
+    };
+    let createdExtra = false;
+    const isolatedWorkspace = {
+      agents: {
+        create: async () => {
+          createdExtra = true;
+          return { id: "unexpected-new-agent", address: { serverId: "host" } };
+        },
+      },
+    };
+    const scopedPaseo = {
+      ...paseo,
+      workspaces: {
+        ...paseo.workspaces,
+        ref: () => ({
+          refresh: async () => ({ id: "wks-tab", background: true, title: "Bot" }),
+          setTitle: async () => ({ title: "Bot" }),
+          agents: isolatedWorkspace.agents,
+        }),
+        create: async () => isolatedWorkspace,
+      },
+      agents: {
+        list: async (options) => {
+          const includesBg = options?.includeBackground === true || options?.filter?.includeBackground === true;
+          return {
+            entries: includesBg
+              ? [helperAgent, childTitleAgent, existingTab].map((agent) => ({ agent }))
+              : [],
+            pageInfo: { nextCursor: null },
+          };
+        },
+        ref: (id) => ({
+          id,
+          address: { serverId: "host" },
+          ...paseo.agents.ref(id),
+          refresh: async () => ({
+            agent: id === existingTab.id
+              ? existingTab
+              : { id, cwd: tabCwd, background: false, parentAgentId: null, metadata: { "personal-assistants.bot-id": tabBot.id } },
+          }),
+        }),
+      },
+    };
+    const reopenedBot = await rpc({ op: "open", id: tabBot.id }, { paseo: scopedPaseo });
+    assert.equal(reopenedBot.error, undefined);
+    assert.equal(createdExtra, false);
+    assert.equal(reopenedBot.agent?.id, existingTab.id);
+  });
 });
