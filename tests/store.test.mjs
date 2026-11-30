@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-test("initializes one protected assistant and persists its edited name", async (t) => {
+test("initializes Ally once and keeps it deleted after the store reopens", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "paseo-bots-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const { createStore } = await import("../server/store.ts");
@@ -15,8 +15,9 @@ test("initializes one protected assistant and persists its edited name", async (
   assert.equal(primary.color, "#89D3AE");
   assert.equal(primary.primary, true);
   await store.update(primary.id, { name: "小爱" });
-  await assert.rejects(store.remove(primary.id), /PRIMARY_ASSISTANT/);
   assert.deepEqual((await createStore(root).list()).map((bot) => bot.name), ["小爱"]);
+  await store.remove(primary.id);
+  assert.deepEqual(await createStore(root).list(), []);
 });
 
 test("serializes creation and creates isolated assistant records", async (t) => {

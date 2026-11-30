@@ -8,7 +8,8 @@ function refresh(cache: QueryClient, target: ChangeTarget) {
   const list = { queryKey: ["assistants", "list"] };
   if (target === "list") return cache.invalidateQueries(list);
   const area = target.area === "profile" ? "details" : target.area;
-  const detail = cache.invalidateQueries({ queryKey: ["assistants", target.id, area] });
+  const scope = ["assistants", target.id, area];
+  const detail = cache.invalidateQueries({ queryKey: target.hostId ? [...scope, target.hostId] : scope });
   return target.area === "profile" ? Promise.all([detail, cache.invalidateQueries(list)]) : detail;
 }
 
@@ -29,7 +30,6 @@ export function assistantErrorKey(code: string) {
     case "INVALID_EXPIRES_AT": return "invalidExpiresAt";
     case "REVIEW_NO_CHANGES": return "reviewNoChanges";
     case "TASK_CADENCE_UNSUPPORTED": return "reviewInvalidTiming";
-    case "PRIMARY_ASSISTANT": return "protected";
     case "SKILL_EXISTS": return "duplicate";
     case "INVALID_SKILL_SOURCE":
     case "NO_SKILLS_FOUND":
@@ -89,5 +89,5 @@ export type AssistantData = ReturnType<typeof useAssistantData>;
 export type AssistantResult = Awaited<ReturnType<AssistantData["call"]>>;
 
 export function useAssistantList(data: AssistantData) {
-  return useQuery({ queryKey: ["assistants", "list"], queryFn: () => data.call({ op: "list" }), retry: false });
+  return useQuery({ queryKey: ["assistants", "list"], queryFn: () => data.call({ op: "list" }), retry: false, refetchInterval: 15_000 });
 }

@@ -22,24 +22,20 @@ const cleanup = [];
 const tag = "PASEO_TEST_" + randomUUID().slice(0, 8);
 try {
   await client.connect();
-  const { bots } = await rpc({ op: "list" });
-  const primary = bots.filter((entry) => entry.primary);
-  assert.equal(primary.length, 1);
-  assert.equal((await call({ op: "delete", id: primary[0].id })).error, "PRIMARY_ASSISTANT");
-  console.log("PASS 主助手唯一性与删除保护");
-
   const { bot } = await rpc({ op: "create", profile: { name: tag, role: "This is an integration test, only do the explicit requested actions." } });
   cleanup.push(bot.id);
+  const { bot: other } = await rpc({ op: "create", profile: { name: tag + " isolation" } });
+  cleanup.push(other.id);
   const { bot: renamed } = await rpc({ op: "update", id: bot.id, profile: { name: tag + " renamed" } });
   assert.equal(renamed.name, tag + " renamed");
   const { memories } = await rpc({ op: "memory", id: bot.id, change: { action: "save", category: "facts", l2: tag } });
   assert.equal(memories[0].l2, tag);
-  assert.ok(!(await rpc({ op: "get", id: primary[0].id })).memories.some((memory) => memory.l2 === tag));
+  assert.ok(!(await rpc({ op: "get", id: other.id })).memories.some((memory) => memory.l2 === tag));
   const skill = await rpc({ op: "skills", id: bot.id, change: {
     action: "create", id: "verify-local", description: "Test private skill", body: "Say verified.",
   } });
   assert.equal(skill.skills[0].id, "verify-local");
-  assert.ok(!(await rpc({ op: "skills", id: primary[0].id, change: { action: "list" } })).skills.some((item) => item.id === "verify-local"));
+  assert.ok(!(await rpc({ op: "skills", id: other.id, change: { action: "list" } })).skills.some((item) => item.id === "verify-local"));
   console.log("PASS 改名、记忆与专属 Skills 隔离");
 
   let { agent } = await rpc({ op: "open", id: bot.id });

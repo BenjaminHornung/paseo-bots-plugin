@@ -3,6 +3,9 @@ import { defineTranslations } from "@getpaseo/plugin/client";
 export const messages = defineTranslations({ resources: {
   en: {
     assistants: "Bot", add: "New bot", settings: "Bot settings", host: "Host", offline: "Host offline",
+    expandBots: "Show all bots", collapseBots: "Show fewer bots", hostListFailed: "Could not load bots",
+    hostRegistrationHint: "To create a bot there, switch to that host in Paseo or register it with the current daemon.",
+    hostUnavailable: "This host is unavailable. Select another host or try again when it reconnects.",
     role: "Profile", memory: "Memory", skills: "Skills", tasks: "Schedules", name: "Name", instructions: "Role instructions",
     approvals: "Chat approvals", approveSkillChanges: "Require approval for Skill changes",
     approveTaskChanges: "Require approval for schedule changes",
@@ -83,7 +86,7 @@ export const messages = defineTranslations({ resources: {
     removeBot: "Delete this bot?", removeItem: "Delete this item?",
     incomplete: "Fill in the required fields.",
     invalidTime: "Use a 24-hour time, such as 09:00.", invalidSkill: "Use lowercase letters, numbers, and hyphens.",
-    failed: "The operation failed. Try again.", protected: "The main bot cannot be deleted.",
+    failed: "The operation failed. Try again.",
     duplicate: "This skill already exists.", userSkill: "This skill can be edited in settings.", restore: "Restore previous version", sourceError: "No valid skills found at this location.",
     assistantBusy: "The bot is still running. Try again when it finishes.", botAgentUnavailable: "No Paseo Agent has an available model on this host.", taskUnavailable: "Paseo Schedules is unavailable on this host.", stale: "This item changed. Return to the list and reopen it.",
     bean: "Bean", square: "Square",
@@ -103,6 +106,9 @@ export const messages = defineTranslations({ resources: {
   },
   "zh-CN": {
     assistants: "个人助手", add: "新建助手", settings: "助手设置", host: "主机", offline: "主机离线",
+    expandBots: "展开助手", collapseBots: "收起助手", hostListFailed: "无法加载助手",
+    hostRegistrationHint: "要在该主机上创建助手，请先在 Paseo 切换到它，或将它登记到当前后台服务。",
+    hostUnavailable: "此主机暂时不可用。请选择其他主机，或等它重新连接后重试。",
     reviewCreateBot: "确认创建 Bot", reviewEditBot: "确认更新 Bot",
     reviewCreateSkill: "确认创建 Skill", reviewEditSkill: "确认更新 Skill",
     reviewImportSkill: "确认导入 Skill", reviewEnableSkill: "确认启用 Skill",
@@ -182,7 +188,7 @@ export const messages = defineTranslations({ resources: {
     removeBot: "删除这个助手？", removeItem: "删除这条内容？",
     incomplete: "请填写必要内容。",
     invalidTime: "请输入 24 小时时间，例如 09:00。", invalidSkill: "名称使用小写字母、数字和连字符。",
-    failed: "操作失败，请重试。", protected: "主助手不能删除。",
+    failed: "操作失败，请重试。",
     duplicate: "这个 Skill 已存在。", userSkill: "此 Skill 可在设置中编辑。", restore: "恢复上一版", sourceError: "在该位置未找到可导入的 Skill。",
     assistantBusy: "助手正在运行，请在本轮完成后重试。", botAgentUnavailable: "当前主机没有可用的 Paseo Agent 模型。", taskUnavailable: "当前主机的 Paseo 定时任务暂不可用。", stale: "这条内容已变化，请返回列表后重新打开。",
     bean: "软团", square: "软方",

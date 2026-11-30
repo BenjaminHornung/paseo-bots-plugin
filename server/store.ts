@@ -72,7 +72,6 @@ export function createStore(root: string) {
     update: (id: string, profile: Partial<Profile> & { memoryEnabled?: boolean }) => mutate((bots) => Object.assign(find(bots, id), profile)),
     remove: (id: string) => mutate((bots) => {
       const bot = find(bots, id);
-      if (bot.primary) throw new Error("PRIMARY_ASSISTANT");
       bots.splice(bots.indexOf(bot), 1);
       return bot;
     }),

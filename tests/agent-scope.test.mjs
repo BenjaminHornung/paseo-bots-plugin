@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdtemp, realpath, rm, unlink } from "node:fs/promises";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
@@ -97,6 +97,12 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
   assert.equal(createdInternal, undefined);
 
   const rpc = handlers.get("assistants");
+  await t.test("deletes the built-in Bot with the standard RPC", async () => {
+    const deletionPaseo = { ...paseo, agents: { ...paseo.agents, list: async () => ({ entries: [] }) } };
+    assert.deepEqual(await rpc({ op: "delete", id: "primary" }, { paseo: deletionPaseo }), {});
+    assert.deepEqual((await rpc({ op: "list", local: true }, { paseo: deletionPaseo })).bots, []);
+    await unlink(join(home, "plugin-data", "personal-assistants", "assistants.json"));
+  });
   assert.ok((await rpc({ op: "open", id: "primary" }, { paseo })).agent.id);
   assert.deepEqual(createdWorkspaces, [{ kind: "directory", path: cwd, projectId: "project" }]);
   assert.ok(opened.tools.some(({ name }) => name === "bot_mem_ls"));

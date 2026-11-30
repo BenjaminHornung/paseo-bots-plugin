@@ -2,10 +2,10 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useAgent, useComposers, useHosts, type AgentRef, type PluginComposer, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { Icon, Modal } from "@getpaseo/plugin/client/ui";
 import { ActivityIndicator, Animated, Easing, Platform, Pressable, Text, View } from "react-native";
-import { BOT_METADATA_KEY, type Bot, type ReviewScope } from "../shared/bots";
+import { BOT_HOST_METADATA_KEY, BOT_METADATA_KEY, type Bot, type ReviewScope } from "../shared/bots";
 import { useAssistantChanges, useAssistantData, useAssistantList, type AssistantData } from "./data";
 import { AssistantSettings } from "./settings";
-import { Button, Muted, Portrait, Status, row, useUiMetrics, type Theme } from "./ui";
+import { Button, Muted, Portrait, Status, row, wrapRow, useUiMetrics, type Theme } from "./ui";
 
 const BOT_COLUMN_GAP = 6;
 const MIN_BOT_TILE_WIDTH = 80;
@@ -45,15 +45,16 @@ function RunningRing({ color }: { color: string }) {
   </>;
 }
 
-function BotPortrait({ bot, theme, t, backdrop, pendingReview }: {
-  bot: Bot; theme: Theme; t: AssistantData["t"]; backdrop: string; pendingReview: boolean;
+function BotPortrait({ bot, hostId, theme, t, backdrop, pendingReview }: {
+  bot: Bot; hostId: string; theme: Theme; t: AssistantData["t"]; backdrop: string; pendingReview: boolean;
 }) {
-  const state = useAgent(bot.agentId ?? "", (agent) => ({
+  const agentId = bot.agentId ?? "";
+  const state = useAgent({ kind: "agent", id: agentId, hostId, key: JSON.stringify([hostId, agentId]) }, (agent) => ({
     status: agent.status, nativeAttention: !agent.background && agent.requiresAttention,
     attentionReason: agent.attentionReason, backgroundWork: agent.backgroundWork?.count ?? 0,
   }));
-  const waiting = pendingReview || Boolean(bot.waiting) || state?.attentionReason === "permission";
-  const running = bot.running || state?.status === "running" || state?.status === "initializing" || Boolean(state?.backgroundWork);
+  const waiting = !bot.offline && (pendingReview || Boolean(bot.waiting) || state?.attentionReason === "permission");
+  const running = !bot.offline && (bot.running || state?.status === "running" || state?.status === "initializing" || Boolean(state?.backgroundWork));
   const failed = bot.unread?.failed || (state?.nativeAttention && state.attentionReason === "error");
   const finished = bot.unread || (state?.nativeAttention && state.attentionReason === "finished");
   const badge = waiting ? "pending" : failed ? "failed" : running ? "running" : finished ? "finished" : null;
@@ -132,25 +133,38 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
   const { fontFamily, fontSize, target, inset } = useUiMetrics();
   const [focusedComposer] = useComposers({ focused: true });
   const activeBotId = focusedComposer?.agent.metadata[BOT_METADATA_KEY];
+  const activeHostId = focusedComposer?.agent.metadata[BOT_HOST_METADATA_KEY] ?? host.id;
   const latestOpen = useRef(0);
   const [settings, setSettings] = useState<{ id?: string; hostId?: string; title: string } | null>(null);
   const [gridWidth, setGridWidth] = useState(0);
+  const [expanded, setExpanded] = useState(false);
   const botList = useAssistantList(data);
+  const hostStatuses = JSON.stringify(hosts.map(({ serverId, status }) => [serverId, status]));
+  const lastHostStatuses = useRef(hostStatuses);
+  const { refetch } = botList;
+  useEffect(() => {
+    if (hostStatuses === lastHostStatuses.current) return;
+    lastHostStatuses.current = hostStatuses;
+    void refetch();
+  }, [hostStatuses, refetch]);
   const bots = botList.data?.bots ?? [];
+  const reachable = new Set(botList.data?.reachableHostIds ?? [host.id]);
+  const registered = new Set(botList.data?.registeredHostIds ?? [host.id]);
+  const failedHosts = botList.data?.failedHosts ?? [];
   const settingsBot = settings?.id ? bots.find((bot) => bot.id === settings.id && bot.hostId === settings.hostId) : undefined;
   const settingsHostLabel = settingsBot && (hosts.find(({ serverId }) => serverId === settingsBot.hostId)?.label || settingsBot.hostLabel);
   const browser = globalThis as { matchMedia?: (query: string) => { matches: boolean } };
   const touchLayout = layout.platform !== "web" || browser.matchMedia?.("(hover: none) and (pointer: coarse)").matches === true;
   const columns = Math.max(1, Math.floor((gridWidth + BOT_COLUMN_GAP) / (MIN_BOT_TILE_WIDTH + BOT_COLUMN_GAP)));
   const tileWidth = gridWidth ? Math.floor((gridWidth - (columns - 1) * BOT_COLUMN_GAP) / columns) : "100%";
-  const activeBot = bots.find((bot) => bot.id === activeBotId);
+  const activeBot = bots.find((bot) => bot.id === activeBotId && (bot.hostId ?? host.id) === activeHostId);
   const unreadAgentId = activeBot?.unread?.agentId ?? activeBot?.agentId;
   const pendingReviewBots = new Set<string>();
   if (reviewScopes) {
     for (const [agentId, scope] of reviewScopes) {
       if (!scope.draftIds.length) continue;
       if (scope.botId) pendingReviewBots.add(scope.botId);
-      const owner = bots.find((bot) => bot.agentId === agentId);
+      const owner = bots.find((bot) => (bot.hostId ?? host.id) === host.id && bot.agentId === agentId);
       if (owner) pendingReviewBots.add(owner.id);
     }
   }
@@ -172,6 +186,10 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
         <Status {...{ theme }} text={botList.isError ? data.label(botList.error) : data.error} />
         {botList.isError && <Button {...{ theme }} quiet label={t("retry")} onPress={() => void botList.refetch()} />}
       </View>}
+      {failedHosts.map((failure) => <View key={failure.id} style={{ ...wrapRow, paddingHorizontal: 16, paddingBottom: 8 }}>
+        <Status theme={theme} text={`${hosts.find(({ serverId }) => serverId === failure.id)?.label || failure.label} · ${t("hostListFailed")}`} />
+        <Button theme={theme} quiet label={t("retry")} disabled={botList.isFetching} onPress={() => void refetch()} />
+      </View>)}
       {botList.isPending && <View accessibilityRole="progressbar" accessibilityLabel={t("loading")}
         style={{ ...row, paddingHorizontal: 16, minHeight: target }}>
         <ActivityIndicator size={14} color={theme.colors.foregroundMuted} />
@@ -179,13 +197,17 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
       </View>}
       <View testID="paseo-bots-grid" onLayout={({ nativeEvent }) => setGridWidth(nativeEvent.layout.width)}
         style={{ marginHorizontal: 8, flexDirection: "row", flexWrap: "wrap", columnGap: BOT_COLUMN_GAP, rowGap: 4 }}>
-        {bots.map((bot) => (
+        {(expanded ? bots : bots.slice(0, 7)).map((bot) => {
+          const appHost = hosts.find(({ serverId }) => serverId === bot.hostId);
+          const failed = failedHosts.some(({ id }) => id === bot.hostId);
+          const unavailable = bot.offline || (appHost && appHost.status !== "online");
+          return (
           <NavigationTile key={`${bot.hostId ?? host.id}:${bot.id}`} {...{ theme }} label={bot.name} width={tileWidth}
-            disabled={Boolean(bot.offline)}
-            accessibilityLabel={bot.offline ? bot.name + " · " + t("offline") : undefined}
-            icon={(backdrop) => <BotPortrait {...{ bot, theme, t, backdrop }}
-              pendingReview={pendingReviewBots.has(bot.id)} />}
-            active={bot.id === activeBotId}
+            disabled={Boolean(unavailable)}
+            accessibilityLabel={unavailable ? bot.name + " · " + t(failed ? "hostListFailed" : "offline") : undefined}
+            icon={(backdrop) => <BotPortrait {...{ bot, theme, t, backdrop }} hostId={bot.hostId ?? host.id}
+              pendingReview={(bot.hostId ?? host.id) === host.id && pendingReviewBots.has(bot.id)} />}
+            active={bot === activeBot}
             onPress={() => {
               const request = ++latestOpen.current;
               data.setError("");
@@ -200,15 +222,19 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
             settingsLabel={bot.name + " · " + t("settings")}
             onSettings={() => setSettings({ id: bot.id, hostId: bot.hostId, title: t("settings") })}
             touchLayout={touchLayout} />
-        ))}
+          );
+        })}
       </View>
+      {bots.length > 7 && <View style={{ marginHorizontal: 8, alignItems: "flex-start" }}>
+        <Button theme={theme} quiet label={t(expanded ? "collapseBots" : "expandBots")} onPress={() => setExpanded(!expanded)} />
+      </View>}
     </View>
     {settings && <Modal open title={settingsBot ? [settingsBot.name, settingsHostLabel].filter(Boolean).join(" · ") : settings.title}
       icon={settingsBot ? <Portrait bot={settingsBot} size={24} /> : undefined}
       onOpenChange={(open) => { if (!open) setSettings(null); }}>
       <Modal.Content contentContainerStyle={{ paddingHorizontal: inset, paddingVertical: 20 }}>
         <AssistantSettings key={settings.id ?? "new"} id={settings.id} live={live} theme={theme}
-          hostId={settings.hostId} hosts={hosts}
+          hostId={settings.hostId} hosts={hosts} reachableHostIds={reachable} registeredHostIds={registered}
           currentHostId={host.id} currentHostLabel={host.label}
           onClose={() => setSettings(null)} />
       </Modal.Content>

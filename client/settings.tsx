@@ -15,10 +15,18 @@ const colors = [
   ["mint", "#89D3AE"], ["violet", "#ABA3E3"], ["orange", "#F0AD75"], ["blue", "#80B9E8"], ["pink", "#E9A3B3"],
 ] as const;
 
-export function AssistantSettings({ theme, id, live, onClose, hostId, hosts, currentHostId, currentHostLabel }: {
+type HostOptions = {
+  hosts: readonly PluginHostSummary[];
+  currentHostId: string;
+  currentHostLabel: string;
+  reachableHostIds?: ReadonlySet<string>;
+  registeredHostIds?: ReadonlySet<string>;
+};
+
+export function AssistantSettings({ theme, id, live, onClose, hostId, ...hostOptions }: {
   theme: Theme; id?: string; live: boolean; onClose(): void;
-  hostId?: string; hosts: readonly PluginHostSummary[]; currentHostId: string; currentHostLabel: string;
-}) {
+  hostId?: string;
+} & HostOptions) {
   const { locale } = useTranslation(messages);
   const data = useAssistantData(live);
   const { target } = useUiMetrics();
@@ -47,15 +55,15 @@ export function AssistantSettings({ theme, id, live, onClose, hostId, hosts, cur
         <ModalText theme={theme} muted={tab !== value} strong={tab === value}>{t(value)}</ModalText>
       </Pressable>)}
     </View>}
-    {tab === "role" ? <ProfileEditor key={id ?? "new"} {...{ theme, data, onClose, hostId, hosts, currentHostId, currentHostLabel }} bot={details.data?.bot} />
+    {tab === "role" ? <ProfileEditor key={id ?? "new"} {...{ theme, data, onClose, hostId }} {...hostOptions} bot={details.data?.bot} />
       : id && <Collection key={tab} {...{ theme, id, data, locale, tab, details, hostId }} />}
   </View>;
 }
 
-function ProfileEditor({ theme, data, bot, hostId, hosts, currentHostId, currentHostLabel, onClose }: {
-  theme: Theme; data: AssistantData; bot?: Bot; hostId?: string;
-  hosts: readonly PluginHostSummary[]; currentHostId: string; currentHostLabel: string; onClose(): void;
-}) {
+function ProfileEditor({ theme, data, bot, hostId, hosts, currentHostId, currentHostLabel,
+  reachableHostIds, registeredHostIds, onClose }: {
+  theme: Theme; data: AssistantData; bot?: Bot; hostId?: string; onClose(): void;
+} & HostOptions) {
   const [name, setName] = useState(bot?.name ?? "");
   const [role, setRole] = useState(bot?.role ?? "");
   const [portrait, setPortrait] = useState<Bot["portrait"]>(bot?.portrait ?? "bean");
@@ -66,13 +74,17 @@ function ProfileEditor({ theme, data, bot, hostId, hosts, currentHostId, current
   const { target } = useUiMetrics();
   const { t, pending, error, change, setError } = data;
   const selectableHosts = [
-    { serverId: currentHostId, label: currentHostLabel },
+    { serverId: currentHostId, label: currentHostLabel, available: true },
     ...hosts.filter((host) => host.status === "online" && host.serverId !== currentHostId)
-      .map((host) => ({ serverId: host.serverId, label: host.label || host.serverId })),
+      .map((host) => ({ serverId: host.serverId, label: host.label || host.serverId,
+        available: Boolean(reachableHostIds?.has(host.serverId)) })),
   ];
-  const showHostSelector = !bot && selectableHosts.length > 1;
+  const showHostSelector = !bot && (selectableHosts.length > 1 || selectedHostId !== currentHostId);
+  const selectedHostAvailable = selectableHosts.some((host) => host.serverId === selectedHostId && host.available);
+  const unregistered = selectableHosts.some((host) => host.serverId !== currentHostId && !registeredHostIds?.has(host.serverId));
   async function save() {
     if (!name.trim()) return setError(t("incomplete"));
+    if (!bot && !selectedHostAvailable) return setError(t("hostUnavailable"));
     const profile = { name, role, portrait, color };
     const result = await change(bot
       ? { op: "update", id: bot.id, profile, hostId }
@@ -95,17 +107,20 @@ function ProfileEditor({ theme, data, bot, hostId, hosts, currentHostId, current
           {selectableHosts.map((host) => {
             const selected = selectedHostId === host.serverId;
             return <Pressable key={host.serverId} accessibilityRole="button"
-              accessibilityLabel={host.label} accessibilityState={{ selected }}
+              accessibilityLabel={host.label} accessibilityState={{ selected, disabled: !host.available }} disabled={!host.available}
               onPress={() => setSelectedHostId(host.serverId)}
               style={({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) => ({
                 minHeight: target, maxWidth: "100%", paddingHorizontal: 12, paddingVertical: 4, borderRadius: 8, borderWidth: 1,
                 borderColor: selected ? theme.colors.accent : theme.colors.border,
                 backgroundColor: selected ? theme.colors.surface2 : hovered || pressed ? theme.colors.surface1 : "transparent",
+                opacity: host.available ? 1 : 0.5,
               })}>
               <ModalText theme={theme} strong={selected}>{host.label}</ModalText>
             </Pressable>;
           })}
         </View>
+        {unregistered && <ModalText theme={theme} muted size="caption">{t("hostRegistrationHint")}</ModalText>}
+        {!selectedHostAvailable && <ModalText theme={theme} muted size="caption">{t("hostUnavailable")}</ModalText>}
       </View>}
     </View>
     <View style={{ gap: 8 }}>
@@ -147,10 +162,11 @@ function ProfileEditor({ theme, data, bot, hostId, hosts, currentHostId, current
     </View>
     <Field {...{ theme }} label={t("instructions")} placeholder={t("instructionsPlaceholder")} value={role} onChangeText={setRole} multiline maxLength={16_000} />
     <Status {...{ theme }} text={error} />
-    <ActionBar leading={bot && !bot.primary && <Button {...{ theme }} label={t("removeBot").replace(/[?？]$/, "")}
+    <ActionBar leading={bot && <Button {...{ theme }} label={t("removeBot").replace(/[?？]$/, "")}
       icon="Trash2" iconOnly danger disabled={pending} onPress={() => setConfirmDelete(true)} />}>
       <Button {...{ theme }} outline label={t("cancel")} onPress={onClose} disabled={pending} />
-      <Button {...{ theme }} primary label={t(bot ? "save" : "create")} onPress={() => void save()} busy={pending} />
+      <Button {...{ theme }} primary label={t(bot ? "save" : "create")} onPress={() => void save()}
+        busy={pending} disabled={!bot && !selectedHostAvailable} />
     </ActionBar>
   </View>;
 }

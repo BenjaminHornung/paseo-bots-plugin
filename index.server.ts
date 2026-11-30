@@ -6,7 +6,7 @@ import type { PaseoWorkspace } from "@getpaseo/client";
 import { setTimeout as delay } from "node:timers/promises";
 import { defineAgentTool, type PluginServerContext } from "@getpaseo/plugin/server";
 import { z } from "zod";
-import { BOT_METADATA_KEY, REVIEW_KIND, assistantChanges, assistantRpc, botEdit,
+import { BOT_HOST_METADATA_KEY, BOT_METADATA_KEY, REVIEW_KIND, assistantChanges, assistantRpc, botEdit,
   memForgetInput, memLsInput, memOverviewInput, memReadInput, memSearchInput, memUpsertInput,
   profile, reviewChanges, reviewRpc, skillAction, skillId, taskAction, type Bot, type ChangeTarget, type ReviewDraft, type ReviewRow, type ReviewScope, type Skill, type SkillManagementChange, type TaskAgent, type TaskChange } from "./shared/bots";
 import { preferredAgentConfig, selectAgentConfig } from "./server/agent-config";
@@ -29,7 +29,7 @@ type ScheduledRun = z.infer<typeof runnerSchema>;
 
 type Paseo = Parameters<Parameters<PluginServerContext["addHook"]>[1]>[1]["paseo"];
 const readableErrors = new Set([
-  "PRIMARY_ASSISTANT", "ASSISTANT_NOT_FOUND", "AGENT_NOT_FOUND", "MEMORY_NOT_FOUND", "MEMORY_CONFLICT", "MEMORY_ID_REQUIRED", "INVALID_EXPIRES_AT", "SKILL_EXISTS", "SKILL_USER_OWNED", "SKILL_NO_HISTORY",
+  "ASSISTANT_NOT_FOUND", "AGENT_NOT_FOUND", "MEMORY_NOT_FOUND", "MEMORY_CONFLICT", "MEMORY_ID_REQUIRED", "INVALID_EXPIRES_AT", "SKILL_EXISTS", "SKILL_USER_OWNED", "SKILL_NO_HISTORY",
   "SKILL_NOT_FOUND", "INVALID_SKILL_NAME", "INVALID_SKILL_SOURCE", "NO_SKILLS_FOUND", "AMBIGUOUS_SKILL_SOURCE",
   "INVALID_SKILL_RESOURCE", "TOO_MANY_SKILLS", "TASK_NOT_FOUND", "TASK_OPERATION_FAILED",
   "TASK_CADENCE_UNSUPPORTED", "TASK_AGENT_UNAVAILABLE", "TASK_MODE_REQUIRED", "SCHEDULE_HOST_UNAVAILABLE", "BOT_AGENT_UNAVAILABLE", "ASSISTANT_BUSY",
@@ -291,6 +291,7 @@ export default function contribute(server: PluginServerContext) {
   }
 
   async function openResult(paseo: Paseo, botId: string, agent: ReturnType<Paseo["agents"]["ref"]>) {
+    await agent.setMetadata?.({ [BOT_HOST_METADATA_KEY]: agent.address.serverId }).catch(() => undefined);
     await restoreReports(paseo, botId, agent);
     return agentResult(agent);
   }
@@ -636,6 +637,7 @@ export default function contribute(server: PluginServerContext) {
       ...[...botTurns.values()].map(({ botId }) => botId),
     ]);
     const waitingBots = new Set([...botPermissions.values()].map(({ botId }) => botId));
+    for (const scope of reviewScopes.values()) if (scope.draftIds.length) waitingBots.add(scope.botId);
     const bots = await store.list();
     if (!restoredOpenChats) {
       restoredOpenChats = true;
@@ -652,45 +654,63 @@ export default function contribute(server: PluginServerContext) {
     const directory = await paseo.hosts.list();
     const selfId = directory.self.serverId;
     const cache = await hostCache;
-    const entries: { hostId: string; hostLabel: string; bots: Bot[] }[] = [
-      { hostId: selfId, hostLabel: directory.self.label, bots: await listLocalBots(paseo) },
-    ];
-    const cachedFor = (hostId: string) => cache.get(hostId).then((entry) =>
-      entry?.bots.length ? entry.bots.map((bot) => ({ ...bot, offline: true })) : []);
-    for (const host of directory.hosts) {
-      if (!host.serverId || host.serverId === selfId) continue;
-      const label = host.label ?? host.serverId;
+    const local = { hostId: selfId, hostLabel: directory.self.label, bots: await listLocalBots(paseo) };
+    const remote = await Promise.all(directory.hosts.map(async (host) => {
+      const hostId = host.serverId;
+      if (!hostId || hostId === selfId) return null;
+      const hostLabel = host.label ?? hostId;
       if (host.status === "online") {
         try {
-          const result = await forwardToHost(host.serverId, { op: "list", local: true }) as { bots?: Bot[]; error?: string };
-          if (result?.bots) {
-            await cache.put(host.serverId, result.bots);
-            entries.push({ hostId: host.serverId, hostLabel: label, bots: result.bots });
-            continue;
-          }
+          const result = await forwardToHost(hostId, { op: "list", local: true }) as { bots?: Bot[]; error?: string };
+          if (!result.bots) throw new Error(result.error ?? "Missing remote Bot list");
+          await cache.put(hostId, result.bots).catch((error) => console.warn("Could not cache bots", hostId, error));
+          return { hostId, hostLabel, bots: result.bots, reachable: true, failed: false };
         } catch (error) {
-          console.warn("Could not list bots on host", host.serverId, error);
+          console.warn("Could not list bots on host", hostId, error);
         }
       }
-      const bots = await cachedFor(host.serverId);
-      if (bots.length) entries.push({ hostId: host.serverId, hostLabel: label, bots });
-    }
-    return mergeHostBots(entries, selfId);
+      const cached = await cache.get(hostId).catch((error) => console.warn("Could not read Bot cache", hostId, error));
+      const bots = (cached?.bots ?? []).map((bot) => ({ ...bot, offline: true, running: false, waiting: false }));
+      return { hostId, hostLabel, bots, reachable: false, failed: host.status === "online" || host.status === "error" };
+    }));
+    const entries = remote.filter((entry) => entry !== null);
+    return {
+      bots: mergeHostBots([local, ...entries], selfId),
+      reachableHostIds: [selfId, ...entries.filter(({ reachable }) => reachable).map(({ hostId }) => hostId)],
+      registeredHostIds: [selfId, ...entries.map(({ hostId }) => hostId)],
+      failedHosts: entries.filter(({ failed }) => failed).map(({ hostId, hostLabel }) => ({ id: hostId, label: hostLabel })),
+    };
   }
 
   server.handle(assistantRpc, async (input, { paseo }) => {
-    if (input.op !== "list" && input.hostId && input.hostId !== await currentSelfId(paseo)) {
-      try {
-        return await forwardToHost(input.hostId, input) as ReturnType<typeof execute>;
-      } catch (error) {
-        return { error: errorCode(error) };
+    try {
+      if (input.op !== "list" && input.hostId && input.hostId !== await currentSelfId(paseo)) {
+        const result = await forwardToHost(input.hostId, input) as Awaited<ReturnType<typeof execute>>;
+        if (!("error" in result && result.error)) {
+          switch (input.op) {
+            case "create": case "delete": case "open": case "viewed": notify(); break;
+            case "update": notify({ id: input.id, hostId: input.hostId, area: "profile" }); break;
+            case "memory":
+              if (input.change.action !== "list") notify({ id: input.id, hostId: input.hostId, area: "details" });
+              break;
+            case "skills":
+              if (input.change.action !== "list" && input.change.action !== "preview") notify({ id: input.id, hostId: input.hostId, area: "skills" });
+              break;
+            case "tasks":
+              if (input.change.action !== "list") notify({ id: input.id, hostId: input.hostId, area: "tasks" });
+              break;
+          }
+        }
+        return result;
       }
+    } catch (error) {
+      return { error: errorCode(error) };
     }
     async function execute() {
       try {
         const store = await ready;
         if (input.op === "list") {
-          return { bots: input.local ? await listLocalBots(paseo) : await aggregatedBots(paseo) };
+          return input.local ? { bots: await listLocalBots(paseo) } : await aggregatedBots(paseo);
         }
         if (input.op === "create") {
           const bot = await store.create(input.profile);
@@ -710,7 +730,6 @@ export default function contribute(server: PluginServerContext) {
             return { bot: updated };
           }
           case "delete": {
-            if (bot.primary) throw new Error("PRIMARY_ASSISTANT");
             const workspaceAgents = await listWorkspaceAgents(paseo, store.workspace(bot.id));
             const agentIds = [...new Set([
               ...(bot.agentId ? [bot.agentId] : []),
@@ -929,14 +948,16 @@ export default function contribute(server: PluginServerContext) {
       });
     },
   });
-  server.addHook("agent.create.before", async ({ request }) => {
+  server.addHook("agent.create.before", async ({ request }, context) => {
     if (request.config.internal || typeof request.metadata?.[EXTRACTOR_METADATA_KEY] === "string") return;
     const store = await ready;
     const bot = (await store.list()).find((item) => request.config.cwd === store.workspace(item.id));
-    if (!bot || request.metadata?.[BOT_METADATA_KEY] === bot.id) return;
+    if (!bot) return;
+    const hostId = context?.paseo?.hosts ? await currentSelfId(context.paseo).catch(() => undefined) : undefined;
+    if (request.metadata?.[BOT_METADATA_KEY] === bot.id && (!hostId || request.metadata[BOT_HOST_METADATA_KEY] === hostId)) return;
     return {
       ...request,
-      metadata: { ...(request.metadata ?? {}), [BOT_METADATA_KEY]: bot.id },
+      metadata: { ...(request.metadata ?? {}), [BOT_METADATA_KEY]: bot.id, ...(hostId && { [BOT_HOST_METADATA_KEY]: hostId }) },
     };
   });
   server.addHook("agent.open.before", async ({ request }, context) => {
@@ -957,8 +978,12 @@ export default function contribute(server: PluginServerContext) {
       metadata: request.metadata,
     });
     if (!bot) return;
-    if (!scheduledBot && request.metadata[BOT_METADATA_KEY] !== bot.id) {
-      void context?.paseo?.agents?.ref(request.agentId)?.setMetadata?.({ [BOT_METADATA_KEY]: bot.id }).catch(() => undefined);
+    if (!scheduledBot && context?.paseo) {
+      const hostId = context.paseo.hosts ? await currentSelfId(context.paseo).catch(() => undefined) : undefined;
+      if (request.metadata[BOT_METADATA_KEY] !== bot.id || (hostId && request.metadata[BOT_HOST_METADATA_KEY] !== hostId)) {
+        void context.paseo.agents?.ref(request.agentId)?.setMetadata?.({ [BOT_METADATA_KEY]: bot.id,
+          ...(hostId && { [BOT_HOST_METADATA_KEY]: hostId }) }).catch(() => undefined);
+      }
     }
     request.tools.push(readBotSkill, ...(bot.memoryEnabled ? readMemoryTools : []));
     if (!scheduledBot) request.tools.push(...tools.filter((tool) => bot.memoryEnabled || !tool.name.startsWith("bot_mem_")));
@@ -997,7 +1022,7 @@ export default function contribute(server: PluginServerContext) {
       return;
     }
     if ((agent.background || agent.parentAgentId) && typeof agent.metadata[BOT_METADATA_KEY] === "string") {
-      await paseo.agents.ref(agent.id).setMetadata({ [BOT_METADATA_KEY]: null }).catch(() => undefined);
+      await paseo.agents.ref(agent.id).setMetadata({ [BOT_METADATA_KEY]: null, [BOT_HOST_METADATA_KEY]: null }).catch(() => undefined);
     }
   });
 

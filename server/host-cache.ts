@@ -25,7 +25,9 @@ export function createHostCache(root: string) {
   return {
     put: (hostId: string, bots: Bot[]) => serialized(async () => {
       const entries = await read();
-      entries[hostId] = { bots, at: Date.now() };
+      const preview = bots.map((bot) => ({ ...bot, role: "", running: false, waiting: false }));
+      if (JSON.stringify(entries[hostId]?.bots) === JSON.stringify(preview)) return;
+      entries[hostId] = { bots: preview, at: Date.now() };
       await save(entries);
     }),
     get: (hostId: string) => serialized(async () => (await read())[hostId]),

@@ -2,6 +2,7 @@ import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
 
 export const BOT_METADATA_KEY = "personal-assistants.bot-id";
+export const BOT_HOST_METADATA_KEY = "personal-assistants.bot-host-id";
 
 export const portraitChoices = ["bean", "square", "cushion", "bun", "diamond", "arch", "riverStone", "pudding"] as const;
 const portrait = z.enum(portraitChoices);
@@ -198,10 +199,12 @@ export const assistantRpc = defineRpc({
   output: z.object({
     bots: z.array(bot).optional(), bot: bot.optional(), agent: agentRef.optional(), memories: z.array(memory).optional(),
     skills: z.array(skill).optional(), tasks: z.array(task).optional(), error: z.string().optional(),
+    reachableHostIds: z.array(id).optional(), registeredHostIds: z.array(id).optional(),
+    failedHosts: z.array(z.object({ id, label: z.string() })).optional(),
   }),
 });
 const changeTarget = z.union([z.literal("list"),
-  z.object({ id: botId, area: z.enum(["profile", "details", "skills", "tasks"]) }),
+  z.object({ id: botId, area: z.enum(["profile", "details", "skills", "tasks"]), hostId: id.optional() }),
 ]);
 export type ChangeTarget = z.infer<typeof changeTarget>;
 export const assistantChanges = defineSubscription({

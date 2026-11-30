@@ -44,7 +44,7 @@ const stubs = {
       requests.push(request);
       return request.op === "open" ? { agent: opened } : { bots: [fixture] };
     },
-    useAgent: (id, select) => id === opened.id && agentStatus ? select({
+    useAgent: (ref, select) => (typeof ref === "string" ? ref : ref.id) === opened.id && agentStatus ? select({
       status: agentStatus, attentionReason: agentAttentionReason, requiresAttention: agentAttentionReason !== null,
     }) : null,
     useComposers: () => focusedComposers,
@@ -218,7 +218,7 @@ test("desktop keeps settings hidden on the selected Bot and touch clients keep i
   }
 });
 
-test("the grid renders every Bot inside the host sidebar", () => {
+test("the grid collapses after seven Bots and offers expansion", () => {
   const key = ["assistants", "list"];
   const extra = Array.from({ length: 7 }, (_, index) => ({
     ...fixture, id: "bot-" + index, name: "Bot " + (index + 2),
@@ -227,8 +227,26 @@ test("the grid renders every Bot inside the host sidebar", () => {
     cache.setQueryData(key, { bots: [fixture, ...extra] });
     const markup = renderSidebar();
     assert.match(markup, /aria-label="Ally"/);
-    for (const bot of extra) assert.ok(markup.includes(`aria-label="${bot.name}"`));
+    for (const bot of extra.slice(0, 6)) assert.ok(markup.includes(`aria-label="${bot.name}"`));
+    assert.doesNotMatch(markup, /aria-label="Bot 8"/);
+    assert.match(markup, /aria-label="expandBots"/);
   } finally {
+    cache.setQueryData(key, { bots: [fixture] });
+  }
+});
+
+test("a focused remote assistant selects only its own row when host-local IDs match", () => {
+  const key = ["assistants", "list"];
+  cache.setQueryData(key, { bots: [fixture, { ...fixture, hostId: "remote", name: "Remote Ally" }] });
+  try {
+    focusedComposers = [{ agent: { metadata: {
+      "personal-assistants.bot-id": "primary", "personal-assistants.bot-host-id": "remote",
+    } } }];
+    const markup = renderSidebar();
+    assert.match(markup, /aria-label="Remote Ally" aria-selected="true"/);
+    assert.match(markup, /aria-label="Ally" aria-selected="false"/);
+  } finally {
+    focusedComposers = [];
     cache.setQueryData(key, { bots: [fixture] });
   }
 });
