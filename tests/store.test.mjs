@@ -29,6 +29,21 @@ test("serializes creation and creates isolated assistant records", async (t) => 
   assert.equal((await store.list()).length, 3);
 });
 
+test("updates the memory setting without resubmitting the assistant profile", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "paseo-bots-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { assistantRpc } = await import("../shared/bots.ts");
+  const { createStore } = await import("../server/store.ts");
+  const store = createStore(root);
+  const bot = await store.create({ name: "编辑助手", role: "整理资料" });
+  const update = assistantRpc.input.parse({ op: "update", id: bot.id, profile: { memoryEnabled: false } });
+  await store.update(update.id, update.profile);
+  const updated = await createStore(root).get(bot.id);
+  assert.equal(updated.memoryEnabled, false);
+  assert.equal(updated.name, "编辑助手");
+  assert.equal(updated.role, "整理资料");
+});
+
 test("replaces retired avatar IDs without losing the saved colors", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "paseo-bots-"));
   t.after(() => rm(root, { recursive: true, force: true }));

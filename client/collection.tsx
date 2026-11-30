@@ -28,19 +28,24 @@ function displayDate(value: string, locale: string, timeZone?: string) {
   }
 }
 
-export function Collection({ theme, id, data, locale, tab, details }: Props & {
-  tab: Tab; locale: string; details: UseQueryResult<AssistantResult>;
+export function Collection({ theme, id, data, locale, tab, details, hostId }: Props & {
+  tab: Tab; locale: string; details: UseQueryResult<AssistantResult>; hostId?: string;
 }) {
   const [editing, setEditing] = useState<Entry | "new" | "import" | "reset-cache" | null>(null);
   const [note, setNote] = useState("");
   const [memFilter, setMemFilter] = useState<MemoryFilter>("all");
   const [memQuery, setMemQuery] = useState("");
   const { t, label } = data;
+  const scoped: AssistantData = hostId ? {
+    ...data,
+    call: (input) => data.call({ ...input, hostId } as Parameters<AssistantData["call"]>[0]),
+    change: (input) => data.change({ ...input, hostId } as Parameters<AssistantData["change"]>[0]),
+  } : data;
   const { fontFamily, fontSize, target } = useUiMetrics();
   const days = useMemo(() => tab === "tasks" ? weekdayNames(locale) : [], [locale, tab]);
   const collection = useQuery({
-    queryKey: ["assistants", id, tab],
-    queryFn: tab === "memory" ? undefined : () => data.call({ op: tab, id, change: { action: "list" } }),
+    queryKey: ["assistants", id, tab, hostId],
+    queryFn: tab === "memory" ? undefined : () => scoped.call({ op: tab, id, change: { action: "list" } }),
     enabled: tab !== "memory",
     refetchInterval: tab === "tasks" ? 8_000 : false, retry: false,
   });
@@ -55,12 +60,12 @@ export function Collection({ theme, id, data, locale, tab, details }: Props & {
     setNote("");
     setEditing(value);
   }
-  if (editing === "import") return <ImportSkills {...{ theme, id, data }} onClose={finish} />;
-  if (editing === "reset-cache") return <ResetMemoryCache {...{ theme, id, data }} onCancel={finish} onDone={() => { finish(); setNote(t("memResetCacheDone")); }} />;
+  if (editing === "import") return <ImportSkills {...{ theme, id, data: scoped }} onClose={finish} />;
+  if (editing === "reset-cache") return <ResetMemoryCache {...{ theme, id, data: scoped }} onCancel={finish} onDone={() => { finish(); setNote(t("memResetCacheDone")); }} />;
   if (editing) {
-    if (tab === "memory") return <MemoryEditor {...{ theme, id, data, locale }} item={editing === "new" ? undefined : editing as Memory} onClose={finish} />;
-    if (tab === "skills") return <SkillEditor {...{ theme, id, data }} item={editing === "new" ? undefined : editing as Skill} onClose={finish} />;
-    return <TaskEditor {...{ theme, id, data, days }} item={editing === "new" ? undefined : editing as Task}
+    if (tab === "memory") return <MemoryEditor {...{ theme, id, data: scoped, locale }} item={editing === "new" ? undefined : editing as Memory} onClose={finish} />;
+    if (tab === "skills") return <SkillEditor {...{ theme, id, data: scoped }} item={editing === "new" ? undefined : editing as Skill} onClose={finish} />;
+    return <TaskEditor {...{ theme, id, data: scoped, days }} item={editing === "new" ? undefined : editing as Task}
       onClose={finish} onRun={() => { finish(); setNote(t("sent")); }} />;
   }
 
@@ -112,8 +117,15 @@ export function Collection({ theme, id, data, locale, tab, details }: Props & {
   </ModalState>;
 
   const hasAny = tab === "memory" ? memoryList.length > 0 : entries.length > 0;
+  const memoryBot = tab === "memory" ? details.data?.bot : undefined;
 
   return <View style={{ gap: 16 }}>
+    {memoryBot && <SettingsCard>
+      <SettingsSwitch label={t("memoryEnabled")} value={memoryBot.memoryEnabled}
+        disabled={data.pending || details.isFetching} onValueChange={async (memoryEnabled) => {
+          if (await scoped.change({ op: "update", id, profile: { memoryEnabled } })) await details.refetch();
+        }} />
+    </SettingsCard>}
     {query.isError ? <View style={wrapRow}>
       <View style={{ flex: 1 }}><Status theme={theme} text={label(query.error)} /></View>
       <Button theme={theme} label={t("retry")} onPress={() => void query.refetch()} />

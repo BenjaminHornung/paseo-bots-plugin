@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useAgent, useComposers, type AgentRef, type PluginComposer, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
+import { useAgent, useComposers, useHosts, type AgentRef, type PluginComposer, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { Icon, Modal } from "@getpaseo/plugin/client/ui";
 import { ActivityIndicator, Animated, Easing, Platform, Pressable, Text, View } from "react-native";
 import { BOT_METADATA_KEY, type Bot, type ReviewScope } from "../shared/bots";
@@ -83,17 +83,17 @@ function BotPortrait({ bot, theme, t, backdrop, pendingReview }: {
   </View>;
 }
 
-function NavigationTile({ theme, label, active, width, icon, onPress, settingsLabel, onSettings, touchLayout }: {
+function NavigationTile({ theme, label, active, width, icon, onPress, settingsLabel, onSettings, touchLayout, disabled, accessibilityLabel }: {
   theme: Theme; label: string; active: boolean; width: number | "100%"; icon(backdrop: string): ReactNode; onPress(): void;
-  settingsLabel: string; onSettings(): void; touchLayout: boolean;
+  settingsLabel: string; onSettings(): void; touchLayout: boolean; disabled?: boolean; accessibilityLabel?: string;
 }) {
   const [hovered, setHovered] = useState(false);
   const { fontFamily, fontSize, target } = useUiMetrics();
   const backgroundColor = active || hovered ? theme.colors.surface1 : "transparent";
   return <View onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}
-    style={{ width, borderRadius: 8, backgroundColor }}>
-    <Pressable accessibilityRole="button" accessibilityLabel={label} aria-selected={active}
-      onPress={onPress} style={({ pressed }) => ({
+    style={{ width, borderRadius: 8, backgroundColor, opacity: disabled ? 0.45 : 1 }}>
+    <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? label} aria-selected={active}
+      disabled={disabled} onPress={onPress} style={({ pressed }) => ({
         minHeight: Math.max(target, 50), borderRadius: 8, borderWidth: 1,
         borderColor: active ? theme.colors.border : "transparent", paddingHorizontal: 4, paddingVertical: 2,
         alignItems: "center", justifyContent: "center",
@@ -104,21 +104,21 @@ function NavigationTile({ theme, label, active, width, icon, onPress, settingsLa
         fontSize: Math.round(fontSize * 12 / 14),
         fontWeight: active ? "600" : "400" }}>{label}</Text>
     </Pressable>
-    <View pointerEvents="box-none" style={{ position: "absolute", top: 0, right: 0 }}>
+    {!disabled && <View pointerEvents="box-none" style={{ position: "absolute", top: 0, right: 0 }}>
       <SidebarAction {...{ theme }} label={settingsLabel} icon="Settings2" onPress={onSettings}
         visible={touchLayout || hovered} />
-    </View>
+    </View>}
   </View>;
 }
 
-function AcknowledgeBotResult({ botId, agentId, resultId, focused, call }: {
-  botId: string; agentId: string; resultId: string; focused: PluginComposer; call: AssistantData["call"];
+function AcknowledgeBotResult({ botId, agentId, resultId, hostId, focused, call }: {
+  botId: string; agentId: string; resultId: string; hostId?: string; focused: PluginComposer; call: AssistantData["call"];
 }) {
   const [composer] = useComposers({ agentId });
   const viewed = composer === focused;
   useEffect(() => {
-    if (viewed) void call({ op: "viewed", id: botId, agentId, resultId }).catch(() => {});
-  }, [viewed, call, botId, agentId, resultId]);
+    if (viewed) void call({ op: "viewed", id: botId, agentId, resultId, hostId }).catch(() => {});
+  }, [viewed, call, botId, agentId, resultId, hostId]);
   return null;
 }
 
@@ -127,16 +127,18 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
 }) {
   const data = useAssistantData();
   const live = useAssistantChanges();
+  const hosts = useHosts();
   const { t } = data;
   const { fontFamily, fontSize, target, inset } = useUiMetrics();
   const [focusedComposer] = useComposers({ focused: true });
   const activeBotId = focusedComposer?.agent.metadata[BOT_METADATA_KEY];
   const latestOpen = useRef(0);
-  const [settings, setSettings] = useState<{ id?: string; title: string } | null>(null);
+  const [settings, setSettings] = useState<{ id?: string; hostId?: string; title: string } | null>(null);
   const [gridWidth, setGridWidth] = useState(0);
-  const botList = useAssistantList(data, host.id);
+  const botList = useAssistantList(data);
   const bots = botList.data?.bots ?? [];
-  const settingsBot = settings?.id ? bots.find((bot) => bot.id === settings.id) : undefined;
+  const settingsBot = settings?.id ? bots.find((bot) => bot.id === settings.id && bot.hostId === settings.hostId) : undefined;
+  const settingsHostLabel = settingsBot && (hosts.find(({ serverId }) => serverId === settingsBot.hostId)?.label || settingsBot.hostLabel);
   const browser = globalThis as { matchMedia?: (query: string) => { matches: boolean } };
   const touchLayout = layout.platform !== "web" || browser.matchMedia?.("(hover: none) and (pointer: coarse)").matches === true;
   const columns = Math.max(1, Math.floor((gridWidth + BOT_COLUMN_GAP) / (MIN_BOT_TILE_WIDTH + BOT_COLUMN_GAP)));
@@ -159,7 +161,7 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
   return <>
     {!settings && focusedComposer && activeBot && unreadAgentId && activeBot.unread &&
       <AcknowledgeBotResult botId={activeBot.id} agentId={unreadAgentId} resultId={activeBot.unread.id}
-        focused={focusedComposer} call={data.call} />}
+        hostId={activeBot.hostId} focused={focusedComposer} call={data.call} />}
     <View style={{ marginTop: 8, paddingTop: 4, paddingBottom: 8, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
       <View style={{ ...row, justifyContent: "space-between", marginHorizontal: 8,
         minHeight: Math.max(36, target), paddingLeft: 8, paddingRight: 4, marginBottom: 4 }}>
@@ -178,14 +180,16 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
       <View testID="paseo-bots-grid" onLayout={({ nativeEvent }) => setGridWidth(nativeEvent.layout.width)}
         style={{ marginHorizontal: 8, flexDirection: "row", flexWrap: "wrap", columnGap: BOT_COLUMN_GAP, rowGap: 4 }}>
         {bots.map((bot) => (
-          <NavigationTile key={bot.id} {...{ theme }} label={bot.name} width={tileWidth}
+          <NavigationTile key={`${bot.hostId ?? host.id}:${bot.id}`} {...{ theme }} label={bot.name} width={tileWidth}
+            disabled={Boolean(bot.offline)}
+            accessibilityLabel={bot.offline ? bot.name + " · " + t("offline") : undefined}
             icon={(backdrop) => <BotPortrait {...{ bot, theme, t, backdrop }}
               pendingReview={pendingReviewBots.has(bot.id)} />}
             active={bot.id === activeBotId}
             onPress={() => {
               const request = ++latestOpen.current;
               data.setError("");
-              void data.call({ op: "open", id: bot.id }).then(({ agent }) => {
+              void data.call({ op: "open", id: bot.id, hostId: bot.hostId }).then(({ agent }) => {
                 if (!agent || request !== latestOpen.current) return;
                 openAgent(agent);
                 if (agent.id !== bot.agentId) void botList.refetch();
@@ -194,16 +198,19 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
               });
             }}
             settingsLabel={bot.name + " · " + t("settings")}
-            onSettings={() => setSettings({ id: bot.id, title: t("settings") })}
+            onSettings={() => setSettings({ id: bot.id, hostId: bot.hostId, title: t("settings") })}
             touchLayout={touchLayout} />
         ))}
       </View>
     </View>
-    {settings && <Modal open title={settingsBot?.name ?? settings.title}
+    {settings && <Modal open title={settingsBot ? [settingsBot.name, settingsHostLabel].filter(Boolean).join(" · ") : settings.title}
       icon={settingsBot ? <Portrait bot={settingsBot} size={24} /> : undefined}
       onOpenChange={(open) => { if (!open) setSettings(null); }}>
       <Modal.Content contentContainerStyle={{ paddingHorizontal: inset, paddingVertical: 20 }}>
-        <AssistantSettings key={settings.id ?? "new"} id={settings.id} live={live} theme={theme} onClose={() => setSettings(null)} />
+        <AssistantSettings key={settings.id ?? "new"} id={settings.id} live={live} theme={theme}
+          hostId={settings.hostId} hosts={hosts}
+          currentHostId={host.id} currentHostLabel={host.label}
+          onClose={() => setSettings(null)} />
       </Modal.Content>
     </Modal>}
   </>;

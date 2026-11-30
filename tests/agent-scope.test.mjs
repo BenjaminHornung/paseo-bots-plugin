@@ -60,6 +60,7 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
     return { id: agentId, address: { serverId: "host" } };
   } } };
   const paseo = {
+    hosts: { list: async () => ({ self: { serverId: "self", label: "Self" }, hosts: [] }) },
     providers: {
       listAvailable: async () => ({ providers: [{ provider: "codex", available: true }] }),
       listModels: async () => ({ models: [{ id: "model" }] }),

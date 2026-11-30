@@ -8,7 +8,7 @@ import { defineAgentTool, type PluginServerContext } from "@getpaseo/plugin/serv
 import { z } from "zod";
 import { BOT_METADATA_KEY, REVIEW_KIND, assistantChanges, assistantRpc, botEdit,
   memForgetInput, memLsInput, memOverviewInput, memReadInput, memSearchInput, memUpsertInput,
-  profile, reviewChanges, reviewRpc, skillAction, skillId, taskAction, type ChangeTarget, type ReviewDraft, type ReviewRow, type ReviewScope, type Skill, type SkillManagementChange, type TaskAgent, type TaskChange } from "./shared/bots";
+  profile, reviewChanges, reviewRpc, skillAction, skillId, taskAction, type Bot, type ChangeTarget, type ReviewDraft, type ReviewRow, type ReviewScope, type Skill, type SkillManagementChange, type TaskAgent, type TaskChange } from "./shared/bots";
 import { preferredAgentConfig, selectAgentConfig } from "./server/agent-config";
 import { createMemoryStore } from "./server/memory";
 import { EXTRACTOR_METADATA_KEY, extractTurnMemories } from "./server/memory-extractor";
@@ -19,6 +19,9 @@ import { appendScheduleReport, createScheduleReportStore, readScheduleReportText
 import { createReviews, reviewName, type ReviewInput } from "./server/reviews";
 import { createSerialQueue } from "./server/serial-queue";
 import { approvalSettings } from "./shared/approval-settings";
+import { mergeHostBots } from "./server/aggregate";
+import { invokeRemotePluginRpc } from "./server/hosts";
+import { createHostCache } from "./server/host-cache";
 
 const scheduleRunKey = "personal-assistants.schedule-run";
 const runnerSchema = z.object({ botId: z.string(), runId: z.string() });
@@ -41,6 +44,7 @@ export default function contribute(server: PluginServerContext) {
   const dataPath = mkdir(root, { recursive: true, mode: 0o700 }).then(() => realpath(root));
   const ready = dataPath.then(createStore);
   const reportStore = dataPath.then(createScheduleReportStore);
+  const hostCache = dataPath.then(createHostCache);
   const memoriesReady = Promise.all([dataPath, ready]).then(([path, store]) => createMemoryStore(path, store));
   const reviews = Promise.all([ready, dataPath]).then(([store, path]) => createReviews(store, path));
   type ProposedReview = { agentId: string; id: string; replace?: string; conflict?: boolean };
@@ -610,31 +614,83 @@ export default function contribute(server: PluginServerContext) {
     }
   }));
 
+  let selfServerId: Promise<string> | undefined;
+  function currentSelfId(paseo: Paseo) {
+    return selfServerId ??= paseo.hosts.list().then((directory) => directory.self.serverId)
+      .catch((error) => { selfServerId = undefined; throw error; });
+  }
+
+  function forwardToHost(hostId: string, input: unknown): Promise<unknown> {
+    return withLocalDaemon((origin) => invokeRemotePluginRpc(origin, hostId, assistantRpc.name, input));
+  }
+
+  async function listLocalBots(paseo: Paseo) {
+    legacyProjectCleanup ??= serializeWorkspaces(() => pruneLegacyBotProjects(paseo)).catch((error) => {
+      legacyProjectCleanup = undefined;
+      console.warn("Could not remove old Bot projects:", error);
+    });
+    await legacyProjectCleanup;
+    const store = await ready;
+    const runningBots = new Set([
+      ...scheduledTurns.values(),
+      ...[...botTurns.values()].map(({ botId }) => botId),
+    ]);
+    const waitingBots = new Set([...botPermissions.values()].map(({ botId }) => botId));
+    const bots = await store.list();
+    if (!restoredOpenChats) {
+      restoredOpenChats = true;
+      for (const bot of bots) {
+        if (bot.agentId) void restoreReports(paseo, bot.id, paseo.agents.ref(bot.agentId));
+      }
+    }
+    return bots.map((bot) => ({
+      ...bot, running: runningBots.has(bot.id), waiting: waitingBots.has(bot.id),
+    }));
+  }
+
+  async function aggregatedBots(paseo: Paseo) {
+    const directory = await paseo.hosts.list();
+    const selfId = directory.self.serverId;
+    const cache = await hostCache;
+    const entries: { hostId: string; hostLabel: string; bots: Bot[] }[] = [
+      { hostId: selfId, hostLabel: directory.self.label, bots: await listLocalBots(paseo) },
+    ];
+    const cachedFor = (hostId: string) => cache.get(hostId).then((entry) =>
+      entry?.bots.length ? entry.bots.map((bot) => ({ ...bot, offline: true })) : []);
+    for (const host of directory.hosts) {
+      if (!host.serverId || host.serverId === selfId) continue;
+      const label = host.label ?? host.serverId;
+      if (host.status === "online") {
+        try {
+          const result = await forwardToHost(host.serverId, { op: "list", local: true }) as { bots?: Bot[]; error?: string };
+          if (result?.bots) {
+            await cache.put(host.serverId, result.bots);
+            entries.push({ hostId: host.serverId, hostLabel: label, bots: result.bots });
+            continue;
+          }
+        } catch (error) {
+          console.warn("Could not list bots on host", host.serverId, error);
+        }
+      }
+      const bots = await cachedFor(host.serverId);
+      if (bots.length) entries.push({ hostId: host.serverId, hostLabel: label, bots });
+    }
+    return mergeHostBots(entries, selfId);
+  }
+
   server.handle(assistantRpc, async (input, { paseo }) => {
+    if (input.op !== "list" && input.hostId && input.hostId !== await currentSelfId(paseo)) {
+      try {
+        return await forwardToHost(input.hostId, input) as ReturnType<typeof execute>;
+      } catch (error) {
+        return { error: errorCode(error) };
+      }
+    }
     async function execute() {
       try {
         const store = await ready;
         if (input.op === "list") {
-          legacyProjectCleanup ??= serializeWorkspaces(() => pruneLegacyBotProjects(paseo)).catch((error) => {
-            legacyProjectCleanup = undefined;
-            console.warn("Could not remove old Bot projects:", error);
-          });
-          await legacyProjectCleanup;
-          const runningBots = new Set([
-            ...scheduledTurns.values(),
-            ...[...botTurns.values()].map(({ botId }) => botId),
-          ]);
-          const waitingBots = new Set([...botPermissions.values()].map(({ botId }) => botId));
-          const bots = await store.list();
-          if (!restoredOpenChats) {
-            restoredOpenChats = true;
-            for (const bot of bots) {
-              if (bot.agentId) void restoreReports(paseo, bot.id, paseo.agents.ref(bot.agentId));
-            }
-          }
-          return { bots: bots.map((bot) => ({
-            ...bot, running: runningBots.has(bot.id), waiting: waitingBots.has(bot.id),
-          })) };
+          return { bots: input.local ? await listLocalBots(paseo) : await aggregatedBots(paseo) };
         }
         if (input.op === "create") {
           const bot = await store.create(input.profile);

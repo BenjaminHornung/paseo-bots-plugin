@@ -2,12 +2,12 @@ import { defineTranslations } from "@getpaseo/plugin/client";
 
 export const messages = defineTranslations({ resources: {
   en: {
-    assistants: "Bot", add: "New bot", settings: "Bot settings",
+    assistants: "Bot", add: "New bot", settings: "Bot settings", host: "Host", offline: "Host offline",
     role: "Profile", memory: "Memory", skills: "Skills", tasks: "Schedules", name: "Name", instructions: "Role instructions",
     approvals: "Chat approvals", approveSkillChanges: "Require approval for Skill changes",
     approveTaskChanges: "Require approval for schedule changes",
     approveTaskChangesHint: "Creating schedules and changing permissions in chat always require confirmation.",
-    memoryEnabled: "Memory", memoryEnabledHint: "Use and save memories for this bot.",
+    memoryEnabled: "Memory",
     autoExtractMemories: "Auto-extract memories after turns",
     autoExtractHint: "Extract durable facts and merge conflicts after interactive replies.",
     approvalScope: "Applies to changes requested by all Bots on this host.",
@@ -102,7 +102,7 @@ export const messages = defineTranslations({ resources: {
     botSource: "Created by bot", userSource: "Created by you", localSource: "Imported from host",
   },
   "zh-CN": {
-    assistants: "个人助手", add: "新建助手", settings: "助手设置",
+    assistants: "个人助手", add: "新建助手", settings: "助手设置", host: "主机", offline: "主机离线",
     reviewCreateBot: "确认创建 Bot", reviewEditBot: "确认更新 Bot",
     reviewCreateSkill: "确认创建 Skill", reviewEditSkill: "确认更新 Skill",
     reviewImportSkill: "确认导入 Skill", reviewEnableSkill: "确认启用 Skill",
@@ -125,7 +125,7 @@ export const messages = defineTranslations({ resources: {
     approvals: "聊天审批", approveSkillChanges: "Skill 变更需要审批",
     approveTaskChanges: "定时任务变更需要审批",
     approveTaskChangesHint: "在聊天中创建任务或修改权限始终需要确认。",
-    memoryEnabled: "启用记忆", memoryEnabledHint: "允许此助手使用和保存记忆。",
+    memoryEnabled: "启用记忆",
     autoExtractMemories: "对话后自动提取记忆",
     autoExtractHint: "在每轮交互对话完成后后台抽取事实并自动合并冲突。",
     approvalScope: "适用于此主机上所有助手在聊天中发起的变更。",

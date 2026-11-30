@@ -54,6 +54,9 @@ const bot = profileResult.extend({ memoryEnabled: z.boolean().default(true), id:
   unread: z.object({ id, failed: z.boolean(), agentId: id.optional() }).optional(),
   running: z.boolean().optional(),
   waiting: z.boolean().optional(),
+  hostId: id.optional(),
+  hostLabel: z.string().optional(),
+  offline: z.boolean().optional(),
 });
 export const skillId = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(64);
 const skillDraft = z.object({ id: skillId, description: z.string().trim().min(1).max(1024), body: content, replace: id.optional() });
@@ -181,16 +184,16 @@ export const taskAction = z.discriminatedUnion("action", [
 export const assistantRpc = defineRpc({
   name: "assistants",
   input: z.discriminatedUnion("op", [
-    z.object({ op: z.literal("list") }),
-    z.object({ op: z.literal("create"), profile }),
-    z.object({ op: z.literal("update"), id: botId, profile }),
-    z.object({ op: z.literal("get"), id: botId }),
-    z.object({ op: z.literal("delete"), id: botId }),
-    z.object({ op: z.literal("open"), id: botId }),
-    z.object({ op: z.literal("viewed"), id: botId, agentId: id, resultId: id }),
-    z.object({ op: z.literal("memory"), id: botId, change: memoryAction }),
-    z.object({ op: z.literal("skills"), id: botId, change: skillAction }),
-    z.object({ op: z.literal("tasks"), id: botId, change: taskAction }),
+    z.object({ op: z.literal("list"), local: z.boolean().optional() }),
+    z.object({ op: z.literal("create"), profile, hostId: id.optional() }),
+    z.object({ op: z.literal("update"), id: botId, profile: profile.partial({ name: true }), hostId: id.optional() }),
+    z.object({ op: z.literal("get"), id: botId, hostId: id.optional() }),
+    z.object({ op: z.literal("delete"), id: botId, hostId: id.optional() }),
+    z.object({ op: z.literal("open"), id: botId, hostId: id.optional() }),
+    z.object({ op: z.literal("viewed"), id: botId, agentId: id, resultId: id, hostId: id.optional() }),
+    z.object({ op: z.literal("memory"), id: botId, change: memoryAction, hostId: id.optional() }),
+    z.object({ op: z.literal("skills"), id: botId, change: skillAction, hostId: id.optional() }),
+    z.object({ op: z.literal("tasks"), id: botId, change: taskAction, hostId: id.optional() }),
   ]),
   output: z.object({
     bots: z.array(bot).optional(), bot: bot.optional(), agent: agentRef.optional(), memories: z.array(memory).optional(),

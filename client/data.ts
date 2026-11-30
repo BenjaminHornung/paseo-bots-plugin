@@ -88,6 +88,6 @@ export function useAssistantData(live = false) {
 export type AssistantData = ReturnType<typeof useAssistantData>;
 export type AssistantResult = Awaited<ReturnType<AssistantData["call"]>>;
 
-export function useAssistantList(data: AssistantData, hostId: string) {
-  return useQuery({ queryKey: ["assistants", "list", hostId], queryFn: () => data.call({ op: "list" }), retry: false });
+export function useAssistantList(data: AssistantData) {
+  return useQuery({ queryKey: ["assistants", "list"], queryFn: () => data.call({ op: "list" }), retry: false });
 }

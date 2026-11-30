@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { test } from "node:test";
 import * as query from "@tanstack/react-query";
-import { createElement } from "react";
+import { createElement, useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 
@@ -14,11 +14,13 @@ let agentStatus = null;
 let agentAttentionReason = null;
 let focusedComposers = [];
 let onAssistantChange;
+let sidebarSettings;
 const opened = { kind: "agent", id: "agent", hostId: "host", key: '["host","agent"]' };
 const pressHandlers = new Map();
 const pressStyles = new Map();
 const requests = [];
-const fixture = { id: "primary", name: "Ally", portrait: "riverStone", color: "#80B9E8" };
+const fixture = { id: "primary", name: "Ally", portrait: "riverStone", color: "#80B9E8", hostId: "host", hostLabel: "Host" };
+const hostSummaries = [{ serverId: "host", label: "Host", status: "online" }];
 const layouts = { compact: false, platform: "web" };
 const theme = { colors: { foreground: "#282828", foregroundMuted: "#555", surface0: "#fff", surface1: "#eee",
   surface2: "#ddd", accent: "#A04933", accentForeground: "#fff" } };
@@ -27,8 +29,13 @@ const element = (tag) => ({ children, accessibilityLabel, accessibilityState, "a
   "aria-label": accessibilityLabel, "aria-selected": selected ?? accessibilityState?.selected, "data-testid": testID,
 }, children);
 const cache = new QueryClient();
-cache.setQueryData(["assistants", "list", "host"], { bots: [fixture] });
+cache.setQueryData(["assistants", "list"], { bots: [fixture] });
 const stubs = {
+  react: { ...require("react"), useState(initial) {
+    const state = useState(initial);
+    if (sidebarSettings && initial === null) return [sidebarSettings.value, (value) => { sidebarSettings.value = value; }];
+    return state;
+  } },
   "@tanstack/react-query": query,
   "@getpaseo/plugin/client": {
     defineTranslations: () => ({ message: translator }),
@@ -41,12 +48,16 @@ const stubs = {
       status: agentStatus, attentionReason: agentAttentionReason, requiresAttention: agentAttentionReason !== null,
     }) : null,
     useComposers: () => focusedComposers,
+    useHosts: () => hostSummaries,
     useSubscription: (_, __, listener) => {
       onAssistantChange = listener;
       return { status: "live" };
     },
   },
   "@getpaseo/plugin/client/ui": {
+    Modal: Object.assign(({ title, children }) => createElement("section", { "aria-label": title }, children), {
+      Content: element("div"),
+    }),
     ScrollView: element("section"),
     SettingsCard: element("section"),
     SettingsSwitch: element("button"),
@@ -107,8 +118,30 @@ test("renders the Bot grid inline inside the default sidebar item", () => {
   assert.match(renderSidebar(), /Ally/);
 });
 
+test("uses the selected Bot's host alias when two hosts share a machine name and Bot ID", () => {
+  const key = ["assistants", "list"];
+  sidebarSettings = { value: null };
+  const remote = { ...fixture, name: "Remote Ally", portrait: "pudding", hostId: "remote" };
+  const details = ["assistants", remote.id, "details", remote.hostId];
+  hostSummaries.push({ serverId: "remote", label: "公司", status: "online" });
+  try {
+    cache.setQueryData(key, { bots: [fixture, remote] });
+    cache.setQueryData(details, { bot: remote });
+    renderSidebar({ layout: { compact: true, platform: "ios" } });
+    pressHandlers.get("Remote Ally · settings")();
+    const markup = renderSidebar();
+    assert.match(markup, /aria-label="Remote Ally · 公司"/);
+    assert.match(markup, /aria-label="pudding" aria-selected="true"/);
+  } finally {
+    sidebarSettings = undefined;
+    hostSummaries.pop();
+    cache.removeQueries({ queryKey: details });
+    cache.setQueryData(key, { bots: [fixture] });
+  }
+});
+
 test("shows running, then unread completion, then no badge after viewing", () => {
-  const key = ["assistants", "list", "host"];
+  const key = ["assistants", "list"];
   const bot = { ...fixture, agentId: opened.id, unread: { id: "turn", failed: false } };
   try {
     cache.setQueryData(key, { bots: [bot] });
@@ -126,7 +159,7 @@ test("shows running, then unread completion, then no badge after viewing", () =>
 });
 
 test("a mobile Bot with a review waiting shows the pending light until the last draft is resolved", () => {
-  const key = ["assistants", "list", "host"];
+  const key = ["assistants", "list"];
   try {
     cache.setQueryData(key, { bots: [{ ...fixture, agentId: opened.id }] });
     agentStatus = "running";
@@ -151,7 +184,7 @@ test("a Bot row requests native chat navigation by agent reference", async () =>
   renderSidebar({ openScreen: (request) => events.push(request) });
   pressHandlers.get("Ally")();
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(requests.slice(previousRequests), [{ op: "open", id: fixture.id }, { op: "list" }]);
+  assert.deepEqual(requests.slice(previousRequests), [{ op: "open", id: fixture.id, hostId: "host" }, { op: "list" }]);
   assert.deepEqual(events, [{ screenId: "open-chat", params: { agentId: "agent", serverId: "host" } }]);
 });
 
@@ -186,7 +219,7 @@ test("desktop keeps settings hidden on the selected Bot and touch clients keep i
 });
 
 test("the grid renders every Bot inside the host sidebar", () => {
-  const key = ["assistants", "list", "host"];
+  const key = ["assistants", "list"];
   const extra = Array.from({ length: 7 }, (_, index) => ({
     ...fixture, id: "bot-" + index, name: "Bot " + (index + 2),
   }));
@@ -204,7 +237,7 @@ test("settings expose eight avatar presets and highlight the selected one", () =
   const { AssistantSettings } = loadModule(resolve(import.meta.dirname, "../client/settings"));
   const { profile } = loadModule(resolve(import.meta.dirname, "../shared/bots"));
   const markup = renderToStaticMarkup(createElement(QueryClientProvider, { client: cache },
-    createElement(AssistantSettings, { theme, onClose() {} }),
+    createElement(AssistantSettings, { theme, onClose() {}, hosts: hostSummaries, currentHostId: "host", currentHostLabel: "Host" }),
   ));
   for (const portrait of ["bean", "square", "cushion", "bun", "diamond", "arch", "riverStone", "pudding"]) {
     assert.ok(markup.includes(`aria-label="${portrait}"`), portrait);
@@ -219,7 +252,7 @@ test("settings expose eight avatar presets and highlight the selected one", () =
 
 
 test("the sidebar selects the bot whose native chat is focused", () => {
-  const key = ["assistants", "list", "host"];
+  const key = ["assistants", "list"];
   const second = { ...fixture, id: "second", name: "Launch Desk", agentId: "launch-agent" };
   cache.setQueryData(key, { bots: [{ ...fixture, agentId: "main-agent" }, second] });
   try {
@@ -248,7 +281,7 @@ test("the sidebar selects the bot whose native chat is focused", () => {
 });
 
 test("a task event refreshes only the tasks of the changed bot", () => {
-  const list = ["assistants", "list", "host"];
+  const list = ["assistants", "list"];
   const tasks = ["assistants", fixture.id, "tasks"];
   const otherTasks = ["assistants", "other", "tasks"];
   const details = ["assistants", fixture.id, "details"];
