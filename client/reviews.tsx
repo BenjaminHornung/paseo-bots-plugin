@@ -178,6 +178,10 @@ function Overlay({ marker, props, ...content }: OverlayProps) {
       <View ref={showReviewAboveChat} collapsable={false} testID="paseo-bots-review-preview" style={{
         ...frame, position: "absolute", backgroundColor: theme.colors.surface1,
         borderColor: theme.colors.border, borderWidth: 1, borderRadius: 12,
+        ...Platform.select({
+          web: { boxShadow: "0 8px 28px rgba(0, 0, 0, 0.38), 0 2px 8px rgba(0, 0, 0, 0.18)" },
+          default: { shadowColor: "#000", shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.32, shadowRadius: 16, elevation: 12 },
+        }),
       }}>
         <UiMetrics compact={layout.compact || layout.platform !== "web" || frame.width < 440}>
           <ReviewContent key={content.active.id} {...content} {...{ theme, busy }} fade={firstDraft.current !== content.active.id} />

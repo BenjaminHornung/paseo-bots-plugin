@@ -1,12 +1,14 @@
 import { useMemo } from "react";
 import { Text, View } from "react-native";
+import { useTranslation } from "@getpaseo/plugin/client";
 import { skillDiff } from "./review-content";
+import { messages } from "./strings";
 import { ModalText, useUiMetrics, type Theme } from "./ui";
 
-export function SkillTextDiff({ before, after, theme, labels }: {
-  before?: string; after: string; theme: Theme;
-  labels: { added: string; removed: string; gap: string };
+export function ReviewTextDiff({ before, after, theme, title, testID }: {
+  before?: string; after: string; theme: Theme; title?: string; testID?: string;
 }) {
+  const { t } = useTranslation(messages);
   const { colors } = theme;
   const { monoFontFamily, codeFontSize: fontSize } = useUiMetrics();
   const rows = useMemo(() => before === undefined ? null : skillDiff(before, after), [before, after]);
@@ -22,13 +24,13 @@ export function SkillTextDiff({ before, after, theme, labels }: {
 
   return <View style={{ borderWidth: 1, borderColor: colors.border, borderRadius: 8,
     backgroundColor: colors.surface0, overflow: "hidden" }}>
-    <View style={{ paddingVertical: 8, paddingHorizontal: 12, borderBottomWidth: 1, borderColor: colors.border }}>
-      <ModalText theme={theme} muted size="caption">SKILL.md</ModalText>
-    </View>
+    {title && <View style={{ paddingVertical: 8, paddingHorizontal: 12, borderBottomWidth: 1, borderColor: colors.border }}>
+      <ModalText theme={theme} muted size="caption">{title}</ModalText>
+    </View>}
     {rows === null ? <Text selectable style={{ ...code, color: colors.foreground, padding: 12 }}>{after}</Text> :
-      <View testID="paseo-bots-skill-diff">
+      <View testID={testID}>
         {rows.map((row, index) => {
-          if (row.kind === "gap") return <Text key={index} accessibilityLabel={labels.gap}
+          if (row.kind === "gap") return <Text key={index} accessibilityLabel={t("reviewUnchangedLines")}
             style={{ ...code, paddingHorizontal: 12, color: colors.foregroundMuted, backgroundColor: colors.surface1 }}>⋯</Text>;
           const added = row.kind === "add";
           const changed = row.kind !== "context";
@@ -43,7 +45,7 @@ export function SkillTextDiff({ before, after, theme, labels }: {
                 {changed ? added ? "+" : "−" : ""}
               </Text>
             </View>
-            <Text selectable accessibilityLabel={changed ? `${added ? labels.added : labels.removed}: ${row.text}` : undefined}
+            <Text selectable accessibilityLabel={changed ? `${t(added ? "reviewAdded" : "reviewRemoved")}: ${row.text}` : undefined}
               style={{ ...code, flex: 1, minWidth: 0, paddingLeft: 8, color: colors.foreground }}>{row.text}</Text>
           </View>;
         })}

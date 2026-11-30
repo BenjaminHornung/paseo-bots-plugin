@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
-import { Text, View } from "react-native";
+import { Text, View, type ViewStyle } from "react-native";
 import { useTranslation } from "@getpaseo/plugin/client";
 import { ScrollView } from "@getpaseo/plugin/client/ui";
 import type { Profile, ReviewDraft, SkillManagementReview, TaskChangeReview } from "../shared/bots";
-import { SkillTextDiff } from "./skill-text-diff";
+import { ReviewTextDiff } from "./review-text-diff";
 import { messages } from "./strings";
 import { ActionBar, Button, ModalLoading, ModalText, Portrait, Status, row, useUiMetrics, type Theme } from "./ui";
 
@@ -34,9 +34,9 @@ function reviewLabels(draft: ReviewDraft) {
     "reviewConfirmCreate" : "reviewConfirmEdit" } as const;
 }
 
-function Field({ theme, label, children }: { theme: Theme; label: string; children: ReactNode }) {
-  return <View style={{ gap: 8 }}>
-    <ModalText theme={theme} strong size="caption">{label}</ModalText>
+function Field({ theme, label, children, style }: { theme: Theme; label: string; children: ReactNode; style?: ViewStyle }) {
+  return <View style={[{ gap: 8 }, style]}>
+    <ModalText theme={theme} muted strong size="caption">{label}</ModalText>
     {children}
   </View>;
 }
@@ -45,7 +45,7 @@ function ProfileIdentity({ theme, profile, showColor }: { theme: Theme; profile:
   return <View style={{ ...row, gap: 12 }}>
     <Portrait bot={profile} size={40} />
     <View style={{ flex: 1, minWidth: 0 }}>
-      <ModalText theme={theme} strong size="title">{profile.name}</ModalText>
+      <ModalText theme={theme} strong>{profile.name}</ModalText>
       {showColor && <ModalText theme={theme} muted size="caption">{profile.color.toUpperCase()}</ModalText>}
     </View>
   </View>;
@@ -53,7 +53,8 @@ function ProfileIdentity({ theme, profile, showColor }: { theme: Theme; profile:
 
 function Comparison({ theme, t, before, after }: { theme: Theme; t: TextFor; before: ReactNode; after: ReactNode }) {
   const column = { flexBasis: 200, flexGrow: 1, flexShrink: 1, minWidth: 0, gap: 4 };
-  return <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 20 }}>
+  return <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 16, padding: 12,
+    borderWidth: 1, borderRadius: 8, borderColor: theme.colors.border, backgroundColor: theme.colors.surface0 }}>
     <View style={column}><ModalText theme={theme} muted size="caption">{t("reviewBefore")}</ModalText>{before}</View>
     <View style={column}><ModalText theme={theme} muted size="caption">{t("reviewAfter")}</ModalText>{after}</View>
   </View>;
@@ -79,18 +80,19 @@ function SkillContent({ draft, theme, t }: {
 }) {
   return <>
     <View style={{ gap: 4 }}>
-      <ModalText theme={theme} strong size="title">{draft.skill}</ModalText>
+      <ModalText theme={theme} strong>{draft.skill}</ModalText>
       <ModalText theme={theme} muted size="caption">{t("reviewOwner", { name: draft.owner })}</ModalText>
     </View>
-    <SkillTextDiff theme={theme} before={draft.kind === "skill.edit" ? draft.before : undefined} after={draft.after}
-      labels={{ added: t("reviewAdded"), removed: t("reviewRemoved"), gap: t("reviewUnchangedLines") }} />
+    <ReviewTextDiff theme={theme} title="SKILL.md" testID="paseo-bots-skill-diff"
+      before={draft.kind === "skill.edit" ? draft.before : undefined} after={draft.after} />
   </>;
 }
 
 function SkillManagement({ draft, theme, t }: { draft: SkillManagementReview; theme: Theme; t: TextFor }) {
   return <>
     <ModalText theme={theme} muted size="caption">{t("reviewOwner", { name: draft.owner })}</ModalText>
-    {draft.skills.map((skill) => <Field key={skill.id} theme={theme} label={skill.id}>
+    {draft.skills.map((skill) => <View key={skill.id} style={{ gap: 8 }}>
+      <ModalText theme={theme} strong>{skill.id}</ModalText>
       {!!skill.description && <ModalText theme={theme}>{skill.description}</ModalText>}
       {draft.action === "import" ? <>
         {skill.url && <ModalText theme={theme} muted>{skill.url}</ModalText>}
@@ -100,41 +102,40 @@ function SkillManagement({ draft, theme, t }: { draft: SkillManagementReview; th
       {draft.restoredContent && <Comparison {...{ theme, t }}
         before={<ModalText theme={theme}>{skill.body}</ModalText>}
         after={<ModalText theme={theme}>{draft.restoredContent}</ModalText>} />}
-    </Field>)}
+    </View>)}
   </>;
 }
 
 function TaskChangeContent({ draft, theme, t }: { draft: TaskChangeReview; theme: Theme; t: TextFor }) {
   const { action, before, after } = draft;
-  type Snapshot = NonNullable<TaskChangeReview["after"]>;
-  function fields(task: Snapshot) {
-    const status = { active: t("active"), paused: t("paused"), completed: t("finished") } as Record<string, string>;
-    return [
-      { label: "reviewScheduleName", value: task.name ?? t("reviewUnnamedSchedule") },
-      { label: "taskPrompt", value: task.prompt },
-      { label: "reviewCadence", value: task.everyMs === undefined ? task.cron || "—" :
-        t("reviewInterval", { seconds: task.everyMs / 1000 }) },
-      { label: "reviewTimezone", value: task.timezone },
-      { label: "scheduleAgent", value: task.agent ? [task.agent.provider, task.agent.model ?? t("agentDefault"),
-        task.agent.thinkingOptionId].filter(Boolean).join(" / ") : t("reviewCurrentAgent") },
-      { label: "reviewPermissionMode", value: task.agent?.modeId ?? t("agentDefault") },
-      { label: "reviewScheduleStatus", value: status[task.status] ?? task.status },
-    ] as const;
-  }
-  const shown = after ?? before;
-  if (!shown) return null;
-  const prior = before && fields(before);
+  const task = after ?? before;
+  if (!task) return null;
+  const status = { active: t("active"), paused: t("paused"), completed: t("finished") } as Record<string, string>;
+  const settings = [
+    { label: "reviewCadence", value: task.everyMs === undefined ? task.cron || "—" :
+      t("reviewInterval", { seconds: task.everyMs / 1000 }) },
+    { label: "reviewTimezone", value: task.timezone },
+    { label: "scheduleAgent", value: task.agent ? [task.agent.provider, task.agent.model ?? t("agentDefault"),
+      task.agent.thinkingOptionId].filter(Boolean).join(" / ") : t("reviewCurrentAgent") },
+    { label: "reviewPermissionMode", value: task.agent?.modeId ?? t("agentDefault") },
+    { label: "reviewScheduleStatus", value: status[task.status] ?? task.status },
+  ] as const;
   return <>
-    {fields(shown).map(({ label, value }, index) => {
-      const from = prior?.[index].value;
-      const text = <ModalText theme={theme}>{value}</ModalText>;
-      return <Field key={label} theme={theme} label={t(label)}>
-        {from !== undefined && from !== value ? <Comparison {...{ theme, t }}
-          before={<ModalText theme={theme}>{from}</ModalText>} after={text} /> : text}
-      </Field>;
-    })}
+    <Field theme={theme} label={t("reviewScheduleName")}>
+      <ModalText theme={theme} strong>{task.name ?? t("reviewUnnamedSchedule")}</ModalText>
+    </Field>
+    <Field theme={theme} label={t("taskPrompt")}>
+      <ModalText theme={theme}>{task.prompt}</ModalText>
+    </Field>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 16, paddingTop: 16,
+      borderTopWidth: 1, borderColor: theme.colors.border }}>
+      {settings.map(({ label, value }) => <Field key={label} theme={theme} label={t(label)}
+        style={{ flexBasis: "44%", flexGrow: 1, minWidth: 0 }}>
+        <ModalText theme={theme}>{value}</ModalText>
+      </Field>)}
+    </View>
     {(action === "create" || action === "edit" || action === "resume" || action === "run") &&
-      <ModalText theme={theme} muted size="caption">{t(shown.agent ? "scheduleUnattended" : "reviewChatPermissions")}</ModalText>}
+      <ModalText theme={theme} muted size="caption">{t(task.agent ? "scheduleUnattended" : "reviewChatPermissions")}</ModalText>}
   </>;
 }
 
@@ -146,12 +147,13 @@ export function ReviewPanel({ draft, theme, t, error, changed, loading, pending,
   const { fontFamily, fontSize, inset } = useUiMetrics();
   const labels = draft && reviewLabels(draft);
   return <>
-    <View style={{ paddingHorizontal: inset, paddingTop: 20, paddingBottom: 12 }}>
-      <Text accessibilityRole="header" style={{ fontFamily, fontSize: Math.max(10, fontSize - 1),
-        fontWeight: "500", color: theme.colors.foregroundMuted }}>{t(labels?.title ?? "reviewOpen")}</Text>
+    <View style={{ paddingHorizontal: inset, paddingTop: 20, paddingBottom: 16,
+      borderBottomWidth: 1, borderColor: theme.colors.border }}>
+      <Text accessibilityRole="header" style={{ fontFamily, fontSize: fontSize + 4,
+        lineHeight: Math.ceil((fontSize + 4) * 1.4), fontWeight: "600", color: theme.colors.foreground }}>{t(labels?.title ?? "reviewOpen")}</Text>
     </View>
     <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled"
-      contentContainerStyle={{ paddingHorizontal: inset, paddingBottom: 4, gap: 20 }}>
+      contentContainerStyle={{ paddingHorizontal: inset, paddingVertical: 16, gap: 24 }}>
       {loading && <ModalLoading theme={theme} label={t("loading")} />}
       {draft?.kind === "bot.create" && <>
         <ProfileIdentity theme={theme} profile={draft.after} showColor />

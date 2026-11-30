@@ -5,7 +5,7 @@ import { isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { defineAgentTool, type PluginServerContext } from "@getpaseo/plugin/server";
 import { z } from "zod";
-import { BOT_METADATA_KEY, REVIEW_KIND, SCHEDULE_RESULT_KIND, assistantChanges, assistantRpc, botEdit,
+import { BOT_METADATA_KEY, REVIEW_KIND, assistantChanges, assistantRpc, botEdit,
   memForgetInput, memLsInput, memOverviewInput, memReadInput, memSearchInput, memUpsertInput,
   profile, reviewChanges, reviewRpc, skillAction, skillId, taskAction, type ChangeTarget, type ReviewDraft, type ReviewRow, type ReviewScope, type Skill, type SkillManagementChange, type TaskAgent, type TaskChange } from "./shared/bots";
 import { preferredAgentConfig, selectAgentConfig } from "./server/agent-config";
@@ -13,7 +13,8 @@ import { createMemoryStore } from "./server/memory";
 import { EXTRACTOR_METADATA_KEY, extractTurnMemories } from "./server/memory-extractor";
 import { createStore, type Assistant } from "./server/store";
 import { createSkills } from "./server/skills";
-import { applyTaskChange, editTask, localDaemon, moveTasks, previewTaskChange, removeTasks, upgradeTaskPermissions } from "./server/schedules";
+import { applyTaskChange, completedScheduleRuns, editTask, localDaemon, moveTasks, previewTaskChange, removeTasks, upgradeTaskPermissions } from "./server/schedules";
+import { appendScheduleReport, createScheduleReportStore, readScheduleReportText, restoreScheduleTimeline, type ScheduleReport } from "./server/schedule-reports";
 import { createReviews, reviewName, type ReviewInput } from "./server/reviews";
 import { createSerialQueue } from "./server/serial-queue";
 import { approvalSettings } from "./shared/approval-settings";
@@ -38,6 +39,7 @@ export default function contribute(server: PluginServerContext) {
   const root = join(home, "plugin-data", "personal-assistants");
   const dataPath = mkdir(root, { recursive: true, mode: 0o700 }).then(() => realpath(root));
   const ready = dataPath.then(createStore);
+  const reportStore = dataPath.then(createScheduleReportStore);
   const memoriesReady = Promise.all([dataPath, ready]).then(([path, store]) => createMemoryStore(path, store));
   const reviews = Promise.all([ready, dataPath]).then(([store, path]) => createReviews(store, path));
   type ProposedReview = { agentId: string; id: string; replace?: string; conflict?: boolean };
@@ -45,6 +47,9 @@ export default function contribute(server: PluginServerContext) {
   const reviewListeners = new Set<(proposed?: ProposedReview) => void>();
   const listeners = new Set<(target: ChangeTarget) => Promise<void>>();
   const serialized = createSerialQueue();
+  const serializeReports = createSerialQueue();
+  const recoveredRunHistory = new Set<string>();
+  let restoredOpenChats = false;
   const extractionQueues = new Map<string, ReturnType<typeof createSerialQueue>>();
   function extractionQueue(botId: string) {
     let queue = extractionQueues.get(botId);
@@ -221,6 +226,11 @@ export default function contribute(server: PluginServerContext) {
   function agentResult(handle: ReturnType<Paseo["agents"]["ref"]>) {
     const hostId = handle.address.serverId;
     return { agent: { kind: "agent" as const, id: handle.id, hostId, key: JSON.stringify([hostId, handle.id]) } };
+  }
+
+  async function openResult(paseo: Paseo, botId: string, agent: ReturnType<Paseo["agents"]["ref"]>) {
+    await restoreReports(paseo, botId, agent);
+    return agentResult(agent);
   }
 
   async function open(paseo: Paseo, bot: Assistant) {
@@ -554,7 +564,14 @@ export default function contribute(server: PluginServerContext) {
             ...[...botTurns.values()].map(({ botId }) => botId),
           ]);
           const waitingBots = new Set([...botPermissions.values()].map(({ botId }) => botId));
-          return { bots: (await store.list()).map((bot) => ({
+          const bots = await store.list();
+          if (!restoredOpenChats) {
+            restoredOpenChats = true;
+            for (const bot of bots) {
+              if (bot.agentId) void restoreReports(paseo, bot.id, paseo.agents.ref(bot.agentId));
+            }
+          }
+          return { bots: bots.map((bot) => ({
             ...bot, running: runningBots.has(bot.id), waiting: waitingBots.has(bot.id),
           })) };
         }
@@ -593,7 +610,7 @@ export default function contribute(server: PluginServerContext) {
             notify();
             return {};
           }
-          case "open": return agentResult(await open(paseo, bot));
+          case "open": return openResult(paseo, bot.id, await open(paseo, bot));
           case "memory": {
             const memory = await memoriesReady;
             const change = input.change;
@@ -635,7 +652,7 @@ export default function contribute(server: PluginServerContext) {
       try {
         const bot = await (await ready).get(input.id);
         const { reusable } = await chatState(paseo, bot);
-        if (reusable) return agentResult(reusable);
+        if (reusable) return openResult(paseo, bot.id, reusable);
       } catch (error) {
         return { error: errorCode(error) };
       }
@@ -849,16 +866,62 @@ export default function contribute(server: PluginServerContext) {
     }
   });
 
-  async function deliverResult(paseo: Paseo, run: ScheduledRun, name: string | null,
-    state: "completed" | "failed" | "permission", text: string) {
-    const store = await ready;
-    const bot = (await store.list()).find((item) => item.id === run.botId);
-    if (!bot?.agentId) return;
-    await paseo.agents.ref(bot.agentId).timeline.append({
-      type: "plugin", kind: SCHEDULE_RESULT_KIND, version: 1, id: "schedule:" + run.runId,
-      data: { name, state, text },
+  function restoreReports(paseo: Paseo, botId: string, agent: ReturnType<Paseo["agents"]["ref"]>) {
+    return serializeReports(async () => {
+      if (lifetime.signal.aborted) return;
+      const store = await reportStore;
+      const saved = await store.read(botId);
+      const bot = await (await ready).get(botId);
+      if (bot.agentId === agent.id && bot.scheduleIds?.length && !recoveredRunHistory.has(agent.id)) {
+        const owner = await taskOwner(bot);
+        const runs = await withLocalDaemon((client) => completedScheduleRuns(client, owner)).catch((error) => {
+          console.warn("Could not read scheduled run history", bot.id, error);
+          return null;
+        });
+        const knownIds = new Set(saved.map(({ id }) => id));
+        const recovered: ScheduleReport[] = [];
+        for (const run of runs ?? []) {
+          const id = "schedule:" + run.id;
+          if (knownIds.has(id) || run.agentId === agent.id) continue;
+          const text = await readScheduleReportText(paseo.agents.ref(run.agentId).timeline).catch((error) => {
+            console.warn("Could not read scheduled report", run.id, error);
+            return "";
+          });
+          const output = text.trim() ? text : run.output;
+          if (output?.trim()) {
+            recovered.push({ id, agentId: agent.id, at: run.at, data: { name: run.name, state: "completed", text: output } });
+          }
+        }
+        if (recovered.length) {
+          saved.push(...recovered);
+          await store.write(botId, saved);
+        }
+        if (runs) recoveredRunHistory.add(agent.id);
+      }
+      await restoreScheduleTimeline(agent.timeline, saved.filter(({ agentId }) => agentId === agent.id));
+    }).catch((error) => console.warn("Could not restore scheduled reports", agent.id, error));
+  }
+
+  function deliverResult(paseo: Paseo, run: ScheduledRun, name: string | null, state: ScheduleReport["data"]["state"], text: string) {
+    return serializeReports(async () => {
+      const store = await ready;
+      const bot = (await store.list()).find((item) => item.id === run.botId);
+      if (!bot?.agentId) return;
+      const timeline = paseo.agents.ref(bot.agentId).timeline;
+      const reports = await reportStore;
+      const saved = await reports.read(bot.id);
+      const id = "schedule:" + run.runId;
+      if (saved.some((item) => item.id === id)) {
+        await restoreScheduleTimeline(timeline, saved.filter((item) => item.id === id && item.agentId === bot.agentId));
+        return;
+      }
+      const report = { id, agentId: bot.agentId, at: new Date().toISOString(), data: { name, state, text } };
+      await reports.write(bot.id, [...saved, report]);
+      const page = await timeline.refetch({ direction: "tail", limit: 1 });
+      if (page.error) throw new Error(page.error);
+      await appendScheduleReport(timeline, report);
+      if (await store.recordResult(bot.id, bot.agentId, state !== "completed")) notify();
     });
-    if (await store.recordResult(bot.id, bot.agentId, state !== "completed")) notify();
   }
 
   server.addHook("agent.permission.before", async ({ agent, request }, context) => {
@@ -913,12 +976,7 @@ export default function contribute(server: PluginServerContext) {
           await deliverResult(paseo, run, agent.title, "failed", outcome.kind === "failed" ? outcome.error.message : "");
           return;
         }
-        const timeline = await paseo.agents.ref(agent.id).timeline.refetch({
-          direction: "tail", limit: turnId ? 1 : 20, wholeTurns: Boolean(turnId),
-        });
-        const text = timeline.entries.flatMap((entry) =>
-          entry.item.type === "assistant_message" && (!turnId || !entry.turnId || entry.turnId === turnId)
-            ? [entry.item.text] : []).join("\n\n");
+        const text = await readScheduleReportText(paseo.agents.ref(agent.id).timeline, turnId);
         await deliverResult(paseo, run, agent.title, "completed", text);
       } finally {
         notify();

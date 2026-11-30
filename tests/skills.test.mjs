@@ -30,10 +30,14 @@ test("maps only supported public skill links to a GitHub repository", async () =
   assert.deepEqual(parseSkillLink("https://skills.sh/vercel-labs/skills/find-skills"), {
     repo: "https://github.com/vercel-labs/skills.git", name: "find-skills",
   });
+  assert.deepEqual(parseSkillLink("https://www.skills.sh/theclaymethod/unslop/unslop"), {
+    repo: "https://github.com/theclaymethod/unslop.git", name: "unslop",
+  });
   assert.deepEqual(parseSkillLink("https://github.com/owner/repo/tree/main/skills/foo"), {
     repo: "https://github.com/owner/repo.git", ref: "main", path: "skills/foo",
   });
   assert.throws(() => parseSkillLink("https://github.com.evil.example/owner/repo"), /INVALID_SKILL_SOURCE/);
+  assert.throws(() => parseSkillLink("https://www.skills.sh.evil.example/owner/repo/foo"), /INVALID_SKILL_SOURCE/);
 });
 
 test("Bot edits can be restored and cannot overwrite a user-created Skill", async (t) => {

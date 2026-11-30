@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useAgent, useComposers, type AgentRef, type PluginComposer, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { Icon, Modal } from "@getpaseo/plugin/client/ui";
-import { ActivityIndicator, Animated, Easing, Platform, Pressable, Text, View, type PressableStateCallbackType } from "react-native";
+import { ActivityIndicator, Animated, Easing, Platform, Pressable, Text, View } from "react-native";
 import { BOT_METADATA_KEY, type Bot, type ReviewScope } from "../shared/bots";
 import { useAssistantChanges, useAssistantData, useAssistantList, type AssistantData } from "./data";
 import { AssistantSettings } from "./settings";
 import { Button, Muted, Portrait, Status, row, useUiMetrics, type Theme } from "./ui";
 
-const COLLAPSED_BOT_LIMIT = 7;
+const BOT_COLUMN_GAP = 6;
+const MIN_BOT_TILE_WIDTH = 80;
 
 function SidebarAction({ theme, label, icon, onPress, visible = true }: {
   theme: Theme; label: string; icon: string; onPress(): void; visible?: boolean;
@@ -82,26 +83,31 @@ function BotPortrait({ bot, theme, t, backdrop, pendingReview }: {
   </View>;
 }
 
-function NavigationRow({ theme, label, active, icon, onPress, settingsLabel, onSettings, touchLayout }: {
-  theme: Theme; label: string; active: boolean; icon(backdrop: string): ReactNode; onPress(): void;
+function NavigationTile({ theme, label, active, width, icon, onPress, settingsLabel, onSettings, touchLayout }: {
+  theme: Theme; label: string; active: boolean; width: number | "100%"; icon(backdrop: string): ReactNode; onPress(): void;
   settingsLabel: string; onSettings(): void; touchLayout: boolean;
 }) {
   const [hovered, setHovered] = useState(false);
   const { fontFamily, fontSize, target } = useUiMetrics();
   const backgroundColor = active || hovered ? theme.colors.surface1 : "transparent";
   return <View onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}
-    style={{ ...row, gap: 0, borderRadius: 9, marginHorizontal: 8, paddingRight: 4, backgroundColor }}>
-    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: active }}
+    style={{ width, borderRadius: 8, backgroundColor }}>
+    <Pressable accessibilityRole="button" accessibilityLabel={label} aria-selected={active}
       onPress={onPress} style={({ pressed }) => ({
-        ...row, flex: 1, minWidth: 0, minHeight: Math.max(target, 40), borderRadius: 9, paddingLeft: 12, paddingRight: 8,
+        minHeight: Math.max(target, 50), borderRadius: 8, borderWidth: 1,
+        borderColor: active ? theme.colors.border : "transparent", paddingHorizontal: 4, paddingVertical: 2,
+        alignItems: "center", justifyContent: "center",
         backgroundColor: pressed ? theme.colors.surface2 : "transparent",
       })}>
       {icon(backgroundColor === "transparent" ? theme.colors.surface0 : backgroundColor)}
-      <Text numberOfLines={1} style={{ flex: 1, color: theme.colors.foreground, fontFamily, fontSize,
+      <Text numberOfLines={1} style={{ alignSelf: "stretch", textAlign: "center", color: theme.colors.foreground, fontFamily,
+        fontSize: Math.round(fontSize * 12 / 14),
         fontWeight: active ? "600" : "400" }}>{label}</Text>
     </Pressable>
-    <SidebarAction {...{ theme }} label={settingsLabel} icon="Settings2" onPress={onSettings}
-      visible={touchLayout || hovered} />
+    <View pointerEvents="box-none" style={{ position: "absolute", top: 0, right: 0 }}>
+      <SidebarAction {...{ theme }} label={settingsLabel} icon="Settings2" onPress={onSettings}
+        visible={touchLayout || hovered} />
+    </View>
   </View>;
 }
 
@@ -127,13 +133,14 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
   const activeBotId = focusedComposer?.agent.metadata[BOT_METADATA_KEY];
   const latestOpen = useRef(0);
   const [settings, setSettings] = useState<{ id?: string; title: string } | null>(null);
-  const [expanded, setExpanded] = useState(false);
+  const [gridWidth, setGridWidth] = useState(0);
   const botList = useAssistantList(data, host.id);
   const bots = botList.data?.bots ?? [];
   const settingsBot = settings?.id ? bots.find((bot) => bot.id === settings.id) : undefined;
-  const visibleBots = expanded ? bots : bots.slice(0, COLLAPSED_BOT_LIMIT);
-  const touchLayout = layout.compact || layout.platform !== "web";
-  const toggleLabel = t(expanded ? "showLess" : "showMore");
+  const browser = globalThis as { matchMedia?: (query: string) => { matches: boolean } };
+  const touchLayout = layout.platform !== "web" || browser.matchMedia?.("(hover: none) and (pointer: coarse)").matches === true;
+  const columns = Math.max(1, Math.floor((gridWidth + BOT_COLUMN_GAP) / (MIN_BOT_TILE_WIDTH + BOT_COLUMN_GAP)));
+  const tileWidth = gridWidth ? Math.floor((gridWidth - (columns - 1) * BOT_COLUMN_GAP) / columns) : "100%";
   const activeBot = bots.find((bot) => bot.id === activeBotId);
   const unreadAgentId = activeBot?.unread?.agentId ?? activeBot?.agentId;
   const pendingReviewBots = new Set<string>();
@@ -168,39 +175,29 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
         <ActivityIndicator size={14} color={theme.colors.foregroundMuted} />
         <Muted theme={theme}>{t("loading")}</Muted>
       </View>}
-      {visibleBots.map((bot) => (
-        <NavigationRow key={bot.id} {...{ theme }} label={bot.name}
-          icon={(backdrop) => <BotPortrait {...{ bot, theme, t, backdrop }}
-            pendingReview={pendingReviewBots.has(bot.id)} />}
-          active={bot.id === activeBotId}
-          onPress={() => {
-            const request = ++latestOpen.current;
-            data.setError("");
-            void data.call({ op: "open", id: bot.id }).then(({ agent }) => {
-              if (!agent || request !== latestOpen.current) return;
-              openAgent(agent);
-              if (agent.id !== bot.agentId) void botList.refetch();
-            }).catch((error) => {
-              if (request === latestOpen.current) data.setError(data.label(error));
-            });
-          }}
-          settingsLabel={bot.name + " · " + t("settings")}
-          onSettings={() => setSettings({ id: bot.id, title: t("settings") })}
-          touchLayout={touchLayout} />
-      ))}
-      {bots.length > COLLAPSED_BOT_LIMIT && (
-        <Pressable testID="paseo-bots-toggle-list" accessibilityRole="button" accessibilityLabel={toggleLabel}
-          accessibilityState={{ expanded }} aria-expanded={expanded} onPress={() => setExpanded((value) => !value)}
-          style={({ pressed, hovered }: PressableStateCallbackType & { hovered?: boolean }) => ({
-            ...row, minHeight: Math.max(target, 36), marginHorizontal: 8, paddingLeft: 12, paddingRight: 8,
-            backgroundColor: pressed || hovered ? theme.colors.surface2 : "transparent", borderRadius: 9,
-          })}>
-          <View style={{ width: 30, alignItems: "center" }}>
-            <Icon name={expanded ? "ChevronUp" : "ChevronDown"} size={14} color={theme.colors.foregroundMuted} />
-          </View>
-          <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontFamily, fontSize }}>{toggleLabel}</Text>
-        </Pressable>
-      )}
+      <View testID="paseo-bots-grid" onLayout={({ nativeEvent }) => setGridWidth(nativeEvent.layout.width)}
+        style={{ marginHorizontal: 8, flexDirection: "row", flexWrap: "wrap", columnGap: BOT_COLUMN_GAP, rowGap: 4 }}>
+        {bots.map((bot) => (
+          <NavigationTile key={bot.id} {...{ theme }} label={bot.name} width={tileWidth}
+            icon={(backdrop) => <BotPortrait {...{ bot, theme, t, backdrop }}
+              pendingReview={pendingReviewBots.has(bot.id)} />}
+            active={bot.id === activeBotId}
+            onPress={() => {
+              const request = ++latestOpen.current;
+              data.setError("");
+              void data.call({ op: "open", id: bot.id }).then(({ agent }) => {
+                if (!agent || request !== latestOpen.current) return;
+                openAgent(agent);
+                if (agent.id !== bot.agentId) void botList.refetch();
+              }).catch((error) => {
+                if (request === latestOpen.current) data.setError(data.label(error));
+              });
+            }}
+            settingsLabel={bot.name + " · " + t("settings")}
+            onSettings={() => setSettings({ id: bot.id, title: t("settings") })}
+            touchLayout={touchLayout} />
+        ))}
+      </View>
     </View>
     {settings && <Modal open title={settingsBot?.name ?? settings.title}
       icon={settingsBot ? <Portrait bot={settingsBot} size={24} /> : undefined}

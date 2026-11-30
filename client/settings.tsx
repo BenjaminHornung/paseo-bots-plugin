@@ -1,17 +1,16 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { SettingsCard, SettingsSwitch } from "@getpaseo/plugin/client/ui";
+import { Icon, SettingsCard, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import { useTranslation } from "@getpaseo/plugin/client";
 import { Pressable, View } from "react-native";
 import { useAssistantData, type AssistantData } from "./data";
 import { Collection } from "./collection";
 import { ColorPicker } from "./color-picker";
 import { messages } from "./strings";
-import { ActionBar, Button, ConfirmDelete, Field, ModalLoading, ModalState, ModalText, Portrait, Status, row, wrapRow, useUiMetrics, type Theme } from "./ui";
-import type { Bot } from "../shared/bots";
+import { ActionBar, Button, ConfirmDelete, Field, ModalLoading, ModalState, ModalText, Portrait, Status, wrapRow, useUiMetrics, type Theme } from "./ui";
+import { portraitChoices, type Bot } from "../shared/bots";
 
 const tabs = ["role", "memory", "skills", "tasks"] as const;
-const portraits = ["bean", "square", "sprout", "pebble"] as const;
 const colors = [
   ["mint", "#89D3AE"], ["violet", "#ABA3E3"], ["orange", "#F0AD75"], ["blue", "#80B9E8"], ["pink", "#E9A3B3"],
 ] as const;
@@ -77,14 +76,20 @@ function ProfileEditor({ theme, data, bot, onClose }: {
   return <View style={{ gap: 20 }}>
     <View style={{ gap: 8 }}>
       <ModalText theme={theme} strong size="caption">{t("avatar")}</ModalText>
-      <View style={row}>{portraits.map((value) => <Pressable key={value} accessibilityRole="button"
-        accessibilityLabel={t(value)} accessibilityState={{ selected: value === portrait }} onPress={() => setPortrait(value)}
+      <View style={wrapRow}>{portraitChoices.map((value) => <Pressable key={value} accessibilityRole="button"
+        accessibilityLabel={t(value)} aria-selected={value === portrait} onPress={() => setPortrait(value)}
         style={({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) => ({
-          flex: 1, minHeight: Math.max(target, 48), alignItems: "center", justifyContent: "center", borderRadius: 8, borderWidth: 1,
-          borderColor: value === portrait ? theme.colors.border : "transparent",
-          backgroundColor: value === portrait || hovered || pressed ? theme.colors.surface1 : "transparent",
+          width: Math.max(target, 48), height: Math.max(target, 48), alignItems: "center", justifyContent: "center", borderRadius: 8, borderWidth: 2,
+          borderColor: value === portrait ? theme.colors.accent : "transparent",
+          backgroundColor: value === portrait ? theme.colors.surface2 : hovered || pressed ? theme.colors.surface1 : "transparent",
         })}>
         <Portrait bot={{ portrait: value, color }} size={32} />
+        {value === portrait && <View pointerEvents="none" aria-hidden style={{
+          position: "absolute", top: 2, right: 2, width: 13, height: 13, borderRadius: 7,
+          backgroundColor: theme.colors.accent, alignItems: "center", justifyContent: "center",
+        }}>
+          <Icon name="Check" size={10} color={theme.colors.accentForeground} />
+        </View>}
       </Pressable>)}</View>
     </View>
     <View style={{ gap: 8 }}>

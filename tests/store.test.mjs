@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -27,6 +27,21 @@ test("serializes creation and creates isolated assistant records", async (t) => 
   const [first, second] = await Promise.all([store.create({ name: "周报" }), store.create({ name: "研究" })]);
   assert.notEqual(first.id, second.id);
   assert.equal((await store.list()).length, 3);
+});
+
+test("replaces retired avatar IDs without losing the saved colors", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "paseo-bots-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { createStore } = await import("../server/store.ts");
+  const store = createStore(root);
+  const [primary] = await store.list();
+  await writeFile(join(root, "assistants.json"), JSON.stringify([
+    { ...primary, portrait: "sprout", color: "#F0AD75" },
+    { ...primary, id: "second", portrait: "pebble", color: "#80B9E8" },
+    { ...primary, id: "third", portrait: "capsule", color: "#89D3AE" },
+  ]));
+  assert.deepEqual((await store.list()).map(({ portrait, color }) => [portrait, color]),
+    [["bun", "#F0AD75"], ["riverStone", "#80B9E8"], ["pudding", "#89D3AE"]]);
 });
 
 test("keeps a completed turn unread until that result is viewed", async (t) => {

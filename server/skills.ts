@@ -20,7 +20,9 @@ export function parseSkillLink(source: string): SkillLink {
     throw new Error("INVALID_SKILL_SOURCE");
   }
   const repo = "https://github.com/" + owner + "/" + repository.replace(/\.git$/, "") + ".git";
-  if (url.hostname === "skills.sh" && parts.length === 3 && validName.test(action)) return { repo, name: action };
+  if ((url.hostname === "skills.sh" || url.hostname === "www.skills.sh") && parts.length === 3 && validName.test(action)) {
+    return { repo, name: action };
+  }
   if (url.hostname !== "github.com") throw new Error("INVALID_SKILL_SOURCE");
   if (parts.length === 2) return { repo };
   if ((action === "tree" || action === "blob") && ref && path.length) {
@@ -94,7 +96,7 @@ async function withSource<T>(source: string, protectedRoot: string | undefined, 
     for (const path of await discover(directory)) {
       const { id, description, body } = metadata(await readFile(join(path, "SKILL.md"), "utf8"));
       if (!validName.test(id) || id.length > 64 || (link?.name && id !== link.name)) continue;
-      const skill: Skill = { id, description, body, enabled: true, source: local ? "local" : source.startsWith("https://skills.sh/") ? "skills.sh" : "github",
+      const skill: Skill = { id, description, body, enabled: true, source: local ? "local" : link?.name ? "skills.sh" : "github",
         ...(local ? {} : { url: source, revision }) };
       items.push({ path, skill });
     }

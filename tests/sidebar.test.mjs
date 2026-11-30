@@ -18,12 +18,13 @@ const opened = { kind: "agent", id: "agent", hostId: "host", key: '["host","agen
 const pressHandlers = new Map();
 const pressStyles = new Map();
 const requests = [];
-const fixture = { id: "primary", name: "Ally", portrait: "pebble", color: "#80B9E8" };
+const fixture = { id: "primary", name: "Ally", portrait: "riverStone", color: "#80B9E8" };
 const layouts = { compact: false, platform: "web" };
-const theme = { colors: { foreground: "#282828", foregroundMuted: "#555", surface0: "#fff", surface1: "#eee", surface2: "#ddd" } };
+const theme = { colors: { foreground: "#282828", foregroundMuted: "#555", surface0: "#fff", surface1: "#eee",
+  surface2: "#ddd", accent: "#A04933", accentForeground: "#fff" } };
 const translator = (key) => key;
-const element = (tag) => ({ children, accessibilityLabel, accessibilityState, testID }) => createElement(tag, {
-  "aria-label": accessibilityLabel, "aria-selected": accessibilityState?.selected, "data-testid": testID,
+const element = (tag) => ({ children, accessibilityLabel, accessibilityState, "aria-selected": selected, testID }) => createElement(tag, {
+  "aria-label": accessibilityLabel, "aria-selected": selected ?? accessibilityState?.selected, "data-testid": testID,
 }, children);
 const cache = new QueryClient();
 cache.setQueryData(["assistants", "list", "host"], { bots: [fixture] });
@@ -47,6 +48,9 @@ const stubs = {
   },
   "@getpaseo/plugin/client/ui": {
     ScrollView: element("section"),
+    SettingsCard: element("section"),
+    SettingsSwitch: element("button"),
+    TextInput: element("input"),
     Icon: () => null,
     // The host's kit calls useSidebarItemFrame, which throws in a sidebar view or screen.
     SidebarRow: () => { throw new Error("SidebarRow must render inside a sidebar item"); },
@@ -99,7 +103,7 @@ function renderSidebar(options = {}) {
   ));
 }
 
-test("renders the Bot list inline inside the default sidebar item", () => {
+test("renders the Bot grid inline inside the default sidebar item", () => {
   assert.match(renderSidebar(), /Ally/);
 });
 
@@ -152,37 +156,65 @@ test("a Bot row requests native chat navigation by agent reference", async () =>
 });
 
 
-test("desktop conceals each Bot's settings at rest and touch layouts keep it visible", () => {
+test("desktop keeps settings hidden on the selected Bot and touch clients keep it visible", () => {
   const settings = "Ally · settings";
   renderSidebar();
   assert.equal(pressStyles.get(settings).opacity, 0);
   assert.equal(pressStyles.get("add").opacity, 1);
-  for (const platform of ["ios", "android", "web"]) {
+  try {
+    focusedComposers = [{ agent: { metadata: { "personal-assistants.bot-id": fixture.id } } }];
+    renderSidebar();
+    assert.equal(pressStyles.get(settings).opacity, 0);
+  } finally {
+    focusedComposers = [];
+  }
+  renderSidebar({ layout: { compact: true, platform: "web" } });
+  assert.equal(pressStyles.get(settings).opacity, 0);
+  for (const platform of ["ios", "android"]) {
     renderSidebar({ layout: { compact: true, platform } });
     assert.equal(pressStyles.get(settings).opacity, 1);
   }
+  const previousMatchMedia = globalThis.matchMedia;
+  try {
+    globalThis.matchMedia = (query) => ({ matches: query === "(hover: none) and (pointer: coarse)" });
+    renderSidebar();
+    assert.equal(pressStyles.get(settings).opacity, 1);
+  } finally {
+    if (previousMatchMedia) globalThis.matchMedia = previousMatchMedia;
+    else delete globalThis.matchMedia;
+  }
 });
 
-test("Bot groups get an expand control only after seven visible rows", () => {
+test("the grid renders every Bot inside the host sidebar", () => {
   const key = ["assistants", "list", "host"];
   const extra = Array.from({ length: 7 }, (_, index) => ({
     ...fixture, id: "bot-" + index, name: "Bot " + (index + 2),
   }));
   try {
-    cache.setQueryData(key, { bots: [fixture, ...extra.slice(0, 6)] });
-    const shortList = renderSidebar();
-    assert.match(shortList, /Bot 7/);
-    assert.doesNotMatch(shortList, /showMore/);
-
     cache.setQueryData(key, { bots: [fixture, ...extra] });
-    const longList = renderSidebar();
-    assert.match(longList, /Ally/);
-    assert.match(longList, /Bot 7/);
-    assert.doesNotMatch(longList, /Bot 8/);
-    assert.match(longList, /showMore/);
+    const markup = renderSidebar();
+    assert.match(markup, /aria-label="Ally"/);
+    for (const bot of extra) assert.ok(markup.includes(`aria-label="${bot.name}"`));
   } finally {
     cache.setQueryData(key, { bots: [fixture] });
   }
+});
+
+test("settings expose eight avatar presets and highlight the selected one", () => {
+  const { AssistantSettings } = loadModule(resolve(import.meta.dirname, "../client/settings"));
+  const { profile } = loadModule(resolve(import.meta.dirname, "../shared/bots"));
+  const markup = renderToStaticMarkup(createElement(QueryClientProvider, { client: cache },
+    createElement(AssistantSettings, { theme, onClose() {} }),
+  ));
+  for (const portrait of ["bean", "square", "cushion", "bun", "diamond", "arch", "riverStone", "pudding"]) {
+    assert.ok(markup.includes(`aria-label="${portrait}"`), portrait);
+    assert.equal(profile.parse({ name: "Ally", portrait }).portrait, portrait);
+  }
+  for (const portrait of ["capsule", "sprout", "pebble"]) {
+    assert.ok(!markup.includes(`aria-label="${portrait}"`), portrait);
+  }
+  assert.equal(pressStyles.get("bean").borderColor, theme.colors.accent);
+  assert.equal(pressStyles.get("square").borderColor, "transparent");
 });
 
 

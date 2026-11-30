@@ -95,6 +95,16 @@ async function listOwned(client: Daemon, owner: TaskOwner) {
   return schedules.filter((schedule) => belongsTo(schedule, owner));
 }
 
+export async function completedScheduleRuns(client: Daemon & Pick<Client, "scheduleLogs">, owner: TaskOwner) {
+  const schedules = (await listOwned(client, owner)).filter(({ target }) => target.type === "new-agent");
+  const groups = await Promise.all(schedules.map(async ({ id, name }) => {
+    const { runs } = checked(await client.scheduleLogs({ id }));
+    return runs.flatMap((run) => run.status === "succeeded" && run.agentId
+      ? [{ id: run.id, agentId: run.agentId, at: run.endedAt ?? run.startedAt, name: name ?? null, output: run.output }] : []);
+  }));
+  return groups.flat();
+}
+
 function selectAgent({ provider, model, modeId, thinkingOptionId }: TaskAgent): TaskAgent {
   return { provider, ...(model ? { model } : {}), ...(modeId ? { modeId } : {}),
     ...(thinkingOptionId ? { thinkingOptionId } : {}) };

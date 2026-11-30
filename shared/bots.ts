@@ -3,7 +3,8 @@ import { z } from "zod";
 
 export const BOT_METADATA_KEY = "personal-assistants.bot-id";
 
-const portrait = z.enum(["bean", "square", "sprout", "pebble"]);
+export const portraitChoices = ["bean", "square", "cushion", "bun", "diamond", "arch", "riverStone", "pudding"] as const;
+const portrait = z.enum(portraitChoices);
 const botId = z.string().regex(/^(?:primary|[0-9a-f-]{36})$/);
 const id = z.string().min(1).max(160);
 const name = z.string().trim().min(1).max(80);

@@ -11,6 +11,16 @@ export type Assistant = Omit<Bot, "running" | "waiting"> & {
 };
 
 const initial: Profile = { name: "Ally", role: "", portrait: "square", color: "#89D3AE" };
+type StoredPortrait = Profile["portrait"] | "sprout" | "pebble" | "capsule";
+
+function currentPortrait(portrait: StoredPortrait): Profile["portrait"] {
+  switch (portrait) {
+    case "sprout": return "bun";
+    case "pebble": return "riverStone";
+    case "capsule": return "pudding";
+    default: return portrait;
+  }
+}
 
 export function newProfile(profile: Pick<Profile, "name"> & Partial<Profile>): Profile {
   return { ...initial, portrait: "bean", ...profile };
@@ -27,7 +37,8 @@ export function createStore(root: string) {
   }
   async function read(): Promise<Assistant[]> {
     try {
-      return (JSON.parse(await readFile(file, "utf8")) as Assistant[]).map((bot) => ({ ...bot, memoryEnabled: bot.memoryEnabled ?? true }));
+      const stored = JSON.parse(await readFile(file, "utf8")) as (Omit<Assistant, "portrait"> & { portrait: StoredPortrait })[];
+      return stored.map((bot) => ({ ...bot, portrait: currentPortrait(bot.portrait), memoryEnabled: bot.memoryEnabled ?? true }));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       const bots = [{ ...initial, memoryEnabled: true, id: "primary", primary: true, agentId: null, history: [] }];
