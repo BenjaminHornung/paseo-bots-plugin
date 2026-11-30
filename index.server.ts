@@ -13,7 +13,7 @@ import { createMemoryStore } from "./server/memory";
 import { EXTRACTOR_METADATA_KEY, extractTurnMemories } from "./server/memory-extractor";
 import { createStore, type Assistant } from "./server/store";
 import { createSkills } from "./server/skills";
-import { applyTaskChange, completedScheduleRuns, editTask, localDaemon, moveTasks, previewTaskChange, removeTasks, upgradeTaskPermissions } from "./server/schedules";
+import { applyTaskChange, completedScheduleRuns, editTask, localDaemon, moveTasks, previewTaskChange, removeTasks } from "./server/schedules";
 import { appendScheduleReport, createScheduleReportStore, readScheduleReportText, restoreScheduleTimeline, type ScheduleReport } from "./server/schedule-reports";
 import { createReviews, reviewName, type ReviewInput } from "./server/reviews";
 import { createSerialQueue } from "./server/serial-queue";
@@ -28,7 +28,7 @@ const readableErrors = new Set([
   "PRIMARY_ASSISTANT", "ASSISTANT_NOT_FOUND", "AGENT_NOT_FOUND", "MEMORY_NOT_FOUND", "MEMORY_CONFLICT", "MEMORY_ID_REQUIRED", "INVALID_EXPIRES_AT", "SKILL_EXISTS", "SKILL_USER_OWNED", "SKILL_NO_HISTORY",
   "SKILL_NOT_FOUND", "INVALID_SKILL_NAME", "INVALID_SKILL_SOURCE", "NO_SKILLS_FOUND", "AMBIGUOUS_SKILL_SOURCE",
   "INVALID_SKILL_RESOURCE", "TOO_MANY_SKILLS", "TASK_NOT_FOUND", "TASK_OPERATION_FAILED",
-  "TASK_CADENCE_UNSUPPORTED", "TASK_AGENT_UNAVAILABLE", "TASK_UNATTENDED_UNAVAILABLE", "SCHEDULE_HOST_UNAVAILABLE", "BOT_AGENT_UNAVAILABLE", "ASSISTANT_BUSY",
+  "TASK_CADENCE_UNSUPPORTED", "TASK_AGENT_UNAVAILABLE", "TASK_MODE_REQUIRED", "SCHEDULE_HOST_UNAVAILABLE", "BOT_AGENT_UNAVAILABLE", "ASSISTANT_BUSY",
   "REVIEW_NOT_FOUND", "REVIEW_NO_CHANGES", "APPROVAL_SETTINGS_INVALID",
 ]);
 
@@ -429,7 +429,6 @@ export default function contribute(server: PluginServerContext) {
           change = { ...change, agent };
         }
         const prepared = await withLocalDaemon((client) => previewTaskChange(client, owner, change));
-        const mode = prepared.preview.after?.agent?.modeId;
         return {
           ...prepared,
           apply: async () => {
@@ -437,7 +436,7 @@ export default function contribute(server: PluginServerContext) {
               queueTaskRun(paseo, botId, agentId, change, prepared);
             } else {
               assertTaskAvailable(botId, change.id);
-              await withLocalDaemon((client) => applyTaskChange(client, owner, change, mode));
+              await withLocalDaemon((client) => applyTaskChange(client, owner, change));
             }
           },
         };
@@ -468,7 +467,7 @@ export default function contribute(server: PluginServerContext) {
             pendingRuns.set(key, "running");
             return owner;
           });
-          await applyTaskChange(client, owner, change, approved.preview.after?.agent?.modeId);
+          await applyTaskChange(client, owner, change);
         });
         notify({ id: botId, area: "tasks" });
         return;
@@ -759,16 +758,34 @@ export default function contribute(server: PluginServerContext) {
         }
         return proposeReview(paseo, bot.id, agentId, workspaceId, skillReview(bot.id, change, replace));
       }),
-    botTool("bot_tasks", "Manage recurring Paseo Heartbeats. Changes apply directly or return a draft, depending on the plugin's approval setting. Use five-field Cron and the user's IANA timezone. New tasks run with an independent unattended Agent and return results to this chat. Pass replace to revise a pending draft.",
-      z.object({ change: taskAction, replace: z.string().optional() }), async (bot, { change, replace }, paseo, agentId, workspaceId) => {
+    botTool("bot_tasks", "Manage recurring Paseo Heartbeats. Use five-field Cron and the user's IANA timezone. For a new task or permission change, ask the user to choose a permission mode and pass it in agent.modeId. Use action permission_modes to list options for the chosen provider before asking the user. Creating a task or changing its permissions in chat requires confirmation. New tasks run with an independent Agent and return results to this chat. Pass replace to revise a pending draft.",
+      z.object({
+        change: z.discriminatedUnion("action", [...taskAction.options,
+          z.object({ action: z.literal("permission_modes"), provider: z.string().trim().min(1).max(200).optional() }),
+        ]),
+        replace: z.string().optional(),
+      }), async (bot, { change, replace }, paseo, agentId, workspaceId) => {
         if (change.action === "list") {
           return { tasks: await manageTasks(paseo, bot, change), ...await reviewHistory(bot.id, agentId, "tasks") };
+        }
+        if (change.action === "permission_modes") {
+          const provider = change.provider ?? (await paseo.agents.ref(agentId).refresh())?.agent.provider;
+          if (!provider) throw new Error("TASK_AGENT_UNAVAILABLE");
+          const cwd = join(await dataPath, "bots");
+          const { modes, error } = await paseo.providers.listModes(provider, { cwd });
+          if (error || !modes?.length) throw new Error("TASK_AGENT_UNAVAILABLE");
+          return { provider, modes };
         }
         const review = taskReview(paseo, bot.id, agentId, change, replace);
         if (replace || await requiresApproval("approveTaskChanges")) {
           return proposeReview(paseo, bot.id, agentId, workspaceId, review);
         }
         const prepared = await review.prepare();
+        const { before, after } = prepared.preview;
+        if (change.action === "save" && (before?.agent?.provider !== after?.agent?.provider ||
+            before?.agent?.modeId !== after?.agent?.modeId)) {
+          return proposeReview(paseo, bot.id, agentId, workspaceId, review);
+        }
         await prepared.apply();
         if (change.action === "run") return { status: "queued" };
         notify({ id: bot.id, area: "tasks" });
@@ -1021,12 +1038,5 @@ export default function contribute(server: PluginServerContext) {
     const hadPermission = botPermissions.delete(agent.id);
     if (wasScheduled || wasBotTurn || hadPermission) notify();
   });
-  void serialized(async () => {
-    const bots = await (await ready).list();
-    const scheduleIds = bots.flatMap((bot) => bot.scheduleIds ?? []);
-    if (!scheduleIds.length) return;
-    const directory = join(await dataPath, "bots");
-    await withLocalDaemon((client) => upgradeTaskPermissions(client, { agentIds: [], directory, scheduleIds }));
-  }).catch(errorCode);
   return () => { lifetime.abort(); listeners.clear(); reviewListeners.clear(); };
 }

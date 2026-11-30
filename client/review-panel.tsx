@@ -3,6 +3,7 @@ import { Text, View, type ViewStyle } from "react-native";
 import { useTranslation } from "@getpaseo/plugin/client";
 import { ScrollView } from "@getpaseo/plugin/client/ui";
 import type { Profile, ReviewDraft, SkillManagementReview, TaskChangeReview } from "../shared/bots";
+import { isUnattendedMode } from "../shared/task-permissions";
 import { ReviewTextDiff } from "./review-text-diff";
 import { messages } from "./strings";
 import { ActionBar, Button, ModalLoading, ModalText, Portrait, Status, row, useUiMetrics, type Theme } from "./ui";
@@ -120,6 +121,9 @@ function TaskChangeContent({ draft, theme, t }: { draft: TaskChangeReview; theme
     { label: "reviewPermissionMode", value: task.agent?.modeId ?? t("agentDefault") },
     { label: "reviewScheduleStatus", value: status[task.status] ?? task.status },
   ] as const;
+  const permissionHint = task.agent
+    ? isUnattendedMode(task.agent.modeId) ? "scheduleUnattended" : "schedulePermissionHint"
+    : "reviewChatPermissions";
   return <>
     <Field theme={theme} label={t("reviewScheduleName")}>
       <ModalText theme={theme} strong>{task.name ?? t("reviewUnnamedSchedule")}</ModalText>
@@ -135,7 +139,7 @@ function TaskChangeContent({ draft, theme, t }: { draft: TaskChangeReview; theme
       </Field>)}
     </View>
     {(action === "create" || action === "edit" || action === "resume" || action === "run") &&
-      <ModalText theme={theme} muted size="caption">{t(task.agent ? "scheduleUnattended" : "reviewChatPermissions")}</ModalText>}
+      <ModalText theme={theme} muted size="caption">{t(permissionHint)}</ModalText>}
   </>;
 }
 

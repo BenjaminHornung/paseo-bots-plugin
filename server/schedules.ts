@@ -6,7 +6,6 @@ import { isDeepStrictEqual, promisify } from "node:util";
 import { createHostClient } from "@getpaseo/client/node";
 import { validateCronExpression } from "@getpaseo/protocol/schedule/cron-expression";
 import type { Task, TaskAgent, TaskChange, TaskChangeReview } from "../shared/bots";
-import { unattendedMode } from "../shared/task-permissions.ts";
 
 type Client = ReturnType<typeof createHostClient>;
 type Schedule = NonNullable<Awaited<ReturnType<Client["scheduleInspect"]>>["schedule"]>;
@@ -124,31 +123,6 @@ function task(record: ScheduleSummary): Task {
 
 type SaveTask = Extract<TaskChange, { action: "save" }>;
 
-async function resolveTaskMode(client: Daemon, provider: string, cwd: string, current?: string) {
-  const { modes, error } = await client.listProviderModes(provider, { cwd });
-  const mode = !error && unattendedMode(modes ?? [], current);
-  if (!mode) throw new Error("TASK_UNATTENDED_UNAVAILABLE");
-  return mode;
-}
-
-async function ensureTaskMode(client: Daemon, { id, target }: Pick<Schedule, "id" | "target">, approvedMode?: string) {
-  if (target.type !== "new-agent") return;
-  const { provider, cwd, modeId } = target.config;
-  const mode = approvedMode ?? await resolveTaskMode(client, provider, cwd, modeId);
-  if (mode !== modeId) checked(await client.scheduleUpdate({ id, newAgentConfig: { modeId: mode } }));
-}
-
-export async function upgradeTaskPermissions(client: Daemon, owner: TaskOwner) {
-  for (const schedule of await listOwned(client, owner)) {
-    if (schedule.status !== "active" && schedule.status !== "paused") continue;
-    try {
-      await ensureTaskMode(client, schedule);
-    } catch (error) {
-      console.warn("Could not set unattended permissions for Bot schedule", schedule.id, error);
-    }
-  }
-}
-
 function validateCadence({ cron, timezone }: SaveTask) {
   if (validateCronExpression(cron)) throw new Error("TASK_CADENCE_UNSUPPORTED");
   try {
@@ -158,11 +132,19 @@ function validateCadence({ cron, timezone }: SaveTask) {
   }
 }
 
-async function plannedMode(client: Daemon, owner: TaskOwner, input: SaveTask, previous?: Schedule) {
-  const previousConfig = previous?.target.type === "new-agent" ? previous.target.config : undefined;
-  const selection = input.agent ?? previousConfig;
-  const cwd = previousConfig?.cwd ?? owner.directory;
-  return selection && cwd ? resolveTaskMode(client, selection.provider, cwd, selection.modeId) : undefined;
+async function plannedAgent(client: Daemon, owner: TaskOwner, selected?: TaskAgent, previous?: Schedule) {
+  const saved = previous?.target.type === "new-agent" ? previous.target.config : undefined;
+  if (!selected) return saved && selectAgent(saved);
+  if (saved && selected.provider === saved.provider && (selected.modeId === undefined || selected.modeId === saved.modeId)) {
+    return selectAgent({ ...selected, modeId: saved.modeId });
+  }
+
+  const cwd = saved?.cwd ?? owner.directory;
+  if (!cwd || (!saved && (!owner.scheduleIds || !owner.setSchedule))) throw new Error("TASK_AGENT_UNAVAILABLE");
+  const { modes, error } = await client.listProviderModes(selected.provider, { cwd });
+  if (error || !modes?.length) throw new Error("TASK_AGENT_UNAVAILABLE");
+  if (!modes.some(({ id }) => id === selected.modeId)) throw new Error("TASK_MODE_REQUIRED");
+  return selectAgent(selected);
 }
 
 export async function previewTaskChange(client: Daemon, owner: TaskOwner, input: TaskChange) {
@@ -174,24 +156,17 @@ export async function previewTaskChange(client: Daemon, owner: TaskOwner, input:
   };
   if (input.action === "save") {
     validateCadence(input);
-    const modeId = await plannedMode(client, owner, input, previous);
-    const selection = input.agent ?? before?.agent;
-    if ((!previous || (input.agent && previous.target.type !== "new-agent")) && (!modeId || !owner.setSchedule || !owner.scheduleIds)) {
-      throw new Error("TASK_AGENT_UNAVAILABLE");
-    }
+    const agent = await plannedAgent(client, owner, input.agent, previous);
+    if (!previous && !agent) throw new Error("TASK_AGENT_UNAVAILABLE");
     preview.after = {
       name: input.name ?? null, prompt: input.prompt, cron: input.cron, timezone: input.timezone,
       status: before?.status ?? "active",
-      ...(selection && { agent: selectAgent({ ...selection, modeId }) }),
+      ...(agent && { agent }),
     };
     if (before && isDeepStrictEqual(before, preview.after)) throw new Error("REVIEW_NO_CHANGES");
   } else if (before && input.action !== "delete") {
-    const config = previous?.target.type === "new-agent" ? previous.target.config : undefined;
-    const runs = input.action === "resume" || input.action === "run";
-    const modeId = runs && config ? await resolveTaskMode(client, config.provider, config.cwd, config.modeId) : config?.modeId;
     preview.after = {
       ...before, status: input.action === "pause" ? "paused" : input.action === "resume" ? "active" : before.status,
-      ...(before.agent && { agent: selectAgent({ ...before.agent, modeId }) }),
     };
     if ((input.action === "pause" || input.action === "resume") && before.status === preview.after.status) {
       throw new Error("REVIEW_NO_CHANGES");
@@ -210,23 +185,24 @@ function reviewedTask(record: Schedule) {
   return preview;
 }
 
-async function saveTask(client: Daemon, owner: TaskOwner, input: SaveTask, previous?: Schedule, approvedMode?: string) {
+async function saveTask(client: Daemon, owner: TaskOwner, input: SaveTask, previous?: Schedule) {
   const fields = { name: input.name ?? null, prompt: input.prompt,
     cadence: { type: "cron" as const, expression: input.cron, timezone: input.timezone } };
   const previousConfig = previous?.target.type === "new-agent" ? previous.target.config : undefined;
   const cwd = previousConfig?.cwd ?? owner.directory;
-  const modeId = approvedMode ?? await plannedMode(client, owner, input, previous);
+  const agent = await plannedAgent(client, owner, input.agent, previous);
   if (previous && (previous.target.type === "new-agent" || !input.agent)) {
-    const config = input.agent;
+    const config = input.agent && agent;
     checked(await client.scheduleUpdate({
       id: previous.id, ...fields,
       newAgentConfig: config ? { provider: config.provider, model: config.model ?? null,
-        modeId, thinkingOptionId: config.thinkingOptionId ?? null } : modeId ? { modeId } : undefined,
+        ...(config.modeId !== previousConfig?.modeId && { modeId: config.modeId }),
+        thinkingOptionId: config.thinkingOptionId ?? null } : undefined,
     }));
     return;
   }
   if (previous?.status === "completed") throw new Error("TASK_OPERATION_FAILED");
-  if (!input.agent || !cwd || !owner.scheduleIds || !owner.setSchedule) throw new Error("TASK_AGENT_UNAVAILABLE");
+  if (!agent || !cwd || !owner.scheduleIds || !owner.setSchedule) throw new Error("TASK_AGENT_UNAVAILABLE");
   await mkdir(cwd, { recursive: true, mode: 0o700 });
   const wasActive = previous?.status === "active";
   if (previous && wasActive) checked(await client.schedulePause({ id: previous.id }));
@@ -234,7 +210,7 @@ async function saveTask(client: Daemon, owner: TaskOwner, input: SaveTask, previ
   try {
     replacement = checked(await client.scheduleCreate({
       ...fields,
-      target: { type: "new-agent", config: { ...input.agent, modeId, cwd, title: input.name, archiveOnFinish: true } },
+      target: { type: "new-agent", config: { ...agent, cwd, title: input.name, archiveOnFinish: true } },
       ...(previous?.expiresAt ? { expiresAt: previous.expiresAt } : {}),
       ...(previous?.maxRuns ? { maxRuns: Math.max(1, previous.maxRuns - previous.runs.length) } : {}),
     })).schedule;
@@ -255,21 +231,17 @@ async function saveTask(client: Daemon, owner: TaskOwner, input: SaveTask, previ
   }
 }
 
-export async function applyTaskChange(client: Daemon, owner: TaskOwner, input: TaskChange, approvedMode?: string) {
+export async function applyTaskChange(client: Daemon, owner: TaskOwner, input: TaskChange) {
   if (input.action === "save") {
-    await saveTask(client, owner, input, input.id ? await ownedTask(client, owner, input.id) : undefined, approvedMode);
+    await saveTask(client, owner, input, input.id ? await ownedTask(client, owner, input.id) : undefined);
     return;
   }
   const { action, id } = input;
   const previous = await ownedTask(client, owner, id);
   switch (action) {
     case "pause": checked(await client.schedulePause({ id })); break;
-    case "resume":
-      await ensureTaskMode(client, previous, approvedMode);
-      checked(await client.scheduleResume({ id }));
-      break;
+    case "resume": checked(await client.scheduleResume({ id })); break;
     case "run": {
-      await ensureTaskMode(client, previous, approvedMode);
       const result = checked(await client.scheduleRunOnce({ id }));
       const latest = result.schedule?.runs.at(-1);
       if (latest?.status === "failed") throw new Error("TASK_OPERATION_FAILED", { cause: latest.error });

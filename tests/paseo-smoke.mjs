@@ -82,6 +82,7 @@ try {
 
   console.log("PASS 原生 Agent 创建、同工作区新标签页复用、模型继承及重复打开");
 
+  const scheduledAgent = { provider: "codex", modeId: "auto" };
   if (process.argv.includes("--conversation")) {
     const handle = createPaseoApi(client).agents.ref(agent.id);
     const childName = tag + "_CHILD";
@@ -108,7 +109,8 @@ try {
         "1. Propose a new bot with the exact name " + childName + ' and exact role "Collect reports.". Set its color to #7FB8E4. ' +
         "2. Remember the exact fact " + tag + "_CHAT_MEMORY under category facts. " +
         "3. Propose a private skill named conversation-proof with the description Save integration evidence and body Record verified results. " +
-        "4. Schedule a heartbeat named " + jobName + " every Monday at 09:00 Asia/Shanghai to summarize the past week. " +
+        "4. Propose a heartbeat named " + jobName + " every Monday at 09:00 Asia/Shanghai to summarize the past week. " +
+        "I choose Codex with agent.modeId auto for this schedule. " +
         "Do not use the built-in create_heartbeat tool. No shell, files, or CLI. Reply when done.",
         /bot_(create|mem_upsert|skills|tasks)/,
       );
@@ -116,11 +118,14 @@ try {
       const { drafts } = await review({ ...scope, op: "list" });
       const botDraft = drafts.find((draft) => draft.kind === "bot.create" && draft.after.name === childName);
       const skillDraft = drafts.find((draft) => draft.kind === "skill.create" && draft.skill === "conversation-proof");
-      assert.ok(botDraft && skillDraft, "chat tools should propose both drafts");
+      const taskDraft = drafts.find((draft) => draft.kind === "task.change" && draft.after?.name === jobName);
+      assert.ok(botDraft && skillDraft && taskDraft, "chat tools should propose Bot, Skill, and schedule drafts");
+      assert.deepEqual(taskDraft.after.agent, scheduledAgent);
+      assert.ok(!(await rpc({ op: "tasks", id: bot.id, change: { action: "list" } })).tasks.some((item) => item.name === jobName));
       assert.equal(botDraft.after.color.toUpperCase(), "#7FB8E4");
       assert.ok(!(await rpc({ op: "list" })).bots.some((item) => item.name === childName));
       assert.ok(!(await rpc({ op: "skills", id: bot.id, change: { action: "list" } })).skills.some((item) => item.id === "conversation-proof"));
-      for (const draft of [botDraft, skillDraft]) {
+      for (const draft of [botDraft, skillDraft, taskDraft]) {
         assert.equal((await review({ ...scope, op: "confirm", id: draft.id })).error, undefined);
       }
     } finally {
@@ -133,6 +138,7 @@ try {
     const chatTask = (await rpc({ op: "tasks", id: bot.id, change: { action: "list" } })).tasks.find((item) => item.name === jobName);
     assert.ok(chatTask);
     assert.equal(chatTask.cron, "0 9 * * 1");
+    assert.deepEqual(chatTask.agent, scheduledAgent);
     await rpc({ op: "tasks", id: bot.id, change: { action: "delete", id: chatTask.id } });
     console.log("PASS 聊天发起 Bot 与 Skill 草稿，确认后创建，记忆及定时任务");
 
@@ -158,12 +164,12 @@ try {
   }
 
   const task = (await rpc({ op: "tasks", id: bot.id, change: { action: "save",
-    prompt: "Reply with " + tag + " only.", name: tag, cron: "27 4 * * 1", timezone: "Asia/Shanghai" } })).tasks[0];
+    prompt: "Reply with " + tag + " only.", name: tag, cron: "27 4 * * 1", timezone: "Asia/Shanghai", agent: scheduledAgent } })).tasks[0];
   assert.ok(task.id);
   let native = (await client.scheduleInspect({ id: task.id })).schedule;
   assert.equal(native.target.type, "new-agent");
   assert.equal(native.target.config.provider, "codex");
-  assert.equal(native.target.config.modeId, "full-access");
+  assert.equal(native.target.config.modeId, scheduledAgent.modeId);
   assert.equal((await rpc({ op: "tasks", id: bot.id, change: { action: "pause", id: task.id } })).tasks[0].status, "paused");
   assert.equal((await rpc({ op: "tasks", id: bot.id, change: { action: "resume", id: task.id } })).tasks[0].status, "active");
   const update = await client.scheduleUpdate({ id: task.id, cadence: { type: "cron", expression: "28 4 * * 1", timezone: "Asia/Shanghai" } });
@@ -172,7 +178,7 @@ try {
   console.log("PASS 原生 Heartbeat 创建、启停与宿主修改同步");
 
   assert.equal((await rpc({ op: "open", id: bot.id })).agent.id, agent.id);
-  assert.equal((await client.scheduleInspect({ id: task.id })).schedule.target.config.modeId, "full-access");
+  assert.equal((await client.scheduleInspect({ id: task.id })).schedule.target.config.modeId, scheduledAgent.modeId);
 
   if (process.argv.includes("--conversation")) {
     await rpc({ op: "tasks", id: bot.id, change: { action: "run", id: task.id } });

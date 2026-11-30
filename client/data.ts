@@ -36,7 +36,7 @@ export function assistantErrorKey(code: string) {
     case "AMBIGUOUS_SKILL_SOURCE":
     case "INVALID_SKILL_RESOURCE": return "sourceError";
     case "TASK_AGENT_UNAVAILABLE": return "scheduleAgentUnavailable";
-    case "TASK_UNATTENDED_UNAVAILABLE": return "scheduleUnattendedUnavailable";
+    case "TASK_MODE_REQUIRED": return "selectSchedulePermissions";
   }
   if (code.startsWith("SCHEDULE_HOST_")) return "taskUnavailable";
   return code.endsWith("_NOT_FOUND") ? "stale" : "failed";

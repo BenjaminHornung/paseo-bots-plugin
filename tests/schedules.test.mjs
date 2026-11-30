@@ -56,11 +56,10 @@ test("creates a native independent runner with the selected permissions", async 
   t.after(() => rm(directory, { recursive: true, force: true }));
   const schedules = [];
   const daemon = {
-    listProviderModes: async () => ({ modes: [{ id: "full-access" }] }),
+    listProviderModes: async () => ({ modes: [{ id: "auto" }, { id: "full-access" }] }),
     scheduleCreate: async (input) => {
       assert.equal(input.target.type, "new-agent");
       assert.equal(input.target.config.cwd, directory);
-      assert.equal(input.target.config.modeId, "full-access");
       assert.equal(input.target.config.archiveOnFinish, true);
       const schedule = { ...input, id: "new", status: "active" };
       schedules.push(schedule);
@@ -68,9 +67,70 @@ test("creates a native independent runner with the selected permissions", async 
     },
     scheduleList: async () => ({ schedules }),
   };
-  const agent = { provider: "codex", model: "test", modeId: "full-access" };
-  const input = { action: "save", prompt: "Summarize", cron: "0 9 * * 1", timezone: "UTC", agent };
-  const owner = { agentIds: ["bot-chat"], directory, scheduleIds: [], setSchedule: async () => {} };
-  assert.deepEqual((await editTask(daemon, owner, input))[0].agent, agent);
+  const input = { action: "save", prompt: "Summarize", cron: "0 9 * * 1", timezone: "UTC" };
+  for (const modeId of ["auto", "full-access"]) {
+    schedules.length = 0;
+    const agent = { provider: "codex", model: "test", modeId };
+    const owner = { agentIds: ["bot-chat"], directory, scheduleIds: [], setSchedule: async () => {} };
+    assert.deepEqual((await editTask(daemon, owner, { ...input, agent }))[0].agent, agent);
+    assert.equal(schedules[0].target.config.modeId, modeId);
+  }
   assert.deepEqual(await editTask(daemon, { agentIds: [], directory, scheduleIds: [] }, { action: "list" }), []);
+});
+
+test("requires a supported permission choice for a new task and when switching providers", async () => {
+  const { applyTaskChange, previewTaskChange } = await import("../server/schedules.ts");
+  const directory = "/bots";
+  const owner = { agentIds: [], directory, scheduleIds: ["saved"], setSchedule: async () => {} };
+  const schedule = { id: "saved", status: "active", name: null, prompt: "Old",
+    cadence: { type: "cron", expression: "0 9 * * 1", timezone: "UTC" },
+    target: { type: "new-agent", config: { cwd: directory, provider: "codex", modeId: "auto" } } };
+  const daemon = {
+    listProviderModes: async () => ({ modes: [{ id: "default" }, { id: "bypassPermissions" }] }),
+    scheduleInspect: async () => ({ schedule }),
+    scheduleCreate: async () => assert.fail("must not create a task with an implicit permission mode"),
+    scheduleUpdate: async () => assert.fail("must not change provider with an implicit permission mode"),
+  };
+  const input = { action: "save", prompt: "Summarize", cron: "0 9 * * 1", timezone: "UTC" };
+  for (const change of [
+    { ...input, agent: { provider: "claude" } },
+    { ...input, agent: { provider: "claude", modeId: "auto" } },
+    { ...input, id: "saved", agent: { provider: "claude" } },
+  ]) {
+    await assert.rejects(previewTaskChange(daemon, owner, change), /TASK_MODE_REQUIRED/);
+    await assert.rejects(applyTaskChange(daemon, owner, change), /TASK_MODE_REQUIRED/);
+  }
+});
+
+test("preserves saved and unset permissions when editing, resuming, or running an existing task", async () => {
+  const { applyTaskChange, previewTaskChange } = await import("../server/schedules.ts");
+  const directory = "/bots";
+  const owner = { agentIds: [], directory, scheduleIds: ["saved"] };
+  for (const modeId of ["auto", undefined]) {
+    const config = { cwd: directory, provider: "codex", modeId };
+    const schedule = { id: "saved", status: "paused", name: null, prompt: "Old",
+      cadence: { type: "cron", expression: "0 9 * * 1", timezone: "UTC" },
+      target: { type: "new-agent", config } };
+    const daemon = {
+      listProviderModes: async () => ({ modes: [{ id: "auto" }, { id: "full-access" }] }),
+      scheduleInspect: async () => ({ schedule }),
+      scheduleUpdate: async ({ newAgentConfig }) => {
+        assert.equal(newAgentConfig?.modeId, undefined, "editing other fields must not write a mode");
+        return { schedule };
+      },
+      scheduleResume: async () => { schedule.status = "active"; return { schedule }; },
+      scheduleRunOnce: async () => ({ schedule: { ...schedule, runs: [{ status: "succeeded" }] } }),
+    };
+    for (const change of [
+      { action: "save", id: "saved", prompt: "New", cron: "0 9 * * 1", timezone: "UTC" },
+      { action: "save", id: "saved", prompt: "Still new", cron: "0 9 * * 1", timezone: "UTC",
+        agent: { provider: "codex", model: "test", modeId } },
+      { action: "resume", id: "saved" },
+      { action: "run", id: "saved" },
+    ]) {
+      const { preview } = await previewTaskChange(daemon, owner, change);
+      assert.equal(preview.after.agent.modeId, modeId);
+      await applyTaskChange(daemon, owner, change);
+    }
+  }
 });

@@ -423,7 +423,7 @@ function TaskEditor({ theme, id, data, item, days, onClose, onRun }: Props & { i
   const [deleting, setDeleting] = useState(false);
   const legacy = Boolean(item && !item.agent);
   const [independent, setIndependent] = useState(!legacy);
-  const { configuration, fields: agentFields } = useScheduleAgent(item?.agent, independent, data, theme);
+  const { configuration, fields: agentFields, needsMode } = useScheduleAgent(item?.agent, independent, data, theme);
   const { t, change, pending } = data;
   const { target } = useUiMetrics();
   const timezone = item?.timezone ?? (Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
@@ -438,7 +438,7 @@ function TaskEditor({ theme, id, data, item, days, onClose, onRun }: Props & { i
 
   async function save() {
     if (!prompt.trim()) return data.setError(t("incomplete"));
-    if (independent && !configuration) return data.setError(t("scheduleAgentUnavailable"));
+    if (independent && !configuration) return data.setError(t(needsMode ? "selectSchedulePermissions" : "scheduleAgentUnavailable"));
     if (!cron) return data.setError(t(repeat === "customCron" ? "invalidCron"
       : showDays && !selectedDays.length ? "selectScheduleDay" : "invalidTime"));
     const result = await change({ op: "tasks", id, change: { action: "save", id: item?.id, name: name.trim() || undefined,
