@@ -29,7 +29,7 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
   const handlers = new Map();
   t.after(contribute({
     registerSettings: () => ({
-      read: async () => ({ status: "ready", values: { approveSkillChanges: false, approveTaskChanges: true } }),
+      read: async () => ({ status: "ready", values: { approveSkillChanges: false, approveTaskChanges: true, autoExtractMemories: false } }),
     }),
     addHook: (name, handler) => hooks.set(name, handler),
     handle: ({ name }, handler) => handlers.set(name, handler),
@@ -49,7 +49,8 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
     return { agentId, cwd, metadata: tags, purpose: "interactive", labels: {}, tools: [], ...overrides };
   }
   let opened;
-  const workspace = { agents: { async create({ agentId, metadata }) {
+  const createdWorkspaces = [];
+  const workspace = { id: "wks-1", agents: { async create({ agentId, metadata }) {
     const extra = request("extra", metadata, { background: true });
     await open({ request: extra }, { paseo });
     assert.equal(extra.tools.length, 0);
@@ -64,11 +65,21 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
       listModels: async () => ({ models: [{ id: "model" }] }),
     },
     projects: { list: async () => ({ projects: [{ projectId: "project", projectRootPath: root }] }) },
-    workspaces: { create: async () => workspace },
+    workspaces: {
+      list: async () => ({ entries: [] }),
+      ref: () => ({
+        ...workspace,
+        refresh: async () => ({ background: true, title: "Bot", projectRootPath: root, workspaceDirectory: cwd }),
+      }),
+      create: async (options) => {
+        createdWorkspaces.push(options.source);
+        return workspace;
+      },
+    },
     agents: {
       ref: (id) => ({
         setMetadata: async (patch) => { metadataUpdates.push({ id, patch }); },
-        refresh: async () => ({ agent: { id, cwd, background: false, parentAgentId: null, metadata } }),
+        refresh: async () => ({ agent: { id, cwd, workspaceId: workspace.id, background: false, parentAgentId: null, metadata } }),
         timeline: { append: async () => ({}) },
       }),
     },
@@ -86,6 +97,7 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
 
   const rpc = handlers.get("assistants");
   assert.ok((await rpc({ op: "open", id: "primary" }, { paseo })).agent.id);
+  assert.deepEqual(createdWorkspaces, [{ kind: "directory", path: cwd, projectId: "project" }]);
   assert.ok(opened.tools.some(({ name }) => name === "bot_mem_ls"));
   assert.ok(!opened.tools.some(({ name }) => name === "bot_memory"));
 
@@ -171,6 +183,7 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
     const existingTab = {
       id: "user-tab",
       cwd: tabCwd,
+      workspaceId: "wks-tab",
       background: false,
       labels: {},
       metadata: { "personal-assistants.bot-id": tabBot.id },
@@ -206,7 +219,7 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
       workspaces: {
         ...paseo.workspaces,
         ref: () => ({
-          refresh: async () => ({ id: "wks-tab", background: true, title: "Bot" }),
+          refresh: async () => ({ id: "wks-tab", background: true, title: "Bot", projectRootPath: root, workspaceDirectory: tabCwd }),
           setTitle: async () => ({ title: "Bot" }),
           agents: isolatedWorkspace.agents,
         }),

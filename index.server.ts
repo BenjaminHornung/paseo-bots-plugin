@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
+import type { PaseoWorkspace } from "@getpaseo/client";
 import { setTimeout as delay } from "node:timers/promises";
 import { defineAgentTool, type PluginServerContext } from "@getpaseo/plugin/server";
 import { z } from "zod";
@@ -47,9 +48,11 @@ export default function contribute(server: PluginServerContext) {
   const reviewListeners = new Set<(proposed?: ProposedReview) => void>();
   const listeners = new Set<(target: ChangeTarget) => Promise<void>>();
   const serialized = createSerialQueue();
+  const serializeWorkspaces = createSerialQueue();
   const serializeReports = createSerialQueue();
   const recoveredRunHistory = new Set<string>();
   let restoredOpenChats = false;
+  let legacyProjectCleanup: Promise<void> | undefined;
   const extractionQueues = new Map<string, ReturnType<typeof createSerialQueue>>();
   function extractionQueue(botId: string) {
     let queue = extractionQueues.get(botId);
@@ -163,25 +166,33 @@ export default function contribute(server: PluginServerContext) {
     return { status: "pending_user_confirmation", draftId: draft.id, name: reviewName(draft) };
   }
 
+  async function hasActiveAgents(paseo: Paseo, workspaceIds: Set<string>) {
+    if (!workspaceIds.size) return false;
+    let cursor: string | undefined;
+    do {
+      const page = await paseo.agents.list({ includeBackground: true, page: { limit: 100, cursor } });
+      if (page.entries.some(({ agent }) => agent.workspaceId && workspaceIds.has(agent.workspaceId) && !agent.archivedAt)) return true;
+      cursor = page.pageInfo?.nextCursor ?? undefined;
+    } while (cursor);
+    return false;
+  }
+
   async function archiveEmptyLegacyWorkspace(paseo: Paseo, oldId: string, cwd: string) {
     const workspace = paseo.workspaces.ref(oldId);
     const snapshot = await workspace.refresh();
-    if (!snapshot || snapshot.background || snapshot.workspaceDirectory !== cwd) return;
-    let cursor: string | undefined;
-    do {
-      const page = await paseo.agents.list({ page: { limit: 100, cursor } });
-      if (page.entries.some(({ agent }) => agent.workspaceId === oldId && !agent.archivedAt)) return;
-      cursor = page.pageInfo?.nextCursor ?? undefined;
-    } while (cursor);
+    if (!snapshot || snapshot.workspaceDirectory !== cwd || snapshot.pinnedAt ||
+      await hasActiveAgents(paseo, new Set([oldId]))) return;
     const result = await workspace.archive();
     if (result.error) throw new Error(result.error);
+    await serializeWorkspaces(() => pruneLegacyBotProjects(paseo, cwd))
+      .catch((error) => console.warn("Could not remove old Bot projects:", error));
   }
 
-  async function createBotWorkspace(paseo: Paseo, bot: Assistant, cwd: string) {
-    const projectRoot = join(await dataPath, "bots");
+  async function sharedBotProject(paseo: Paseo, projectRoot: string) {
     const projects = await paseo.projects.list();
     const knownProject = projects.projects.find((project) => project.projectRootPath === projectRoot);
     const projectId = knownProject?.projectId ?? await withLocalDaemon(async (client) => {
+      await mkdir(projectRoot, { recursive: true, mode: 0o700 });
       const { project, error } = await client.addProject(projectRoot);
       if (!project || error) throw new Error(error ?? "Could not register the Paseo Bots project");
       if (!project.projectCustomName) await client.renameProject(project.projectId, "Bot");
@@ -190,18 +201,65 @@ export default function contribute(server: PluginServerContext) {
     if (knownProject?.projectCustomName === "Paseo Bots") {
       await withLocalDaemon((client) => client.renameProject(projectId, "Bot"));
     }
-    return paseo.workspaces.create({ source: { kind: "directory", path: cwd, projectId }, title: "Bot", background: true,
-      idempotencyKey: "personal-assistants:shared-project:" + bot.id });
+    return projectId;
+  }
+
+  async function listProjectWorkspaces(paseo: Paseo, projectId: string) {
+    const entries: PaseoWorkspace[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await paseo.workspaces.list({ includeBackground: true, filter: { projectId }, page: { limit: 100, cursor } });
+      entries.push(...page.entries);
+      cursor = page.pageInfo?.nextCursor ?? undefined;
+    } while (cursor);
+    return entries;
+  }
+
+  function isBotWorkspace(snapshot: PaseoWorkspace | null, cwd: string, projectRoot: string): snapshot is PaseoWorkspace {
+    return Boolean(snapshot?.background && !snapshot.archivingAt &&
+      snapshot.workspaceDirectory === cwd && snapshot.projectRootPath === projectRoot);
+  }
+
+  async function pruneLegacyBotProjects(paseo: Paseo, onlyPath?: string) {
+    const projectRoot = join(await dataPath, "bots");
+    const { projects } = await paseo.projects.list();
+    for (const { projectId, projectRootPath } of projects) {
+      if (onlyPath && projectRootPath !== onlyPath) continue;
+      const [id, leaf, extra] = relative(projectRoot, projectRootPath).split(sep);
+      if (extra !== undefined || leaf !== "workspace" ||
+        (id !== "primary" && !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id))) continue;
+      const workspaces = await listProjectWorkspaces(paseo, projectId);
+      if (workspaces.some((workspace) => workspace.projectId !== projectId ||
+        !isBotWorkspace(workspace, projectRootPath, projectRootPath) ||
+        workspace.pinnedAt || workspace.workspaceKind === "worktree")) continue;
+      if (await hasActiveAgents(paseo, new Set(workspaces.map(({ id }) => id)))) continue;
+      await sharedBotProject(paseo, projectRoot);
+      await withLocalDaemon((client) => client.removeProject(projectId));
+    }
+  }
+
+  function ensureBotWorkspace(paseo: Paseo, cwd: string) {
+    return serializeWorkspaces(async () => {
+      const projectRoot = join(await dataPath, "bots");
+      const projectId = await sharedBotProject(paseo, projectRoot);
+      const existing = (await listProjectWorkspaces(paseo, projectId))
+        .find((snapshot) => isBotWorkspace(snapshot, cwd, projectRoot));
+      if (existing) return paseo.workspaces.ref(existing.id);
+      await mkdir(cwd, { recursive: true, mode: 0o700 });
+      return paseo.workspaces.create({ source: { kind: "directory", path: cwd, projectId }, title: "Bot", background: true });
+    });
   }
 
   async function chatState(paseo: Paseo, bot: Assistant) {
     const cwd = (await ready).workspace(bot.id);
+    const projectRoot = join(await dataPath, "bots");
     const existing = bot.agentId ? paseo.agents.ref(bot.agentId) : null;
     const state = (await existing?.refresh())?.agent;
     const workspace = state?.workspaceId && state.cwd === cwd ? paseo.workspaces.ref(state.workspaceId) : null;
-    const snapshot = workspace && !checkedWorkspaceTitles.has(workspace.id) ? await workspace.refresh() : null;
-    if (workspace && snapshot?.background) {
-      if (snapshot.projectRootPath === join(await dataPath, "bots") && snapshot.projectCustomName === "Paseo Bots") {
+    const snapshot = workspace ? await workspace.refresh() : null;
+    const shared = isBotWorkspace(snapshot, cwd, projectRoot) ? workspace : null;
+    if (shared && snapshot && !checkedWorkspaceTitles.has(shared.id)) {
+      if (snapshot.projectCustomName === "Paseo Bots") {
         try {
           await withLocalDaemon((client) => client.renameProject(snapshot.projectId, "Bot"));
         } catch (failure) {
@@ -211,16 +269,16 @@ export default function contribute(server: PluginServerContext) {
       const title = snapshot.title?.trim();
       if (!title || title.toLowerCase() === "workspace" || title === bot.name) {
         try {
-          await workspace.setTitle("Bot");
+          await shared.setTitle("Bot");
         } catch (failure) {
           console.warn("Could not rename bot workspace:", failure);
         }
       }
-      checkedWorkspaceTitles.add(workspace.id);
+      checkedWorkspaceTitles.add(shared.id);
     }
-    const legacy = state && !state.background && snapshot?.background === false ? state : null;
-    const reusable = state && !state.archivedAt && !legacy ? existing : null;
-    return { cwd, existing, state, legacy, reusable };
+    const legacy = state && !shared && snapshot ? state : null;
+    const reusable = state && !state.archivedAt && shared ? existing : null;
+    return { cwd, existing, state, legacy, reusable, shared };
   }
 
   function agentResult(handle: ReturnType<Paseo["agents"]["ref"]>) {
@@ -235,17 +293,19 @@ export default function contribute(server: PluginServerContext) {
 
   async function open(paseo: Paseo, bot: Assistant) {
     const store = await ready;
-    const { cwd, existing, state, legacy, reusable } = await chatState(paseo, bot);
+    const { cwd, existing, state, legacy, reusable, shared } = await chatState(paseo, bot);
     if (reusable) return reusable;
     if (legacy && (legacy.activeTurn || legacy.status === "running" || legacy.status === "initializing")) {
       throw new Error("ASSISTANT_BUSY");
     }
     if (!legacy) {
       const candidates = await listWorkspaceAgents(paseo, cwd);
-      const active = candidates
+      const ordered = candidates
         .filter((agent) => !agent.archivedAt && isBotMember(store, bot, agent))
-        .sort((a, b) => (b.updatedAt ?? b.createdAt ?? "").localeCompare(a.updatedAt ?? a.createdAt ?? ""))[0];
-      if (active) {
+        .sort((a, b) => (b.updatedAt ?? b.createdAt ?? "").localeCompare(a.updatedAt ?? a.createdAt ?? ""));
+      const projectRoot = join(await dataPath, "bots");
+      for (const active of ordered) {
+        if (!active.workspaceId || !isBotWorkspace(await paseo.workspaces.ref(active.workspaceId).refresh(), cwd, projectRoot)) continue;
         if (active.metadata?.[BOT_METADATA_KEY] !== bot.id) {
           await paseo.agents.ref(active.id).setMetadata({ [BOT_METADATA_KEY]: bot.id }).catch(() => undefined);
         }
@@ -263,7 +323,7 @@ export default function contribute(server: PluginServerContext) {
       }
     }
     if (existing && legacy?.persistence && legacy.workspaceId && !legacy.archivedAt) {
-      const workspace = await createBotWorkspace(paseo, bot, cwd);
+      const workspace = await ensureBotWorkspace(paseo, cwd);
       const original = legacy.workspaceId;
       const persistence = legacy.persistence;
       await withLocalDaemon(async (client) => {
@@ -294,10 +354,7 @@ export default function contribute(server: PluginServerContext) {
       }
     }
     const config = await selectAgentConfig(paseo.providers, cwd, preferredAgentConfig(previous));
-    const existingWorkspace = state?.workspaceId ? paseo.workspaces.ref(state.workspaceId) : null;
-    const workspace = existingWorkspace && (await existingWorkspace.refresh())?.background
-      ? existingWorkspace
-      : await createBotWorkspace(paseo, bot, cwd);
+    const workspace = shared ?? await ensureBotWorkspace(paseo, cwd);
     const agentId = randomUUID();
     openingBots.set(bot.id, agentId);
     try {
@@ -558,6 +615,11 @@ export default function contribute(server: PluginServerContext) {
       try {
         const store = await ready;
         if (input.op === "list") {
+          legacyProjectCleanup ??= serializeWorkspaces(() => pruneLegacyBotProjects(paseo)).catch((error) => {
+            legacyProjectCleanup = undefined;
+            console.warn("Could not remove old Bot projects:", error);
+          });
+          await legacyProjectCleanup;
           const runningBots = new Set([
             ...scheduledTurns.values(),
             ...[...botTurns.values()].map(({ botId }) => botId),
@@ -1017,12 +1079,18 @@ export default function contribute(server: PluginServerContext) {
       const autoExtract = settingsState?.status === "ready"
         ? (settingsState.values as { autoExtractMemories?: boolean }).autoExtractMemories ?? true
         : false;
-      if (autoExtract && bot?.memoryEnabled) {
+      const workspaceId = agent.workspaceId;
+      if (autoExtract && bot?.memoryEnabled && workspaceId) {
         void extractionQueue(botId)(async () => {
           if (!(await store.get(botId)).memoryEnabled) return;
+          const workspace = paseo.workspaces.ref(workspaceId);
+          const projectRoot = join(await dataPath, "bots");
+          const target = isBotWorkspace(await workspace.refresh(), agent.cwd, projectRoot)
+            ? workspace
+            : await ensureBotWorkspace(paseo, agent.cwd);
           const memory = await memoriesReady;
           const changed = await extractTurnMemories({
-            paseo, memory, botId, agentId: agent.id, cwd: agent.cwd, turnId,
+            paseo, memory, botId, agentId: agent.id, workspaceId: target.id, cwd: agent.cwd, turnId,
             botExists: async () => (await store.list()).some((item) => item.id === botId && item.memoryEnabled),
           });
           if (changed) notify({ id: botId, area: "details" });

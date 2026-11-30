@@ -139,6 +139,7 @@ test("memory extractor skips turns with explicit memory tool calls and applies J
   const store = createStore(root);
   const memory = createMemoryStore(root, store);
 
+  const workspaceId = "shared-bot-workspace";
   let helperRuns = 0;
   let archivedHelper = false;
   const mockPaseo = (entries, responseText) => ({
@@ -152,7 +153,11 @@ test("memory extractor skips turns with explicit memory tool calls and applies J
           refetch: async () => ({ entries }),
         },
       }),
-      create: async () => {
+    },
+    workspaces: {
+      ref: (id) => ({ agents: { create: async (options) => {
+        assert.equal(id, workspaceId);
+        assert.equal(options.background, true);
         helperRuns++;
         return {
           id: "helper-1",
@@ -162,7 +167,7 @@ test("memory extractor skips turns with explicit memory tool calls and applies J
           },
           archive: async () => { archivedHelper = true; },
         };
-      },
+      } } }),
     },
   });
 
@@ -176,6 +181,7 @@ test("memory extractor skips turns with explicit memory tool calls and applies J
     memory,
     botId: "primary",
     agentId: "agent-1",
+    workspaceId,
     cwd: join(root, "bots", "primary", "workspace"),
     turnId: "t1",
   });
@@ -190,6 +196,7 @@ test("memory extractor skips turns with explicit memory tool calls and applies J
     memory,
     botId: "primary",
     agentId: "agent-1",
+    workspaceId,
     cwd: join(root, "bots", "primary", "workspace"),
     turnId: "t2",
   });
@@ -207,6 +214,7 @@ test("memory extractor skips turns with explicit memory tool calls and applies J
     memory,
     botId: "primary",
     agentId: "agent-1",
+    workspaceId,
     cwd: join(root, "bots", "primary", "workspace"),
     turnId: "t3",
   });
@@ -248,30 +256,35 @@ test("memory extractor skips turns with explicit memory tool calls and applies J
           }),
         },
       }),
-      create: async () => ({
-        id: "helper-slow",
-        run: async () => {
-          await helperGate;
-          return { status: "idle" };
-        },
-        timeline: {
-          refetch: async () => ({
-            entries: [{
-              turnId: "h2",
-              item: {
-                type: "assistant_message",
-                text: JSON.stringify({
-                  operations: [
-                    { action: "update", targetId: items[0].id, category: "preferences", l0: "旧抽取覆盖", l2: "不应该覆盖用户并发编辑" },
-                    { action: "add", category: "events", l0: "每天早上九点查看待办", l2: "每天 09:00 查看当日待办清单。", importance: 4 },
-                  ],
-                }),
-              },
-            }],
-          }),
-        },
-        archive: async () => {},
-      }),
+    },
+    workspaces: {
+      ref: (id) => ({ agents: { create: async () => {
+        assert.equal(id, workspaceId);
+        return {
+          id: "helper-slow",
+          run: async () => {
+            await helperGate;
+            return { status: "idle" };
+          },
+          timeline: {
+            refetch: async () => ({
+              entries: [{
+                turnId: "h2",
+                item: {
+                  type: "assistant_message",
+                  text: JSON.stringify({
+                    operations: [
+                      { action: "update", targetId: items[0].id, category: "preferences", l0: "旧抽取覆盖", l2: "不应该覆盖用户并发编辑" },
+                      { action: "add", category: "events", l0: "每天早上九点查看待办", l2: "每天 09:00 查看当日待办清单。", importance: 4 },
+                    ],
+                  }),
+                },
+              }],
+            }),
+          },
+          archive: async () => {},
+        };
+      } } }),
     },
   };
 
@@ -280,6 +293,7 @@ test("memory extractor skips turns with explicit memory tool calls and applies J
     memory,
     botId: "primary",
     agentId: "agent-1",
+    workspaceId,
     cwd: join(root, "bots", "primary", "workspace"),
     turnId: "t4",
   });

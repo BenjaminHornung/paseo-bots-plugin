@@ -58,15 +58,16 @@ function itemText(item: { type?: string; text?: string }) {
 }
 
 export async function extractTurnMemories(input: {
-  paseo: Pick<PaseoApi, "providers" | "agents">;
+  paseo: Pick<PaseoApi, "providers" | "agents" | "workspaces">;
   memory: ReturnType<typeof createMemoryStore>;
   botId: string;
   agentId: string;
+  workspaceId: string;
   cwd: string;
   turnId: string;
   botExists?: () => Promise<boolean>;
 }): Promise<boolean> {
-  const { paseo, memory, botId, agentId, cwd, turnId, botExists } = input;
+  const { paseo, memory, botId, agentId, workspaceId, cwd, turnId, botExists } = input;
   const agentRef = paseo.agents?.ref?.(agentId);
   if (!agentRef?.timeline?.refetch) return false;
 
@@ -101,9 +102,8 @@ export async function extractTurnMemories(input: {
   const existing = (await memory.search(botId, { query: userText.slice(0, 300), limit: 5, detailLevel: "l1" })).results;
   const preLlmRevisions = new Map(existing.map((item) => [item.id, item.revision]));
   const config = await selectAgentConfig(paseo.providers, cwd);
-  const helper = await paseo.agents.create({
+  const helper = await paseo.workspaces.ref(workspaceId).agents.create({
     config,
-    cwd,
     background: true,
     title: "Memory extractor",
     metadata: { [EXTRACTOR_METADATA_KEY]: botId },
