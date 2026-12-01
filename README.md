@@ -16,7 +16,7 @@ Add personal bots to the default Paseo sidebar. Each bot has a native Agent chat
 - **Private Skills.** Save reusable workflows in chat or edit them in settings. Enable, disable, restore, or delete Skills. Import from a public GitHub repository, skills.sh, or a folder on the bot's host.
 - **Schedules.** Create, edit, pause, resume, or run a recurring task from chat or settings. New Paseo Heartbeats run a separate Agent and post results back to the bot's chat. The editor starts with the bot's model settings. Each schedule saves its own settings and permission mode. The host needs to be online when it runs.
 - **Chat review.** Confirm proposed bot profile changes in the composer. Review Skill and schedule changes according to the host's approval settings. Skill edits show a text diff. Schedule creation and permission changes requested in chat always require confirmation.
-- **Appearance and language.** The sidebar and dialogs follow Paseo's theme and support English and Simplified Chinese. On desktop, hover over a bot or focus its settings button. In narrow layouts the settings button stays visible.
+- **Appearance and language.** The sidebar and dialogs follow Paseo's theme and support English and Simplified Chinese. On desktop, hover over a bot or focus its settings button. On touch layouts the settings button stays visible.
 
 ## Try it
 
