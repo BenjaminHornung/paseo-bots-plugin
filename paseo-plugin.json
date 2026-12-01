@@ -4,7 +4,7 @@
     "paseo": ">=0.17.5"
   },
   "name": "Paseo Bots",
-  "description": "Create personal bots in your Paseo sidebar with native chat, independent memory, private Skills, and recurring tasks.",
+  "description": "Personal bots with native chat, memory, private Skills, schedules, and same-host task delegation.",
   "icon": "assets/icon.png",
   "build": [
     [
@@ -18,6 +18,8 @@
   ],
   "media": [
     "assets/screenshots/sidebar-and-chat.png",
+    "assets/screenshots/bot-delegation.png",
+    "assets/screenshots/bot-advanced.png",
     "assets/screenshots/bot-profile.png",
     "assets/screenshots/bot-memory.png",
     "assets/screenshots/bot-skills.png",
