@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Bot, Profile } from "../shared/bots";
+import { syncMentions } from "./bot-mentions.ts";
 import { createSerialQueue } from "./serial-queue.ts";
 
 export type Assistant = Omit<Bot, "running" | "waiting"> & {
@@ -60,11 +61,18 @@ export function createStore(root: string, seedOnRead = true) {
     if (!bot) throw new Error("ASSISTANT_NOT_FOUND");
     return bot;
   }
-  function mutate<T>(work: (bots: Assistant[]) => Promise<T> | T) {
+  const workspace = (id: string) => join(root, "bots", id, "workspace");
+  async function sync(bots: Assistant[], removed?: string) {
+    await syncMentions(workspace, bots, removed).catch((error) => console.warn("Could not sync Bot mentions:", error));
+  }
+  function mutate<T>(work: (bots: Assistant[]) => Promise<T> | T, mentions = false, removed?: string) {
     return serialized(async () => {
       const bots = await read();
       const result = await work(bots);
-      if (result !== false) await save(bots);
+      if (result !== false) {
+        await save(bots);
+        if (mentions) await sync(bots, removed);
+      }
       return result;
     });
   }
@@ -76,19 +84,20 @@ export function createStore(root: string, seedOnRead = true) {
     }),
     list: () => serialized(read),
     get: (id: string) => serialized(async () => find(await read(), id)),
-    workspace: (id: string) => join(root, "bots", id, "workspace"),
+    workspace,
+    syncMentions: () => serialized(async () => sync(await read())),
     create: (profile: Pick<Profile, "name"> & Partial<Profile> & { memoryEnabled?: boolean }) => mutate((bots) => {
       const bot: Assistant = { ...newProfile(profile),
         memoryEnabled: profile.memoryEnabled ?? true, id: randomUUID(), primary: false, agentId: null, history: [] };
       bots.push(bot);
       return bot;
-    }),
-    update: (id: string, profile: Partial<Profile> & { memoryEnabled?: boolean }) => mutate((bots) => Object.assign(find(bots, id), profile)),
+    }, true),
+    update: (id: string, profile: Partial<Profile> & { memoryEnabled?: boolean }) => mutate((bots) => Object.assign(find(bots, id), profile), profile.name !== undefined),
     remove: (id: string) => mutate((bots) => {
       const bot = find(bots, id);
       bots.splice(bots.indexOf(bot), 1);
       return bot;
-    }),
+    }, true, id),
     bind: (id: string, agentId: string) => mutate((bots) => {
       const bot = find(bots, id);
       if (bot.agentId && bot.agentId !== agentId) {

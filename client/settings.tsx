@@ -4,11 +4,12 @@ import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useTranslation, type PluginHostSummary } from "@getpaseo/plugin/client";
 import { Pressable, View } from "react-native";
 import { useAssistantData, type AssistantData } from "./data";
+import { BotAgentSettings } from "./bot-agent-settings";
 import { Collection } from "./collection";
 import { ColorPicker } from "./color-picker";
 import { messages } from "./strings";
 import { ActionBar, Button, ConfirmDelete, Field, ModalLoading, ModalState, ModalText, Portrait, Status, wrapRow, useUiMetrics, type Theme } from "./ui";
-import { portraitChoices, type Bot } from "../shared/bots";
+import { portraitChoices, type Bot, type BotAgentConfig } from "../shared/bots";
 
 const tabs = ["role", "memory", "skills", "tasks"] as const;
 const colors = [
@@ -66,6 +67,9 @@ function ProfileEditor({ theme, data, bot, hostId, hosts, currentHostId, current
 } & HostOptions) {
   const [name, setName] = useState(bot?.name ?? "");
   const [role, setRole] = useState(bot?.role ?? "");
+  const [delegationNote, setDelegationNote] = useState(bot?.delegationNote ?? "");
+  const [agentConfig, setAgentConfig] = useState<BotAgentConfig | null>();
+
   const [portrait, setPortrait] = useState<Bot["portrait"]>(bot?.portrait ?? "bean");
   const [color, setColor] = useState(bot?.color ?? colors[0][1]);
   const [customizing, setCustomizing] = useState(false);
@@ -85,7 +89,7 @@ function ProfileEditor({ theme, data, bot, hostId, hosts, currentHostId, current
   async function save() {
     if (!name.trim()) return setError(t("incomplete"));
     if (!bot && !selectedHostAvailable) return setError(t("hostUnavailable"));
-    const profile = { name, role, portrait, color };
+    const profile = { name, role, portrait, color, delegationNote, agentConfig };
     const result = await change(bot
       ? { op: "update", id: bot.id, profile, hostId }
       : { op: "create", profile, hostId: selectedHostId });
@@ -108,7 +112,7 @@ function ProfileEditor({ theme, data, bot, hostId, hosts, currentHostId, current
             const selected = selectedHostId === host.serverId;
             return <Pressable key={host.serverId} accessibilityRole="button"
               accessibilityLabel={host.label} accessibilityState={{ selected, disabled: !host.available }} disabled={!host.available}
-              onPress={() => setSelectedHostId(host.serverId)}
+              onPress={() => { setSelectedHostId(host.serverId); setAgentConfig(undefined); }}
               style={({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) => ({
                 minHeight: target, maxWidth: "100%", paddingHorizontal: 12, paddingVertical: 4, borderRadius: 8, borderWidth: 1,
                 borderColor: selected ? theme.colors.accent : theme.colors.border,
@@ -161,6 +165,10 @@ function ProfileEditor({ theme, data, bot, hostId, hosts, currentHostId, current
         labels={{ field: t("colorField"), hue: t("colorHue"), hex: t("colorHex") }} />}
     </View>
     <Field {...{ theme }} label={t("instructions")} placeholder={t("instructionsPlaceholder")} value={role} onChangeText={setRole} multiline maxLength={16_000} />
+    <Field {...{ theme }} label={t("delegationNote")} placeholder={t("delegationNotePlaceholder")}
+      value={delegationNote} onChangeText={setDelegationNote} maxLength={120} />
+    <BotAgentSettings key={selectedHostId} {...{ theme, data }} id={bot?.id} hostId={selectedHostId}
+      config={agentConfig === undefined ? bot?.agentConfig : agentConfig} onChange={setAgentConfig} />
     <Status {...{ theme }} text={error} />
     <ActionBar leading={bot && <Button {...{ theme }} label={t("removeBot").replace(/[?？]$/, "")}
       icon="Trash2" iconOnly danger disabled={pending} onPress={() => setConfirmDelete(true)} />}>

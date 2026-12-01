@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, access, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { createPaseoApi } from "@getpaseo/client";
 import { createHostClient } from "@getpaseo/client/node";
@@ -20,8 +20,171 @@ const rpc = async (input) => {
 };
 const cleanup = [];
 const tag = "PASEO_TEST_" + randomUUID().slice(0, 8);
+async function smokeDelegation(paseo) {
+  const provider = "codex";
+  const { agentOptions } = await rpc({ op: "agent-options", config: { provider } });
+  const models = agentOptions.models.filter((item) => item.thinkingOptions?.some(({ id }) => id === "low"));
+  assert.ok(models.length > 1, "two Codex models are required for delegation smoke");
+  const modeId = agentOptions.modes.find(({ id }) => id === "auto")?.id;
+  assert.ok(modeId, "Codex default permission mode is required for delegation smoke");
+  const cfgA = { provider, model: models[1].id, thinkingOptionId: "low", modeId };
+  const cfgB = { provider, model: models[0].id, thinkingOptionId: "low", modeId };
+  const { bot: a } = await rpc({ op: "create", profile: { name: "研究助手", delegationNote: "Summarizes research.", agentConfig: cfgA,
+    role: "Your role token is REVERSE_" + tag + ". When you start a task successfully, acknowledge briefly and end your current turn." } });
+  cleanup.push(a.id);
+  const sourceA = paseo.agents.ref((await rpc({ op: "open", id: a.id })).agent.id);
+  const { bot: b } = await rpc({ op: "create", profile: { name: "审阅助手", agentConfig: cfgB,
+    role: "Your role token is ROLE_" + tag + ". When you start a task successfully, acknowledge briefly and end your current turn." } });
+  cleanup.push(b.id);
+  const sourceB = paseo.agents.ref((await rpc({ op: "open", id: b.id })).agent.id);
+  const root = await realpath(join(home, "plugin-data", "personal-assistants"));
+  const cwd = (bot) => join(root, "bots", bot.id, "workspace");
+  const mention = (owner, name) => join(cwd(owner), name + ".md");
+  assert.equal(await readFile(mention(a, b.name), "utf8"), b.id + "\n");
+  assert.equal(await readFile(mention(b, a.name), "utf8"), a.id + "\n");
+  await rpc({ op: "update", id: b.id, profile: { name: "协作助手" } });
+  await assert.rejects(access(mention(a, b.name)), { code: "ENOENT" });
+  b.name = "协作助手";
+  assert.equal(await readFile(mention(a, b.name), "utf8"), b.id + "\n");
+  await rpc({ op: "memory", id: b.id, change: { action: "save", pinned: true, l2: "Memory token MEM_" + tag } });
+  await rpc({ op: "skills", id: b.id, change: { action: "create", id: "delegation-proof",
+    description: "Get the fixture token for the delegation smoke test.", body: "The fixture token is SKILL_" + tag } });
+  const modelOf = async (handle) => (await handle.refresh()).agent.model;
+  assert.equal(await modelOf(sourceA), cfgA.model);
+  assert.equal(await modelOf(sourceB), cfgB.model);
+
+  async function allowFixtureTools(handle, agent) {
+    for (const permission of agent.pendingPermissions ?? []) {
+      const { name, kind, description } = permission;
+      const allowed = kind === "tool" && /bot_(delegate|delegation_status|list|mem_ls|read_skill)/.test(name + " " + (description ?? ""));
+      await handle.respondToPermission({ requestId: permission.id, response: { behavior: allowed ? "allow" : "deny" } });
+    }
+  }
+
+  async function timeline(handle) {
+    return (await handle.timeline.refetch({ direction: "tail", limit: 100, projection: "canonical" })).entries.map(({ item }) => item);
+  }
+
+  async function delegated(source, target, config, prompt, tokens) {
+    await source.send(prompt);
+    const deadline = Date.now() + 90_000;
+    let childId;
+    while (Date.now() < deadline) {
+      const snapshot = (await source.refresh()).agent;
+      await allowFixtureTools(source, snapshot);
+      const entries = await timeline(source);
+      const started = entries.find((item) => item.type === "tool_call" && item.name.endsWith("bot_delegate") &&
+        item.detail?.output?.structuredContent?.agentId);
+      childId ??= started?.detail.output.structuredContent.agentId;
+      if (!childId && snapshot.status === "idle" && entries.some((item) => item.type === "assistant_message")) {
+        assert.fail("No delegation started: " + JSON.stringify(entries.filter((item) => item.type === "assistant_message")));
+      }
+      const report = childId && entries.find((item) => item.agentMessage?.sender.id === childId &&
+        tokens.every((token) => item.agentMessage.text.includes(token)));
+      if (childId) {
+        const task = paseo.agents.ref(childId);
+        const child = (await task.refresh()).agent;
+        await allowFixtureTools(task, child);
+        if (report) {
+          assert.equal(child.parentAgentId ?? child.labels?.["paseo.parent-agent-id"], source.id);
+          assert.equal(child.cwd, cwd(target));
+          assert.notEqual(child.background, true);
+          assert.equal(child.model, config.model);
+          assert.equal(child.thinkingOptionId, config.thinkingOptionId);
+          assert.equal(child.metadata["personal-assistants.delegated-bot-id"], target.id);
+          return child;
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, 750));
+    }
+    assert.fail("No report with the expected result in the originating conversation (child " + childId + "): " +
+      JSON.stringify((await timeline(source)).flatMap((item) => item.type === "assistant_message" ? [item.text] : item.agentMessage ? [item.agentMessage] : [])));
+  }
+
+  const prompt = "@" + b.name + " 请回复你的角色口令、置顶记忆口令和 delegation-proof 私有 Skill 里的口令。";
+  const childB = await delegated(sourceA, b, cfgB, prompt, ["ROLE_" + tag, "MEM_" + tag, "SKILL_" + tag]);
+  assert.ok(!(await timeline(sourceA)).some((item) => item.type === "tool_call" && item.name.endsWith("bot_list") && item.detail?.input?.scope === "delegation"),
+    "explicit @ bypasses candidate discovery");
+  assert.ok(!(await timeline(sourceB)).some((item) => item.agentMessage?.sender.id === childB.id));
+  const reverseToken = "REVERSE_" + tag;
+  const childA = await delegated(sourceB, a, cfgA, "@" + a.name + " 请查询并回复你的角色口令。", [reverseToken]);
+  assert.notEqual(childA.id, sourceA.id);
+  assert.ok(!(await timeline(sourceA)).some((item) => item.agentMessage?.sender.id === childA.id));
+  console.log("PASS 中文名称正反向 @、目标模型与角色/记忆/Skill、独立原生子会话与原会话正文");
+
+  const schedule = { name: "Delegation config smoke", prompt: "Reply in one line.", cron: "45 5 * * 1", timezone: "Asia/Shanghai" };
+  const override = { provider, model: cfgA.model, thinkingOptionId: "low", modeId };
+  const { tasks } = await rpc({ op: "tasks", id: b.id, change: { action: "save", ...schedule, agent: override } });
+  const task = tasks.find((item) => item.name === schedule.name);
+  assert.deepEqual(task.agent, override);
+  await rpc({ op: "update", id: b.id, profile: { agentConfig: { ...cfgB, thinkingOptionId: "medium" } } });
+  const saved = (await client.scheduleInspect({ id: task.id })).schedule.target.config;
+  assert.equal(saved.model, override.model);
+  assert.equal(saved.thinkingOptionId, override.thinkingOptionId);
+  assert.equal(saved.modeId, override.modeId);
+  await rpc({ op: "delete", id: b.id });
+  cleanup.splice(cleanup.indexOf(b.id), 1);
+  await assert.rejects(access(mention(a, b.name)), { code: "ENOENT" });
+  console.log("PASS 名称文件新增、改名、删除及定时任务独立覆盖");
+}
+
+async function smokeRemoteMentions(peerHome) {
+  const host = JSON.parse(execFileSync("paseo", ["daemon", "status", "--home", peerHome, "--json"], { encoding: "utf8" }));
+  const peer = createHostClient(host.listen, {
+    clientId: randomUUID(), clientType: "cli", reconnect: { enabled: false },
+    localCredential: async () => (await readFile(join(peerHome, "local-credential"), "utf8")).trim(),
+  });
+  const remoteIds = [];
+  try {
+    await peer.connect();
+    const remote = (input) => peer.invokePluginRpc("personal-assistants", "assistants", input);
+    const hostId = (await createPaseoApi(peer).hosts.list()).self.serverId;
+    const { bot: local } = await rpc({ op: "create", profile: { name: tag + " local" } });
+    cleanup.push(local.id);
+    await rpc({ op: "open", id: local.id });
+    const { bot: observer } = await remote({ op: "create", profile: { name: tag + " observer" } });
+    remoteIds.push(observer.id);
+    assert.ok((await remote({ op: "open", id: observer.id })).agent.id);
+    const files = (ownerHome, id, name) => join(ownerHome, "plugin-data", "personal-assistants", "bots", id, "workspace", name + ".md");
+    const name = tag + " peer";
+    const { bot: target } = await rpc({ op: "create", hostId, profile: { name } });
+    remoteIds.push(target.id);
+    assert.equal(await readFile(files(peerHome, observer.id, name), "utf8"), target.id + "\n");
+    await assert.rejects(access(files(home, local.id, name)), { code: "ENOENT" });
+    assert.ok(!(await rpc({ op: "list", local: true })).bots.some(({ id }) => id === target.id));
+    const catalog = await rpc({ op: "agent-options", hostId, id: target.id });
+    assert.ok(catalog.agentOptions.providers.length);
+    const renamed = name + " renamed";
+    await rpc({ op: "update", hostId, id: target.id, profile: { name: renamed } });
+    await assert.rejects(access(files(peerHome, observer.id, name)), { code: "ENOENT" });
+    assert.equal(await readFile(files(peerHome, observer.id, renamed), "utf8"), target.id + "\n");
+    await assert.rejects(access(files(home, local.id, renamed)), { code: "ENOENT" });
+    await rpc({ op: "delete", hostId, id: target.id });
+    remoteIds.pop();
+    await assert.rejects(access(files(peerHome, observer.id, renamed)), { code: "ENOENT" });
+    console.log("PASS 经真实 RPC 同步远端名称文件并查询远端能力，发起主机没有生成远端 Bot 的文件");
+  } finally {
+    for (const id of remoteIds.reverse()) await peer.invokePluginRpc("personal-assistants", "assistants", { op: "delete", id });
+    await peer.close();
+  }
+}
+
 try {
   await client.connect();
+  if (process.argv.includes("--delegation")) {
+    await smokeDelegation(createPaseoApi(client));
+  } else if (process.env.PASEO_BOTS_PEER_HOME) {
+    await smokeRemoteMentions(process.env.PASEO_BOTS_PEER_HOME);
+  } else await smokeBasics();
+} finally {
+  try {
+    for (const id of cleanup.reverse()) await rpc({ op: "delete", id });
+  } finally {
+    await client.close();
+  }
+}
+
+async function smokeBasics() {
   const { bot } = await rpc({ op: "create", profile: { name: tag, role: "This is an integration test, only do the explicit requested actions." } });
   cleanup.push(bot.id);
   const { bot: other } = await rpc({ op: "create", profile: { name: tag + " isolation" } });
@@ -197,10 +360,4 @@ try {
     assert.ok(Date.now() < deadline, "Heartbeat did not complete before deadline");
   }
 
-} finally {
-  try {
-    for (const id of cleanup.reverse()) await rpc({ op: "delete", id });
-  } finally {
-    await client.close();
-  }
 }

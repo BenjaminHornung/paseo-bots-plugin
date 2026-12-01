@@ -1,0 +1,30 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { createStore } from "../server/store.ts";
+import { resolveMention } from "../server/bot-mentions.ts";
+
+test("Bot names follow profile changes and preserve user files and links", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "bot-mentions-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const store = createStore(root);
+  const cwd = store.workspace("primary");
+  await mkdir(cwd, { recursive: true });
+  await writeFile(join(cwd, "研究助手.md"), "my notes");
+  await symlink("研究助手.md", join(cwd, "审阅助手.md"));
+  const bot = await store.create({ name: "研究助手" });
+  const fallback = `研究助手-${bot.id}.md`;
+  assert.equal(await readFile(join(cwd, fallback), "utf8"), bot.id + "\n");
+  assert.equal((await resolveMention(store, "primary", "研究助手")).id, bot.id);
+  await store.update(bot.id, { name: "审阅助手" });
+  await assert.rejects(resolveMention(store, "primary", "研究助手"), /BOT_DELEGATION_TARGET_NOT_FOUND/);
+  const renamed = `审阅助手-${bot.id}.md`;
+  assert.equal(await readFile(join(cwd, renamed), "utf8"), bot.id + "\n");
+  await writeFile(join(cwd, renamed), "edited by user");
+  await store.remove(bot.id);
+  assert.deepEqual((await readdir(cwd)).sort(), ["审阅助手.md", renamed, "研究助手.md"].sort());
+  assert.equal(await readFile(join(cwd, "审阅助手.md"), "utf8"), "my notes");
+  assert.equal(await readFile(join(cwd, renamed), "utf8"), "edited by user");
+});

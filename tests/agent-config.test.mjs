@@ -93,3 +93,35 @@ test("extracts preferred provider/model/thinking/mode from a previous agent snap
     },
   );
 });
+
+test("saved Bot config validates explicit settings and schedule defaults exclude permissions and provider options", async () => {
+  const { resolveBotConfig } = await import("../server/agent-config.ts");
+  const { scheduleAgentDefaults } = await import("../shared/bots.ts");
+  const providers = {
+    listAvailable: async () => ({ providers: [{ provider: "codex", available: true }] }),
+    listModels: async () => ({ models: [{ id: "default", isDefault: true }, { id: "chosen", thinkingOptions: [{ id: "high" }] }] }),
+    listModes: async () => ({ modes: [{ id: "auto" }] }),
+    listControls: async () => ({ controls: [{ type: "toggle", key: "fast" }] }),
+  };
+  const saved = { provider: "codex", model: "chosen", thinkingOptionId: "high", modeId: "auto", options: { fast: false } };
+  assert.deepEqual(await resolveBotConfig(providers, "/workspace", saved), {
+    provider: "codex/chosen", thinkingOptionId: "high", modeId: "auto", options: { fast: false },
+  });
+  assert.deepEqual(scheduleAgentDefaults(saved), { provider: "codex", model: "chosen", thinkingOptionId: "high" });
+  await assert.rejects(resolveBotConfig(providers, "/workspace", { ...saved, model: "removed" }), /BOT_MODEL_UNAVAILABLE/);
+  await assert.rejects(resolveBotConfig(providers, "/workspace", { ...saved, thinkingOptionId: "removed" }), /BOT_THINKING_UNAVAILABLE/);
+});
+
+test("provider-only drafts query provider controls with the host's default model", async () => {
+  const { listAgentOptions } = await import("../server/agent-config.ts");
+  const providers = {
+    listModels: async () => ({ models: [{ id: "first" }, { id: "preferred", isDefault: true }] }),
+    listModes: async () => ({ modes: [] }),
+    listControls: async ({ provider }) => {
+      assert.equal(provider, "codex/preferred");
+      return { controls: [{ type: "toggle", key: "fast" }], options: { fast: true, privateSetting: "internal" } };
+    },
+  };
+  const options = await listAgentOptions(providers, "/workspace", { provider: "codex" });
+  assert.deepEqual(options.options, { fast: true });
+});

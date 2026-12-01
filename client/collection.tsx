@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { Icon, SettingsCard, SettingsSelect, SettingsSwitch, TextInput } from "@getpaseo/plugin/client/ui";
 import { Pressable, View } from "react-native";
-import { MEMORY_CATEGORIES, skillId, type Memory, type MemoryCategory, type Skill, type Task } from "../shared/bots";
+import { MEMORY_CATEGORIES, scheduleAgentDefaults, skillId, type BotAgentConfig, type Memory, type MemoryCategory, type Skill, type Task } from "../shared/bots";
 import type { AssistantData, AssistantResult } from "./data";
 import { categoryMessageKey, countMemoryFilters, filterMemories, isMemoryExpired, MEMORY_FILTER_ORDER, parseTagInput, type MemoryFilter } from "./memory-filter";
 import { useScheduleAgent } from "./schedule-agent";
@@ -65,7 +65,7 @@ export function Collection({ theme, id, data, locale, tab, details, hostId }: Pr
   if (editing) {
     if (tab === "memory") return <MemoryEditor {...{ theme, id, data: scoped, locale }} item={editing === "new" ? undefined : editing as Memory} onClose={finish} />;
     if (tab === "skills") return <SkillEditor {...{ theme, id, data: scoped }} item={editing === "new" ? undefined : editing as Skill} onClose={finish} />;
-    return <TaskEditor {...{ theme, id, data: scoped, days }} item={editing === "new" ? undefined : editing as Task}
+    return <TaskEditor {...{ theme, id, data: scoped, days, hostId }} defaults={editing === "new" ? details.data?.bot?.agentConfig : undefined} item={editing === "new" ? undefined : editing as Task}
       onClose={finish} onRun={() => { finish(); setNote(t("sent")); }} />;
   }
 
@@ -423,7 +423,9 @@ function ImportSkills({ theme, id, data, onClose }: Props & { onClose(): void })
   </View>;
 }
 
-function TaskEditor({ theme, id, data, item, days, onClose, onRun }: Props & { item?: Task; days: string[]; onClose(): void; onRun(): void }) {
+function TaskEditor({ theme, id, data, item, defaults, hostId, days, onClose, onRun }: Props & {
+  item?: Task; defaults?: BotAgentConfig | null; hostId?: string; days: string[]; onClose(): void; onRun(): void;
+}) {
   const initial = parseTiming(item?.cron ?? "0 9 * * 1");
   const [prompt, setPrompt] = useState(item?.prompt ?? "");
   const [name, setName] = useState(item?.name ?? "");
@@ -435,7 +437,8 @@ function TaskEditor({ theme, id, data, item, days, onClose, onRun }: Props & { i
   const [deleting, setDeleting] = useState(false);
   const legacy = Boolean(item && !item.agent);
   const [independent, setIndependent] = useState(!legacy);
-  const { configuration, fields: agentFields, needsMode } = useScheduleAgent(item?.agent, independent, data, theme);
+  const { configuration, fields: agentFields, needsMode } = useScheduleAgent(item?.agent, scheduleAgentDefaults(defaults),
+    independent, data, theme, id, hostId);
   const { t, change, pending } = data;
   const { target } = useUiMetrics();
   const timezone = item?.timezone ?? (Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
