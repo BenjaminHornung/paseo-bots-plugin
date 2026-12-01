@@ -1,48 +1,30 @@
 import { useState } from "react";
-import { usePaseo } from "@getpaseo/plugin/client";
 import { SettingsCard, SettingsSelect } from "@getpaseo/plugin/client/ui";
-import { useQuery } from "@tanstack/react-query";
 import { View } from "react-native";
+import { agentChoices, modelThinking, useAgentOptions, useAgentProviders } from "./agent-options";
 import type { TaskAgent } from "../shared/bots";
 import { isUnattendedMode } from "../shared/task-permissions";
 import type { AssistantData } from "./data";
 import { Button, Muted, type Theme } from "./ui";
 
-export function useScheduleAgent(initial: TaskAgent | undefined, enabled: boolean, data: AssistantData, theme: Theme) {
-  const paseo = usePaseo();
+export function useScheduleAgent(initial: TaskAgent | undefined, defaults: TaskAgent | undefined, enabled: boolean,
+  data: AssistantData, theme: Theme, id: string, hostId?: string) {
   const { t, pending } = data;
-  const [choice, setChoice] = useState<Partial<TaskAgent>>(initial ? { ...initial, modeId: initial.modeId ?? "" } : {});
-  const providers = useQuery({
-    queryKey: ["schedule-agents"], enabled,
-    queryFn: async () => {
-      const { providers, error } = await paseo.providers.listAvailable();
-      if (error) throw new Error(error);
-      return providers.filter((item) => item.available).map(({ provider }) => ({ value: provider, label: provider }));
-    },
-  });
-  const providerOptions = providers.data ?? [];
+  const [choice, setChoice] = useState<Partial<TaskAgent>>(initial ? { ...initial, modeId: initial.modeId ?? "" } : defaults ?? {});
+  const providers = useAgentProviders(data, enabled, hostId, id);
+  const providerOptions = (providers.data ?? []).map((provider) => ({ value: provider, label: provider }));
   const provider = choice.provider ?? providerOptions[0]?.value ?? "";
-  const options = useQuery({
-    queryKey: ["schedule-agent-options", provider], enabled: enabled && Boolean(provider),
-    queryFn: async () => {
-      const [models, modes] = await Promise.all([
-        paseo.providers.listModels(provider), paseo.providers.listModes(provider),
-      ]);
-      if (models.error || modes.error) throw new Error(models.error ?? modes.error ?? "TASK_AGENT_UNAVAILABLE");
-      return { models: models.models?.filter((item) => item.isSelectable !== false) ?? [], modes: modes.modes ?? [] };
-    },
-  });
-
+  const options = useAgentOptions(data, enabled, provider ? { provider } : undefined, hostId, id);
   const modelChoices = options.data?.models ?? [];
   const modes = options.data?.modes ?? [];
   const modeId = choice.modeId ?? "";
   const selectedMode = modes.find(({ id }) => id === modeId);
   const keepingSavedMode = initial && provider === initial.provider && choice.modeId === (initial.modeId ?? "");
-  const modeOptions = modes.map(({ id, label }) => ({ value: id, label }));
+  const modeOptions = agentChoices(modes);
   if (!selectedMode) {
     modeOptions.unshift({ value: modeId, label: modeId || t(keepingSavedMode ? "agentDefault" : "selectSchedulePermissions") });
   }
-  const thinking = modelChoices.find((item) => item.id === choice.model)?.thinkingOptions ?? [];
+  const thinking = modelThinking(modelChoices, choice.model);
   const defaultOption = { value: "", label: t("agentDefault") };
   const configuration = providers.isSuccess && options.isSuccess && (selectedMode || keepingSavedMode) && providerOptions.some((item) => item.value === provider)
     ? { provider, model: choice.model || undefined, modeId: modeId || undefined,
@@ -56,10 +38,10 @@ export function useScheduleAgent(initial: TaskAgent | undefined, enabled: boolea
       <SettingsSelect label={t("scheduleAgent")} value={provider} options={providerOptions}
         disabled={pending || !providerOptions.length} onValueChange={(provider) => setChoice({ provider })} />
       <SettingsSelect label={t("scheduleModel")} value={choice.model ?? ""} disabled={pending || !modelChoices.length}
-        options={[defaultOption, ...modelChoices.map(({ id, label }) => ({ value: id, label }))]}
+        options={[defaultOption, ...agentChoices(modelChoices)]}
         onValueChange={(model) => setChoice((current) => ({ ...current, model, thinkingOptionId: undefined }))} />
       {thinking.length > 0 && <SettingsSelect label={t("scheduleThinking")} value={choice.thinkingOptionId ?? ""} disabled={pending}
-        options={[defaultOption, ...thinking.map(({ id, label }) => ({ value: id, label }))]}
+        options={[defaultOption, ...agentChoices(thinking)]}
         onValueChange={(thinkingOptionId) => setChoice((current) => ({ ...current, thinkingOptionId }))} />}
       <SettingsSelect label={t("schedulePermissions")} value={modeId} options={modeOptions}
         hint={selectedMode?.description} disabled={pending || !modes.length}

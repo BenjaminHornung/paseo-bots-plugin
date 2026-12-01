@@ -86,6 +86,10 @@ export function assistantErrorKey(code: string) {
     case "PRIMARY_ASSISTANT": return "updateAssistantHost";
     case "ASSISTANT_BUSY": return "assistantBusy";
     case "BOT_AGENT_UNAVAILABLE": return "botAgentUnavailable";
+    case "BOT_MODEL_UNAVAILABLE": return "botModelUnavailable";
+    case "BOT_THINKING_UNAVAILABLE": return "botThinkingUnavailable";
+    case "BOT_MODE_UNAVAILABLE": return "botModeUnavailable";
+    case "BOT_OPTIONS_UNAVAILABLE": return "botOptionsUnavailable";
     case "SKILL_USER_OWNED": return "userSkill";
     case "MEMORY_CONFLICT": return "stale";
     case "MEMORY_ID_REQUIRED": return "stale";
@@ -143,7 +147,7 @@ export function useAssistantData(live = false) {
       }
       return result;
     } catch (failure) {
-      if (!live && failure instanceof Error && failure.message === "MEMORY_CONFLICT" && "id" in input) {
+      if (!live && failure instanceof Error && failure.message === "MEMORY_CONFLICT" && input.op === "memory") {
         await refresh(cache, { id: input.id, area: "details" });
       }
       setError(label(failure));

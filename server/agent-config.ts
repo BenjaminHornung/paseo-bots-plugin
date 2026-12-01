@@ -1,4 +1,5 @@
 import type { PaseoAgent, PaseoAgentConfig, PaseoProviderActions } from "@getpaseo/client";
+import type { BotAgentConfig, TaskAgent } from "../shared/bots";
 
 export type PreferredAgentConfig = {
   provider: string;
@@ -72,4 +73,79 @@ export async function selectAgentConfig(
     }
   }
   throw new Error("BOT_AGENT_UNAVAILABLE");
+}
+
+type BotCatalog = ProviderCatalog & Pick<PaseoProviderActions, "listControls">;
+
+async function validateModel(
+  providers: Pick<ProviderCatalog, "listModels">, cwd: string, candidate: TaskAgent, required: boolean,
+) {
+  const { models, error } = await providers.listModels(candidate.provider, { cwd });
+  const selectable = models?.filter((item) => item.isSelectable !== false) ?? [];
+  const model = candidate.model
+    ? selectable.find((item) => item.id === candidate.model || item.aliases?.includes(candidate.model!))
+    : selectable.find((item) => item.isDefault) ?? selectable[0];
+  if (error || (!model && (required || candidate.model))) throw new Error("BOT_MODEL_UNAVAILABLE");
+  if (candidate.thinkingOptionId && !model?.thinkingOptions?.some((item) => item.id === candidate.thinkingOptionId)) {
+    throw new Error("BOT_THINKING_UNAVAILABLE");
+  }
+  return model;
+}
+
+export async function validateTaskAgent(providers: ProviderCatalog, candidate: TaskAgent, cwd: string) {
+  if (!candidate.model && !candidate.thinkingOptionId) return;
+  await validateModel(providers, cwd, candidate, false).catch(() => { throw new Error("TASK_AGENT_UNAVAILABLE"); });
+}
+
+export async function resolveBotConfig(providers: BotCatalog, cwd: string, saved: BotAgentConfig) {
+  const catalog = await providers.listAvailable();
+  if (catalog.error || !catalog.providers.some((item) => item.available && item.provider === saved.provider)) {
+    throw new Error("BOT_AGENT_UNAVAILABLE");
+  }
+  const model = await validateModel(providers, cwd, saved, true);
+  const { modeId, thinkingOptionId, options } = saved;
+  if (modeId) {
+    const result = await providers.listModes?.(saved.provider, { cwd });
+    if (!result || result.error || !result.modes?.some((mode) => mode.id === modeId)) {
+      throw new Error("BOT_MODE_UNAVAILABLE");
+    }
+  }
+  const config: PaseoAgentConfig = { provider: `${saved.provider}/${model!.id}` };
+  if (modeId) config.modeId = modeId;
+  if (thinkingOptionId) config.thinkingOptionId = thinkingOptionId;
+  if (options && Object.keys(options).length) {
+    const result = await providers.listControls({ provider: config.provider, cwd, modeId, thinkingOptionId, providerOptions: options });
+    if (result.error || Object.entries(options).some(([key, value]) => !result.controls?.some((control) =>
+      control.key === key && (control.type === "toggle" ? typeof value === "boolean" :
+        control.choices.some((choice) => choice.value === value))))) {
+      throw new Error("BOT_OPTIONS_UNAVAILABLE");
+    }
+    config.options = options;
+  }
+  return config;
+}
+
+export async function listAgentOptions(providers: PaseoProviderActions, cwd: string, draft?: BotAgentConfig) {
+  if (!draft) {
+    const result = await providers.listAvailable();
+    if (result.error) throw new Error("BOT_AGENT_UNAVAILABLE");
+    return { providers: result.providers.filter((item) => item.available).map((item) => item.provider) };
+  }
+  const { provider, model, modeId, thinkingOptionId, options } = draft;
+  const [models, modes] = await Promise.all([
+    providers.listModels(provider, { cwd }), providers.listModes(provider, { cwd }),
+  ]);
+  if (models.error || modes.error) throw new Error("BOT_AGENT_UNAVAILABLE");
+  const selectable = models.models?.filter((item) => item.isSelectable !== false) ?? [];
+  const selected = model || (selectable.find((item) => item.isDefault) ?? selectable[0])?.id;
+  if (!selected) return { models: selectable, modes: modes.modes ?? [], controls: [] };
+  const controls = await providers.listControls({
+    provider: `${provider}/${selected}`, cwd, modeId, thinkingOptionId, providerOptions: options,
+  }).catch(() => null);
+  const publicOptions = Object.fromEntries((controls?.controls ?? []).flatMap(({ key }) => {
+    const value = controls?.options?.[key];
+    return typeof value === "boolean" || typeof value === "string" ? [[key, value]] : [];
+  }));
+  return { models: selectable, modes: modes.modes ?? [],
+    ...(controls && !controls.error && { controls: controls.controls ?? [], options: publicOptions }) };
 }

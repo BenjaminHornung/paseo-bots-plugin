@@ -17,8 +17,9 @@ export type ReviewInput = { replace?: string } & (
   | { kind: "skill.manage" | "task.change"; target: string; prepare(): Promise<ManagedReview> }
 );
 
-function profileOf({ name, role, portrait, color }: Profile): Profile {
-  return { name, role, portrait, color };
+function profileOf({ name, role, portrait, color, delegationNote, agentConfig }: Profile): Profile {
+  return { name, role, portrait, color,
+    ...(delegationNote !== undefined && { delegationNote }), ...(agentConfig !== undefined && { agentConfig }) };
 }
 
 export function reviewName(draft: ReviewDraft) {
@@ -77,6 +78,10 @@ export function createReviews(store: ReturnType<typeof createStore>, root: strin
   }
 
   return {
+    target: (botId: string, agentId: string, id: string) => {
+      const { input } = get(botId, agentId, id);
+      return input.kind === "bot.edit" ? input.targetId : undefined;
+    },
     list: (botId: string, agentId: string) => Array.from(pending.values())
       .filter((entry) => entry.botId === botId && entry.agentId === agentId)
       .map(({ draft }) => draft),

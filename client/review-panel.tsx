@@ -3,6 +3,7 @@ import { Text, View, type ViewStyle } from "react-native";
 import { useTranslation } from "@getpaseo/plugin/client";
 import { ScrollView } from "@getpaseo/plugin/client/ui";
 import type { Profile, ReviewDraft, SkillManagementReview, TaskChangeReview } from "../shared/bots";
+import { agentConfigSummary } from "./bot-agent-settings";
 import { isUnattendedMode } from "../shared/task-permissions";
 import { ReviewTextDiff } from "./review-text-diff";
 import { messages } from "./strings";
@@ -61,6 +62,15 @@ function Comparison({ theme, t, before, after }: { theme: Theme; t: TextFor; bef
   </View>;
 }
 
+function ProfileAgentConfig({ theme, t, config }: { theme: Theme; t: TextFor; config: Profile["agentConfig"] }) {
+  return <>
+    <ModalText theme={theme}>{agentConfigSummary(config, t("hostDefault"))}</ModalText>
+    {Object.entries(config?.options ?? {}).map(([key, value]) => <ModalText key={key} theme={theme}>
+      {key} · {typeof value === "boolean" ? t(value ? "enabled" : "disabled") : value}
+    </ModalText>)}
+  </>;
+}
+
 function BotChanges({ draft, theme, t }: { draft: Extract<ReviewDraft, { kind: "bot.edit" }>; theme: Theme; t: TextFor }) {
   const { before, after } = draft;
   const portraitChanged = before.portrait !== after.portrait || before.color !== after.color;
@@ -73,6 +83,14 @@ function BotChanges({ draft, theme, t }: { draft: Extract<ReviewDraft, { kind: "
       after={<View style={row}><Portrait bot={after} size={30} /><ModalText theme={theme}>{after.color.toUpperCase()}</ModalText></View>} /></Field>}
     {before.role !== after.role && <Field theme={theme} label={t("instructions")}><Comparison {...{ theme, t }}
       before={<ModalText theme={theme}>{before.role || "—"}</ModalText>} after={<ModalText theme={theme}>{after.role || "—"}</ModalText>} /></Field>}
+    {(before.delegationNote ?? "") !== (after.delegationNote ?? "") && <Field theme={theme} label={t("delegationNote")}>
+      <Comparison {...{ theme, t }} before={<ModalText theme={theme}>{before.delegationNote || "—"}</ModalText>}
+        after={<ModalText theme={theme}>{after.delegationNote || "—"}</ModalText>} />
+    </Field>}
+    {JSON.stringify(before.agentConfig ?? null) !== JSON.stringify(after.agentConfig ?? null) && <Field theme={theme} label={t("botAdvanced")}>
+      <Comparison {...{ theme, t }} before={<ProfileAgentConfig {...{ theme, t }} config={before.agentConfig} />}
+        after={<ProfileAgentConfig {...{ theme, t }} config={after.agentConfig} />} />
+    </Field>}
   </>;
 }
 
@@ -163,6 +181,12 @@ export function ReviewPanel({ draft, theme, t, error, changed, loading, pending,
         <ProfileIdentity theme={theme} profile={draft.after} showColor />
         {draft.after.role && <Field theme={theme} label={t("instructions")}>
           <ModalText theme={theme}>{draft.after.role}</ModalText>
+        </Field>}
+        {draft.after.delegationNote && <Field theme={theme} label={t("delegationNote")}>
+          <ModalText theme={theme}>{draft.after.delegationNote}</ModalText>
+        </Field>}
+        {draft.after.agentConfig && <Field theme={theme} label={t("botAdvanced")}>
+          <ProfileAgentConfig {...{ theme, t }} config={draft.after.agentConfig} />
         </Field>}
       </>}
       {draft?.kind === "bot.edit" && <BotChanges {...{ draft, theme, t }} />}

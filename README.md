@@ -2,34 +2,49 @@
 
 # Paseo Bots
 
-Personal bots in the default Paseo sidebar, with native chat, independent memory, private Skills, and recurring tasks.
+Add personal bots to the default Paseo sidebar. Each bot has a native Agent chat, its own role and memory, private Skills, and recurring tasks. Bots on the same host can delegate work to one another.
+
+![Paseo desktop showing the Bot sidebar and a delegated result in the originating chat](assets/screenshots/sidebar-and-chat.png)
 
 ## Features
 
-- Select any bot to resume its current Paseo Agent chat. Bot sessions stay out of the default Workspaces list.
-- Start with Ally, the built-in bot. Rename it, give it a role, and choose an avatar and color. Create more bots from the sidebar or ask a bot to create one for you.
-- Ask a bot to remember or forget something. Review and edit its long-term memory in settings.
-- Save reusable workflows as private Skills. Create them in chat, edit them in settings, or import them from public GitHub repositories, skills.sh, or an absolute folder path on the Paseo host.
-- When a bot proposes creating or editing a Bot profile or a private Skill, review the draft above the chat composer and confirm to save. Skill edits show the changed lines. Choose Later to resume from View draft.
-- Ask a bot to run a task on a schedule. Choose the Agent, model, permissions, and recurrence in Bot settings. New Paseo Heartbeats run an independent Agent and post results back to the bot's chat. The host must be online when the task runs.
-- On desktop, hover over a bot or focus its settings button to edit it. On phones and narrow layouts, the settings button is always visible. The interface follows the current Paseo theme and supports English and Simplified Chinese.
+- **Sidebar and native chat.** Select a bot to open or resume its Paseo chat. Bot sessions are grouped in the Bot section of the sidebar, where you can see running, waiting, and unread states.
+- **Profiles and hosts.** Start with Ally or create additional bots from the sidebar or in chat. Set a name, avatar, color, role instructions, and an optional delegation note. Manage bots on connected hosts where Paseo Bots is installed. Each host owns its bot data.
+- **Advanced configuration.** In a bot's Profile tab, choose a provider, model, thinking level, permission mode, and any options the provider supports on that host. New bot chats and delegated sessions use the bot's saved configuration.
+- **Task delegation.** Start a message with `@Bot Name` followed by a task, or ask a bot to find a specialist. A bot's delegation note helps other bots decide when to choose it. You can also mention bots whose notes are blank. Each task runs in a separate native subagent session on the same host and returns its first result to the chat that started it. Open the Subagents panel to inspect the task, or ask the originating bot for its status.
+- **Long-term memory.** Ask a bot to remember, update, or forget information. Search and filter memories, edit their details, pin important items, and archive or restore entries in settings. Memory can be disabled per bot, and automatic extraction can be disabled for the host.
+- **Private Skills.** Save reusable workflows in chat or edit them in settings. Enable, disable, restore, or delete Skills. Import from a public GitHub repository, skills.sh, or a folder on the bot's host.
+- **Schedules.** Create, edit, pause, resume, or run a recurring task from chat or settings. New Paseo Heartbeats run a separate Agent and post results back to the bot's chat. The editor starts with the bot's model settings. Each schedule saves its own settings and permission mode. The host needs to be online when it runs.
+- **Chat review.** Confirm proposed bot profile changes in the composer. Review Skill and schedule changes according to the host's approval settings. Skill edits show a text diff. Schedule creation and permission changes requested in chat always require confirmation.
+- **Appearance and language.** The sidebar and dialogs follow Paseo's theme and support English and Simplified Chinese. On desktop, hover over a bot or focus its settings button. On touch layouts the settings button stays visible.
 
-Try asking Ally:
+## Try it
 
-- “Create a research bot that checks primary sources.”
-- “Remember that I prefer short weekly reports.”
-- “Save this workflow as one of your Skills.”
-- “Every Monday at 09:00, summarize last week's work and send it here.”
+- “Create a research bot that checks release drafts for missing details.”
+- “@Research Assistant Review this release note and return a short checklist.”
+- “Remember that I prefer short handoffs with open questions at the end.”
+- “Save this review workflow as a private Skill.”
+- “Every Monday at 09:00, summarize the open launch decisions and send the result here.”
 
 ## Screenshots
 
-![Paseo sidebar and Launch Desk chat](assets/screenshots/sidebar-and-chat.png)
+### Delegation
 
-Launch Studio settings: [Profile](assets/screenshots/bot-profile.png), [Memory](assets/screenshots/bot-memory.png), [Skills](assets/screenshots/bot-skills.png), and [Schedules](assets/screenshots/bot-schedules.png).
+![A delegated Research Assistant task in Paseo's native Subagents panel](assets/screenshots/bot-delegation.png)
+
+### Bot settings
+
+![The expanded two-column advanced configuration in the Bot Profile tab](assets/screenshots/bot-advanced.png)
+
+[Profile](assets/screenshots/bot-profile.png) · [Memory](assets/screenshots/bot-memory.png) · [Skills](assets/screenshots/bot-skills.png) · [Schedules](assets/screenshots/bot-schedules.png)
+
+## Install
+
+Enable plugins on the Paseo host, then install **Paseo Bots** from the plugin catalog. Chat-based management and delegation require Paseo tools in the agent session. Enable **Inject Paseo tools into agents** under the host's **Tools & prompts** settings if needed.
 
 ## Local development
 
-Use Node.js 22 and a Paseo host running version 0.17.5 or later. From the repository root on that host:
+Use Node.js 22 and a Paseo host running version 0.17.5 or later. Run these commands from the repository root on that host.
 
 ```sh
 npm ci
@@ -38,8 +53,8 @@ npm test
 paseo plugin install "$PWD"
 ```
 
-Paseo Bots is the display name. The runtime ID remains `personal-assistants`, so reload an existing local installation with `paseo plugin reload personal-assistants`.
+The runtime ID is `personal-assistants`. Reload a local installation with `paseo plugin reload personal-assistants`.
 
 ## License
 
-Paseo Bots is licensed under the [MIT License](LICENSE). Keep the original copyright and license notices when redistributing the plugin or a modified version.
+[MIT](LICENSE)
