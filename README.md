@@ -39,3 +39,7 @@ paseo plugin install "$PWD"
 ```
 
 Paseo Bots is the display name. The runtime ID remains `personal-assistants`, so reload an existing local installation with `paseo plugin reload personal-assistants`.
+
+## License
+
+Paseo Bots is licensed under the [MIT License](LICENSE). Keep the original copyright and license notices when redistributing the plugin or a modified version.
