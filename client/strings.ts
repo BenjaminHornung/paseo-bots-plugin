@@ -3,7 +3,7 @@ import { defineTranslations } from "@getpaseo/plugin/client";
 export const messages = defineTranslations({ resources: {
   en: {
     assistants: "Bot", add: "New bot", settings: "Bot settings", host: "Host", offline: "Host offline",
-    expandBots: "Show all bots", collapseBots: "Show fewer bots", hostListFailed: "Could not load bots",
+    expandBots: "Show all bots", collapseBots: "Show fewer bots",
     hostRegistrationHint: "To create a bot there, switch to that host in Paseo or register it with the current daemon.",
     hostUnavailable: "This host is unavailable. Select another host or try again when it reconnects.",
     role: "Profile", memory: "Memory", skills: "Skills", tasks: "Schedules", name: "Name", instructions: "Role instructions",
@@ -107,7 +107,7 @@ export const messages = defineTranslations({ resources: {
   },
   "zh-CN": {
     assistants: "个人助手", add: "新建助手", settings: "助手设置", host: "主机", offline: "主机离线",
-    expandBots: "展开助手", collapseBots: "收起助手", hostListFailed: "无法加载助手",
+    expandBots: "展开助手", collapseBots: "收起助手",
     hostRegistrationHint: "要在该主机上创建助手，请先在 Paseo 切换到它，或将它登记到当前后台服务。",
     hostUnavailable: "此主机暂时不可用。请选择其他主机，或等它重新连接后重试。",
     reviewCreateBot: "确认创建 Bot", reviewEditBot: "确认更新 Bot",

@@ -108,9 +108,9 @@ test("registers the assistant list in the default sidebar", () => {
     ["addScreen", "open-chat"], ["addTimelineRenderer", "bot-schedule-result"], ["addTimelineRenderer", "bot-change-review"]]);
 });
 
-function renderSidebar(options = {}) {
+function renderSidebar(options = {}, client = cache) {
   const { AssistantSidebar } = loadModule(resolve(import.meta.dirname, "../client/sidebar"));
-  return renderToStaticMarkup(createElement(QueryClientProvider, { client: cache },
+  return renderToStaticMarkup(createElement(QueryClientProvider, { client },
     createElement(AssistantSidebar, {
       theme, layout: layouts, host: { id: "host", label: "Host" }, currentScreen: null, openScreen() {}, ...options,
     }),
@@ -119,6 +119,58 @@ function renderSidebar(options = {}) {
 
 test("renders the Bot grid inline inside the default sidebar item", () => {
   assert.match(renderSidebar(), /Ally/);
+});
+
+test("a sidebar without a snapshot keeps loading after the first list request fails", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } });
+  await assert.rejects(client.fetchQuery({ queryKey: ["assistants", "list"], queryFn: async () => {
+    throw new Error("connection closed");
+  } }), /connection closed/);
+  const markup = renderSidebar({}, client);
+  assert.match(markup, /aria-label="loading"/);
+  assert.doesNotMatch(markup, /failed|retry/);
+});
+
+test("a background host failure leaves cached assistants visible without a list error", () => {
+  const client = new QueryClient();
+  client.setQueryData(["assistants", "list"], {
+    bots: [{ ...fixture, offline: true }], failedHosts: [{ id: "host", label: "Host" }],
+  });
+  const markup = renderSidebar({}, client);
+  assert.match(markup, /Ally/);
+  assert.doesNotMatch(markup, /hostListFailed|retry|aria-label="loading"/);
+});
+
+test("a fresh sidebar cache restores the last successful list from local storage", () => {
+  const { connectAssistantHost } = loadModule(resolve(import.meta.dirname, "../client/data"));
+  const stored = new Map();
+  const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: (key) => stored.get(key) ?? null,
+    setItem: (key, value) => stored.set(key, value),
+  } });
+  const { cache: firstSession, disconnect } = connectAssistantHost({});
+  const key = ["assistants", "list"];
+  try {
+    firstSession.setQueryData(key, {
+      bots: [{ ...fixture, primary: true, agentId: null, role: "Private instructions", running: true }],
+      registeredHostIds: ["host"],
+    });
+    const markup = renderSidebar({}, new QueryClient());
+    assert.match(markup, /aria-label="Ally"/);
+    assert.doesNotMatch(markup, /aria-label="loading"|paseo-bot-status-running/);
+    assert.doesNotMatch([...stored.values()].join(), /Private instructions/);
+    assert.doesNotMatch(renderSidebar({ host: { id: "another-host", label: "Other" } }, new QueryClient()), /Ally/);
+
+    firstSession.setQueryData(key, { bots: [], registeredHostIds: ["host"] });
+    const empty = renderSidebar({}, new QueryClient());
+    assert.doesNotMatch(empty, /Ally|aria-label="loading"/);
+  } finally {
+    disconnect();
+    firstSession.removeQueries({ queryKey: key });
+    if (storage) Object.defineProperty(globalThis, "localStorage", storage);
+    else delete globalThis.localStorage;
+  }
 });
 
 test("uses the selected Bot's host alias when two hosts share a machine name and Bot ID", () => {

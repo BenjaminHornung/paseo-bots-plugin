@@ -6,6 +6,11 @@ import { assistantChanges, assistantRpc, type ChangeTarget } from "../shared/bot
 import { messages } from "./strings";
 
 const listKey = ["assistants", "list"];
+const listStorageKey = "personal-assistants:list:v1";
+const listSnapshot = assistantRpc.output.pick({ bots: true, registeredHostIds: true }).required();
+const storage = globalThis as typeof globalThis & {
+  localStorage?: { getItem(key: string): string | null; setItem(key: string, value: string): void };
+};
 type Invoke = (input: z.input<typeof assistantRpc.input>) => Promise<z.output<typeof assistantRpc.output>>;
 const runtimeKey = Symbol.for("personal-assistants.client.v1");
 const app = globalThis as typeof globalThis & { [runtimeKey]?: {
@@ -14,7 +19,32 @@ const app = globalThis as typeof globalThis & { [runtimeKey]?: {
 } };
 // Paseo evaluates a separate bundle for each host in the same app. Share the list
 // and the host-bound RPC callbacks when Paseo switches sidebar contributions.
-const { sources, cache: sharedCache } = app[runtimeKey] ??= { sources: new Map<string, Invoke>(), cache: new QueryClient() };
+const { sources, cache: sharedCache } = app[runtimeKey] ??= { sources: new Map<string, Invoke>(), cache: createAssistantCache() };
+
+function createAssistantCache() {
+  const cache = new QueryClient();
+  cache.getQueryCache().subscribe((event) => {
+    if (event.type !== "updated" || event.action.type !== "success" ||
+      event.query.queryKey.length !== listKey.length || !listKey.every((key, index) => event.query.queryKey[index] === key)) return;
+    const list = cache.getQueryData<AssistantResult>(listKey);
+    if (!list?.bots || !list.registeredHostIds?.length) return;
+    const bots = list.bots.map(({ id, name, portrait, color, primary, agentId, hostId, hostLabel, offline }) =>
+      ({ id, name, portrait, color, primary, agentId, hostId, hostLabel, offline, role: "" }));
+    try {
+      storage.localStorage?.setItem(listStorageKey, JSON.stringify({ bots, registeredHostIds: list.registeredHostIds }));
+    } catch { /* The in-memory list still works when local storage is unavailable. */ }
+  });
+  return cache;
+}
+
+function readAssistantSnapshot(hostId: string) {
+  try {
+    const raw = storage.localStorage?.getItem(listStorageKey);
+    if (!raw) return;
+    const snapshot = listSnapshot.safeParse(JSON.parse(raw));
+    if (snapshot.success && snapshot.data.registeredHostIds.includes(hostId)) return snapshot.data;
+  } catch { /* A missing or invalid snapshot is a cold start. */ }
+}
 
 export function connectAssistantHost(client: PluginClientContext) {
   let hostId: string | undefined;
@@ -164,9 +194,15 @@ export async function fetchAssistantList(calls: ReadonlyMap<string, Invoke>, hos
 
 export function useAssistantList(data: AssistantData, hostId: string, hosts: readonly PluginHostSummary[]) {
   const cache = useQueryClient();
-  return useQuery({ queryKey: listKey, queryFn: () => {
-    const calls = new Map([...sources].filter(([id]) => hosts.some((host) => host.serverId === id && host.status === "online")));
-    if (!calls.has(hostId)) calls.set(hostId, data.call);
-    return fetchAssistantList(calls, hosts, cache.getQueryData(listKey));
-  }, retry: false, refetchInterval: 15_000 });
+  return useQuery({
+    queryKey: listKey,
+    initialData: () => readAssistantSnapshot(hostId),
+    queryFn: () => {
+      const calls = new Map([...sources].filter(([id]) => hosts.some((host) => host.serverId === id && host.status === "online")));
+      if (!calls.has(hostId)) calls.set(hostId, data.call);
+      return fetchAssistantList(calls, hosts, cache.getQueryData(listKey));
+    },
+    retry: 3,
+    refetchInterval: 15_000,
+  });
 }

@@ -1,14 +1,63 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useAgent, useComposers, useHosts, type AgentRef, type PluginComposer, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { Icon, Modal } from "@getpaseo/plugin/client/ui";
-import { ActivityIndicator, Animated, Easing, Platform, Pressable, Text, View } from "react-native";
+import { AccessibilityInfo, ActivityIndicator, Animated, Easing, Platform, Pressable, Text, View } from "react-native";
 import { BOT_HOST_METADATA_KEY, BOT_METADATA_KEY, type Bot, type ReviewScope } from "../shared/bots";
 import { useAssistantChanges, useAssistantData, useAssistantList, type AssistantData } from "./data";
 import { AssistantSettings } from "./settings";
-import { Button, Muted, Portrait, Status, row, wrapRow, useUiMetrics, type Theme } from "./ui";
+import { Button, Muted, Portrait, Status, row, useUiMetrics, type Theme } from "./ui";
 
 const BOT_COLUMN_GAP = 6;
 const MIN_BOT_TILE_WIDTH = 80;
+
+type BotTile = { key: string; bot: Bot; entering: boolean; leaving: boolean };
+
+function useBotTiles(bots: Bot[] | undefined, hostId: string, expanded: boolean) {
+  const visibleTiles = () => (expanded ? bots : bots?.slice(0, 7))?.map((bot) => ({
+    key: `${bot.hostId ?? hostId}:${bot.id}`, bot, entering: false, leaving: false,
+  })) ?? [];
+  const [state, setState] = useState(() => ({ bots, expanded, tiles: visibleTiles() }));
+  if (bots !== state.bots || expanded !== state.expanded) {
+    const tiles = visibleTiles();
+    if (state.bots && bots && expanded === state.expanded) {
+      const nextKeys = new Set(tiles.map(({ key }) => key));
+      const previousKeys = new Set(state.tiles.map(({ key }) => key));
+      for (const tile of tiles) tile.entering = !previousKeys.has(tile.key);
+      state.tiles.forEach((tile, index) => {
+        if (!nextKeys.has(tile.key)) tiles.splice(index, 0, { ...tile, leaving: true });
+      });
+    }
+    setState({ bots, expanded, tiles });
+  }
+  const removeTile = useCallback((key: string) => {
+    setState((previous) => ({ ...previous, tiles: previous.tiles.filter((tile) => tile.key !== key || !tile.leaving) }));
+  }, []);
+  return { tiles: state.tiles, removeTile };
+}
+
+function AnimatedBotTile({ tile, width, reduceMotion, onExited, children }: {
+  tile: BotTile; width: number | "100%"; reduceMotion: boolean; onExited(key: string): void; children: ReactNode;
+}) {
+  const { key, entering, leaving } = tile;
+  const [progress] = useState(() => new Animated.Value(entering && !reduceMotion ? 0 : 1));
+  useEffect(() => {
+    const toValue = leaving ? 0 : 1;
+    if (reduceMotion) {
+      progress.setValue(toValue);
+      if (leaving) onExited(key);
+      return;
+    }
+    const transition = Animated.timing(progress, { toValue, duration: 160, easing: Easing.out(Easing.quad),
+      useNativeDriver: Platform.OS !== "web", isInteraction: false });
+    transition.start(({ finished }) => { if (finished && leaving) onExited(key); });
+    return () => transition.stop();
+  }, [progress, leaving, key, onExited, reduceMotion]);
+  return <Animated.View pointerEvents={leaving ? "none" : "auto"} accessibilityElementsHidden={leaving}
+    importantForAccessibility={leaving ? "no-hide-descendants" : "auto"} aria-hidden={leaving}
+    style={{ width, opacity: progress, transform: [{ scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) }] }}>
+    {children}
+  </Animated.View>;
+}
 
 function SidebarAction({ theme, label, icon, onPress, visible = true }: {
   theme: Theme; label: string; icon: string; onPress(): void; visible?: boolean;
@@ -84,15 +133,16 @@ function BotPortrait({ bot, hostId, theme, t, backdrop, pendingReview }: {
   </View>;
 }
 
-function NavigationTile({ theme, label, active, width, icon, onPress, settingsLabel, onSettings, touchLayout, disabled, accessibilityLabel }: {
-  theme: Theme; label: string; active: boolean; width: number | "100%"; icon(backdrop: string): ReactNode; onPress(): void;
-  settingsLabel: string; onSettings(): void; touchLayout: boolean; disabled?: boolean; accessibilityLabel?: string;
+function NavigationTile({ theme, label, active, icon, onPress, settingsLabel, onSettings, touchLayout, unavailable, leaving, accessibilityLabel }: {
+  theme: Theme; label: string; active: boolean; icon(backdrop: string): ReactNode; onPress(): void;
+  settingsLabel: string; onSettings(): void; touchLayout: boolean; unavailable: boolean; leaving: boolean; accessibilityLabel?: string;
 }) {
   const [hovered, setHovered] = useState(false);
   const { fontFamily, fontSize, target } = useUiMetrics();
   const backgroundColor = active || hovered ? theme.colors.surface1 : "transparent";
+  const disabled = unavailable || leaving;
   return <View onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}
-    style={{ width, borderRadius: 8, backgroundColor, opacity: disabled ? 0.45 : 1 }}>
+    style={{ borderRadius: 8, backgroundColor, opacity: unavailable ? 0.45 : 1 }}>
     <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? label} aria-selected={active}
       disabled={disabled} onPress={onPress} style={({ pressed }) => ({
         minHeight: Math.max(target, 50), borderRadius: 8, borderWidth: 1,
@@ -138,6 +188,14 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
   const [settings, setSettings] = useState<{ id?: string; hostId?: string; title: string } | null>(null);
   const [gridWidth, setGridWidth] = useState(0);
   const [expanded, setExpanded] = useState(false);
+  const browser = globalThis as { matchMedia?: (query: string) => { matches: boolean } };
+  const [reduceMotion, setReduceMotion] = useState(() => browser.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false);
+  useEffect(() => {
+    let mounted = true;
+    const subscription = AccessibilityInfo.addEventListener("reduceMotionChanged", setReduceMotion);
+    void AccessibilityInfo.isReduceMotionEnabled().then((enabled) => { if (mounted) setReduceMotion(enabled); });
+    return () => { mounted = false; subscription.remove(); };
+  }, []);
   const botList = useAssistantList(data, host.id, hosts);
   const hostStatuses = JSON.stringify(hosts.map(({ serverId, status }) => [serverId, status]));
   const lastHostStatuses = useRef(hostStatuses);
@@ -148,12 +206,11 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
     void refetch();
   }, [hostStatuses, refetch]);
   const bots = botList.data?.bots ?? [];
+  const { tiles, removeTile } = useBotTiles(botList.data?.bots, host.id, expanded);
   const reachable = new Set(botList.data?.reachableHostIds ?? [host.id]);
   const registered = new Set(botList.data?.registeredHostIds ?? [host.id]);
-  const failedHosts = botList.data?.failedHosts ?? [];
   const settingsBot = settings?.id ? bots.find((bot) => bot.id === settings.id && bot.hostId === settings.hostId) : undefined;
   const settingsHostLabel = settingsBot && (hosts.find(({ serverId }) => serverId === settingsBot.hostId)?.label || settingsBot.hostLabel);
-  const browser = globalThis as { matchMedia?: (query: string) => { matches: boolean } };
   const touchLayout = layout.platform !== "web" || browser.matchMedia?.("(hover: none) and (pointer: coarse)").matches === true;
   const columns = Math.max(1, Math.floor((gridWidth + BOT_COLUMN_GAP) / (MIN_BOT_TILE_WIDTH + BOT_COLUMN_GAP)));
   const tileWidth = gridWidth ? Math.floor((gridWidth - (columns - 1) * BOT_COLUMN_GAP) / columns) : "100%";
@@ -182,29 +239,23 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
         <Text style={{ flex: 1, color: theme.colors.foregroundMuted, fontFamily, fontSize: Math.round(fontSize * 12 / 14), fontWeight: "400" }}>{t("assistants")}</Text>
         <SidebarAction {...{ theme }} label={t("add")} icon="Plus" onPress={() => setSettings({ title: t("add") })} />
       </View>
-      {(botList.isError || data.error) && <View style={{ paddingHorizontal: 16, gap: 8, paddingBottom: 8, alignItems: "flex-start" }}>
-        <Status {...{ theme }} text={botList.isError ? data.label(botList.error) : data.error} />
-        {botList.isError && <Button {...{ theme }} quiet label={t("retry")} onPress={() => void botList.refetch()} />}
+      {data.error && <View style={{ paddingHorizontal: 16, paddingBottom: 8 }}>
+        <Status {...{ theme }} text={data.error} />
       </View>}
-      {failedHosts.map((failure) => <View key={failure.id} style={{ ...wrapRow, paddingHorizontal: 16, paddingBottom: 8 }}>
-        <Status theme={theme} text={`${hosts.find(({ serverId }) => serverId === failure.id)?.label || failure.label} · ${t("hostListFailed")}`} />
-        <Button theme={theme} quiet label={t("retry")} disabled={botList.isFetching} onPress={() => void refetch()} />
-      </View>)}
-      {botList.isPending && <View accessibilityRole="progressbar" accessibilityLabel={t("loading")}
+      {!botList.data && <View accessibilityRole="progressbar" accessibilityLabel={t("loading")}
         style={{ ...row, paddingHorizontal: 16, minHeight: target }}>
         <ActivityIndicator size={14} color={theme.colors.foregroundMuted} />
         <Muted theme={theme}>{t("loading")}</Muted>
       </View>}
       <View testID="paseo-bots-grid" onLayout={({ nativeEvent }) => setGridWidth(nativeEvent.layout.width)}
         style={{ marginHorizontal: 8, flexDirection: "row", flexWrap: "wrap", columnGap: BOT_COLUMN_GAP, rowGap: 4 }}>
-        {(expanded ? bots : bots.slice(0, 7)).map((bot) => {
+        {tiles.map((tile) => {
+          const { bot } = tile;
           const appHost = hosts.find(({ serverId }) => serverId === bot.hostId);
-          const failed = failedHosts.some(({ id }) => id === bot.hostId);
           const unavailable = bot.offline || (appHost && appHost.status !== "online");
-          return (
-          <NavigationTile key={`${bot.hostId ?? host.id}:${bot.id}`} {...{ theme }} label={bot.name} width={tileWidth}
-            disabled={Boolean(unavailable)}
-            accessibilityLabel={unavailable ? bot.name + " · " + t(failed ? "hostListFailed" : "offline") : undefined}
+          return <AnimatedBotTile key={tile.key} {...{ tile, reduceMotion }} width={tileWidth} onExited={removeTile}>
+          <NavigationTile {...{ theme }} label={bot.name} leaving={tile.leaving} unavailable={Boolean(unavailable)}
+            accessibilityLabel={unavailable ? bot.name + " · " + t("offline") : undefined}
             icon={(backdrop) => <BotPortrait {...{ bot, theme, t, backdrop }} hostId={bot.hostId ?? host.id}
               pendingReview={(bot.hostId ?? host.id) === host.id && pendingReviewBots.has(bot.id)} />}
             active={bot === activeBot}
@@ -222,7 +273,7 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
             settingsLabel={bot.name + " · " + t("settings")}
             onSettings={() => setSettings({ id: bot.id, hostId: bot.hostId, title: t("settings") })}
             touchLayout={touchLayout} />
-          );
+          </AnimatedBotTile>;
         })}
       </View>
       {bots.length > 7 && <View style={{ marginHorizontal: 8, alignItems: "flex-start" }}>
