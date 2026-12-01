@@ -95,7 +95,10 @@ function loadModule(path) {
 test("registers the assistant list in the default sidebar", () => {
   const contribute = loadModule(resolve(import.meta.dirname, "../index.client")).default;
   const registered = [];
-  const client = new Proxy({ subscribe: () => Object.assign(() => {}, { ready: Promise.resolve() }) }, {
+  const client = new Proxy({
+    paseo: { hosts: { list: async () => ({ self: { serverId: "registration-test" }, hosts: [] }) } },
+    subscribe: () => Object.assign(() => {}, { ready: Promise.resolve() }),
+  }, {
     get: (target, name) => target[name] ?? ((contribution) => {
       registered.push([name, contribution.id ?? contribution.kind]);
     }),
@@ -184,7 +187,7 @@ test("a Bot row requests native chat navigation by agent reference", async () =>
   renderSidebar({ openScreen: (request) => events.push(request) });
   pressHandlers.get("Ally")();
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(requests.slice(previousRequests), [{ op: "open", id: fixture.id, hostId: "host" }, { op: "list" }]);
+  assert.deepEqual(requests.slice(previousRequests), [{ op: "open", id: fixture.id, hostId: "host" }, { op: "list", knownHostIds: ["host"] }]);
   assert.deepEqual(events, [{ screenId: "open-chat", params: { agentId: "agent", serverId: "host" } }]);
 });
 
@@ -313,4 +316,25 @@ test("a task event refreshes only the tasks of the changed bot", () => {
     for (const key of [tasks, otherTasks, details]) cache.removeQueries({ queryKey: key });
     cache.setQueryData(list, { bots: [fixture] });
   }
+});
+
+test("combines host snapshots consistently when the contribution switches hosts", async () => {
+  const { fetchAssistantList } = loadModule(resolve(import.meta.dirname, "../client/data"));
+  const home = { ...fixture, name: "Home Ally", hostId: "home" };
+  const office = { bots: [fixture, home], reachableHostIds: ["host", "home"], registeredHostIds: ["host", "home"] };
+  const homeOnly = { bots: [home], reachableHostIds: ["home"], registeredHostIds: ["home"] };
+  const configuredHosts = [...hostSummaries, { serverId: "home", label: "Home", status: "online" }];
+  const calls = new Map([["host", async () => office], ["home", async () => homeOnly]]);
+  const officeResult = await fetchAssistantList(calls, configuredHosts);
+  const homeResult = await fetchAssistantList(new Map([...calls].reverse()), configuredHosts, officeResult);
+  assert.deepEqual(homeResult, officeResult);
+  assert.deepEqual(homeResult.bots.map(({ name }) => name), ["Ally", "Home Ally"]);
+
+  // The owner's empty list is authoritative even if a peer still has its cached row.
+  calls.set("home", async () => ({ ...homeOnly, bots: [] }));
+  assert.deepEqual((await fetchAssistantList(calls, configuredHosts, homeResult)).bots.map(({ name }) => name), ["Ally"]);
+
+  calls.set("host", async () => { throw new Error("connection closed"); });
+  const partial = await fetchAssistantList(calls, configuredHosts, officeResult);
+  assert.deepEqual(partial.bots.map(({ name, offline }) => [name, offline]), [["Ally", true]]);
 });

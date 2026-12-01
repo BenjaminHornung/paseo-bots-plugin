@@ -1,7 +1,8 @@
 import { useEffect } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { useTranslation, type PluginTimelineItemProps, type PluginClientContext, type PluginScreenProps, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { AssistantSidebar } from "./client/sidebar";
+import { connectAssistantHost } from "./client/data";
 import { messages } from "./client/strings";
 import { ModalText, UiMetrics } from "./client/ui";
 import { installReviews } from "./client/reviews";
@@ -30,12 +31,12 @@ function OpenChat({ navigation, params }: PluginScreenProps) {
 }
 
 export default function contribute(client: PluginClientContext) {
-  const queryClient = new QueryClient();
+  const { cache, disconnect } = connectAssistantHost(client);
   const reviews = installReviews(client);
   function Sidebar(props: PluginSidebarItemProps) {
     const compact = props.layout.compact || props.layout.platform !== "web";
     const reviewScopes = reviews.useScopes() ?? undefined;
-    return <QueryClientProvider client={queryClient}>
+    return <QueryClientProvider client={cache}>
       <UiMetrics compact={compact}><AssistantSidebar key={props.host.id} {...props} reviewScopes={reviewScopes} /></UiMetrics>
     </QueryClientProvider>;
   }
@@ -51,5 +52,5 @@ export default function contribute(client: PluginClientContext) {
   const removeReview = client.addTimelineRenderer({
     kind: REVIEW_KIND, version: 1, schema: reviewRow, Component: reviews.Timeline,
   });
-  return () => { reviews.dispose(); removeReview(); removeSidebar(); removeSettings(); removeNavigation(); removeResult(); queryClient.clear(); };
+  return () => { reviews.dispose(); removeReview(); removeSidebar(); removeSettings(); removeNavigation(); removeResult(); disconnect(); };
 }

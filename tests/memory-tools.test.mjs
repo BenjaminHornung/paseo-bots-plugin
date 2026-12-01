@@ -45,6 +45,9 @@ test("scheduled runs receive read-only bot_mem_* tools while interactive bots re
   }));
 
   const rpc = handlers.get("assistants");
+  const { createStore } = await import("../server/store.ts");
+  const assistantStore = createStore(join(home, "plugin-data", "personal-assistants"));
+  await assistantStore.list();
   const saved = await rpc({
     op: "memory",
     id: "primary",
@@ -78,8 +81,7 @@ test("scheduled runs receive read-only bot_mem_* tools while interactive bots re
 
   // Scheduled run gets 4 read-only memory tools + bot_read_skill, NOT write tools
   await rpc({ op: "get", id: "primary" }, { paseo: {} });
-  const { createStore } = await import("../server/store.ts");
-  await createStore(join(home, "plugin-data", "personal-assistants")).setSchedule("primary", "sched-1", true);
+  await assistantStore.setSchedule("primary", "sched-1", true);
 
   const scheduledReq = {
     agentId: "sched-agent-1",

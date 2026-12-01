@@ -1,11 +1,42 @@
-import { useRpc, useSubscription, useTranslation } from "@getpaseo/plugin/client";
-import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useRpc, useSubscription, useTranslation, type PluginClientContext, type PluginHostSummary } from "@getpaseo/plugin/client";
+import { QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
+import type { z } from "zod";
 import { assistantChanges, assistantRpc, type ChangeTarget } from "../shared/bots";
 import { messages } from "./strings";
 
+const listKey = ["assistants", "list"];
+type Invoke = (input: z.input<typeof assistantRpc.input>) => Promise<z.output<typeof assistantRpc.output>>;
+const runtimeKey = Symbol.for("personal-assistants.client.v1");
+const app = globalThis as typeof globalThis & { [runtimeKey]?: {
+  sources: Map<string, Invoke>;
+  cache: QueryClient;
+} };
+// Paseo evaluates a separate bundle for each host in the same app. Share the list
+// and the host-bound RPC callbacks when Paseo switches sidebar contributions.
+const { sources, cache: sharedCache } = app[runtimeKey] ??= { sources: new Map<string, Invoke>(), cache: new QueryClient() };
+
+export function connectAssistantHost(client: PluginClientContext) {
+  let hostId: string | undefined;
+  let disposed = false;
+  const invoke: Invoke = (input) => client.rpc(assistantRpc, input);
+  void client.paseo?.hosts.list().then(({ self }) => {
+    if (disposed) return;
+    hostId = self.serverId;
+    sources.set(hostId, invoke);
+    void refresh(sharedCache, "list");
+  }).catch(() => {});
+  return {
+    cache: sharedCache,
+    disconnect() {
+      disposed = true;
+      if (hostId && sources.get(hostId) === invoke) sources.delete(hostId);
+    },
+  };
+}
+
 function refresh(cache: QueryClient, target: ChangeTarget) {
-  const list = { queryKey: ["assistants", "list"] };
+  const list = { queryKey: listKey };
   if (target === "list") return cache.invalidateQueries(list);
   const area = target.area === "profile" ? "details" : target.area;
   const scope = ["assistants", target.id, area];
@@ -22,6 +53,7 @@ export function useAssistantChanges() {
 
 export function assistantErrorKey(code: string) {
   switch (code) {
+    case "PRIMARY_ASSISTANT": return "updateAssistantHost";
     case "ASSISTANT_BUSY": return "assistantBusy";
     case "BOT_AGENT_UNAVAILABLE": return "botAgentUnavailable";
     case "SKILL_USER_OWNED": return "userSkill";
@@ -48,7 +80,8 @@ export function useAssistantData(live = false) {
   const cache = useQueryClient();
   const [error, setError] = useState("");
   const call = useCallback(async (input: Parameters<typeof invoke>[0]) => {
-    const result = await invoke(input);
+    const owner = "hostId" in input && input.hostId ? sources.get(input.hostId) : undefined;
+    const result = await (owner ?? invoke)(input);
     if (result.error) throw new Error(result.error);
     return result;
   }, [invoke]);
@@ -60,17 +93,22 @@ export function useAssistantData(live = false) {
     setError("");
     try {
       const result = await mutation.mutateAsync(input);
-      if (!live) {
-        // The normal refresh comes from the server event. Keep local edits visible if it is disconnected.
+      if (input.op === "delete") {
+        await cache.cancelQueries({ queryKey: listKey });
+        cache.setQueryData<AssistantResult>(listKey, (previous) => previous && ({ ...previous,
+          bots: previous.bots?.filter((bot) => bot.id !== input.id || bot.hostId !== input.hostId),
+        }));
+        void refresh(cache, "list");
+      } else if (!live || ("hostId" in input && input.hostId && sources.has(input.hostId))) {
+        // A write can target a different host from the component's event subscription.
         switch (input.op) {
-          case "create":
-          case "delete": await refresh(cache, "list"); break;
-          case "update": await refresh(cache, { id: input.id, area: "profile" }); break;
-          case "memory": await refresh(cache, { id: input.id, area: "details" }); break;
+          case "create": await refresh(cache, "list"); break;
+          case "update": await refresh(cache, { id: input.id, hostId: input.hostId, area: "profile" }); break;
+          case "memory": await refresh(cache, { id: input.id, hostId: input.hostId, area: "details" }); break;
           case "skills":
-            if (input.change.action !== "preview") await refresh(cache, { id: input.id, area: "skills" });
+            if (input.change.action !== "preview") await refresh(cache, { id: input.id, hostId: input.hostId, area: "skills" });
             break;
-          case "tasks": await refresh(cache, { id: input.id, area: "tasks" }); break;
+          case "tasks": await refresh(cache, { id: input.id, hostId: input.hostId, area: "tasks" }); break;
         }
       }
       return result;
@@ -88,6 +126,47 @@ export function useAssistantData(live = false) {
 export type AssistantData = ReturnType<typeof useAssistantData>;
 export type AssistantResult = Awaited<ReturnType<AssistantData["call"]>>;
 
-export function useAssistantList(data: AssistantData) {
-  return useQuery({ queryKey: ["assistants", "list"], queryFn: () => data.call({ op: "list" }), retry: false, refetchInterval: 15_000 });
+export async function fetchAssistantList(calls: ReadonlyMap<string, Invoke>, hosts: readonly PluginHostSummary[], previous?: AssistantResult): Promise<AssistantResult> {
+  const knownHostIds = hosts.map(({ serverId }) => serverId).filter(Boolean);
+  const responses = await Promise.all([...calls].sort(([a], [b]) => a.localeCompare(b)).map(async ([hostId, invoke]) => {
+    try {
+      const result = await invoke({ op: "list", knownHostIds });
+      if (!result.bots) throw new Error(result.error ?? "OPERATION_FAILED");
+      return { hostId, result };
+    } catch (error) {
+      return { hostId, error };
+    }
+  }));
+  const success = responses.flatMap(({ hostId, result }) => result ? [{ hostId, result }] : []);
+  if (!success.length) throw responses[0]?.error ?? new Error("OPERATION_FAILED");
+  const registered = new Set(success.flatMap(({ hostId, result }) => result.registeredHostIds ?? [hostId]));
+  const hostIds = new Set([...knownHostIds, ...registered]);
+  const reachableHostIds: string[] = [];
+  const failedHosts: NonNullable<AssistantResult["failedHosts"]> = [];
+  const bots = [...hostIds].flatMap((id) => {
+    const isReachable = (response: (typeof success)[number]) =>
+      response.hostId === id || response.result.reachableHostIds?.includes(id);
+    const fresh = success.find(({ hostId }) => hostId === id) ?? success.find(isReachable);
+    const host = hosts.find(({ serverId }) => serverId === id);
+    if (fresh) {
+      reachableHostIds.push(id);
+      return (fresh.result.bots ?? []).filter((bot) => (bot.hostId ?? fresh.hostId) === id);
+    }
+    const failure = success.flatMap(({ result }) => result.failedHosts ?? []).find((item) => item.id === id);
+    if (failure || host?.status === "online") failedHosts.push({ id, label: host?.label ?? failure?.label ?? id });
+    const snapshot = previous?.bots?.filter((bot) => bot.hostId === id) ?? [];
+    const cached = snapshot.length || previous?.registeredHostIds?.includes(id) ? snapshot
+      : success.flatMap(({ result }) => result.bots?.filter((bot) => bot.hostId === id) ?? []);
+    return [...new Map(cached.map((bot) => [bot.id, { ...bot, offline: true, running: false, waiting: false }])).values()];
+  });
+  return { bots, reachableHostIds, registeredHostIds: [...registered], failedHosts };
+}
+
+export function useAssistantList(data: AssistantData, hostId: string, hosts: readonly PluginHostSummary[]) {
+  const cache = useQueryClient();
+  return useQuery({ queryKey: listKey, queryFn: () => {
+    const calls = new Map([...sources].filter(([id]) => hosts.some((host) => host.serverId === id && host.status === "online")));
+    if (!calls.has(hostId)) calls.set(hostId, data.call);
+    return fetchAssistantList(calls, hosts, cache.getQueryData(listKey));
+  }, retry: false, refetchInterval: 15_000 });
 }

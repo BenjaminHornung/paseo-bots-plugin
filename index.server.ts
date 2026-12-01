@@ -42,7 +42,7 @@ export default function contribute(server: PluginServerContext) {
   const withLocalDaemon = localDaemon(home);
   const root = join(home, "plugin-data", "personal-assistants");
   const dataPath = mkdir(root, { recursive: true, mode: 0o700 }).then(() => realpath(root));
-  const ready = dataPath.then(createStore);
+  const ready = dataPath.then((path) => createStore(path, false));
   const reportStore = dataPath.then(createScheduleReportStore);
   const hostCache = dataPath.then(createHostCache);
   const memoriesReady = Promise.all([dataPath, ready]).then(([path, store]) => createMemoryStore(path, store));
@@ -650,34 +650,48 @@ export default function contribute(server: PluginServerContext) {
     }));
   }
 
-  async function aggregatedBots(paseo: Paseo) {
+  async function aggregatedBots(paseo: Paseo, knownHostIds: string[] = []) {
     const directory = await paseo.hosts.list();
     const selfId = directory.self.serverId;
     const cache = await hostCache;
-    const local = { hostId: selfId, hostLabel: directory.self.label, bots: await listLocalBots(paseo) };
     const remote = await Promise.all(directory.hosts.map(async (host) => {
       const hostId = host.serverId;
       if (!hostId || hostId === selfId) return null;
       const hostLabel = host.label ?? hostId;
+      const peer = { hostId, hostLabel, enabled: host.enabled };
       if (host.status === "online") {
         try {
-          const result = await forwardToHost(hostId, { op: "list", local: true }) as { bots?: Bot[]; error?: string };
+          const result = await forwardToHost(hostId, { op: "list", local: true }) as { bots?: Bot[]; error?: string; initialized?: boolean };
           if (!result.bots) throw new Error(result.error ?? "Missing remote Bot list");
           await cache.put(hostId, result.bots).catch((error) => console.warn("Could not cache bots", hostId, error));
-          return { hostId, hostLabel, bots: result.bots, reachable: true, failed: false };
+          return { ...peer, bots: result.bots, reachable: true, failed: false, initialized: result.initialized };
         } catch (error) {
           console.warn("Could not list bots on host", hostId, error);
         }
       }
       const cached = await cache.get(hostId).catch((error) => console.warn("Could not read Bot cache", hostId, error));
       const bots = (cached?.bots ?? []).map((bot) => ({ ...bot, offline: true, running: false, waiting: false }));
-      return { hostId, hostLabel, bots, reachable: false, failed: host.status === "online" || host.status === "error" };
+      return { ...peer, bots, reachable: false, failed: host.status === "online" || host.status === "error", initialized: undefined };
     }));
     const entries = remote.filter((entry) => entry !== null);
+    const registeredHostIds = [selfId, ...entries.map(({ hostId }) => hostId)];
+    const store = await ready;
+    if (!await store.snapshot()) {
+      if (entries.some(({ bots }) => bots.length > 0)) {
+        await store.initialize(false);
+      } else if (knownHostIds.every((hostId) => registeredHostIds.includes(hostId)) &&
+        !directory.hosts.some((host) => host.enabled && !host.serverId) &&
+        entries.every((entry) => !entry.enabled ||
+          (entry.reachable && (entry.initialized !== false || selfId < entry.hostId)))) {
+        // Uninitialized peers use server ID order to select a seeding host when they see each other.
+        await store.initialize(true);
+      }
+    }
+    const local = { hostId: selfId, hostLabel: directory.self.label, bots: await listLocalBots(paseo) };
     return {
       bots: mergeHostBots([local, ...entries], selfId),
       reachableHostIds: [selfId, ...entries.filter(({ reachable }) => reachable).map(({ hostId }) => hostId)],
-      registeredHostIds: [selfId, ...entries.map(({ hostId }) => hostId)],
+      registeredHostIds,
       failedHosts: entries.filter(({ failed }) => failed).map(({ hostId, hostLabel }) => ({ id: hostId, label: hostLabel })),
     };
   }
@@ -710,7 +724,9 @@ export default function contribute(server: PluginServerContext) {
       try {
         const store = await ready;
         if (input.op === "list") {
-          return input.local ? { bots: await listLocalBots(paseo) } : await aggregatedBots(paseo);
+          if (!input.local) return await aggregatedBots(paseo, input.knownHostIds);
+          const snapshot = await store.snapshot();
+          return { bots: snapshot ? await listLocalBots(paseo) : [], initialized: snapshot !== null };
         }
         if (input.op === "create") {
           const bot = await store.create(input.profile);
@@ -739,10 +755,14 @@ export default function contribute(server: PluginServerContext) {
             const directory = join(await dataPath, "bots");
             if (agentIds.length) {
               await withLocalDaemon((client) => removeTasks(client, { agentIds, directory, scheduleIds: bot.scheduleIds }));
-              for (const id of agentIds) await paseo.agents.ref(id).archive();
+              for (const id of agentIds) {
+                const agent = paseo.agents.ref(id);
+                const snapshot = (await agent.refresh())?.agent;
+                if (snapshot && !snapshot.archivedAt) await agent.archive();
+              }
             }
-            await store.remove(bot.id);
             await clearReviewDrafts(agentIds);
+            await store.remove(bot.id);
             notify();
             return {};
           }

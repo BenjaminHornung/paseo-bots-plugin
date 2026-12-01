@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, realpath, rm, unlink } from "node:fs/promises";
+import { mkdtemp, realpath, rm, unlink, writeFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
@@ -86,6 +86,31 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
     },
   };
 
+  const rpc = handlers.get("assistants");
+  await t.test("defers the default Bot while an app-known host cannot be checked", async () => {
+    assert.deepEqual((await rpc({ op: "list", knownHostIds: ["self", "home"] }, { paseo })).bots, []);
+    assert.deepEqual(await rpc({ op: "list", local: true }, { paseo }), { bots: [], initialized: false });
+  });
+  await t.test("first load stays empty locally when a peer already has a custom Bot", async () => {
+    const cache = join(home, "plugin-data", "personal-assistants", "host-bots-cache.json");
+    await writeFile(cache, JSON.stringify({ home: { bots: [{ id: "d02a7fa1-59fa-4220-8026-fce8db520114", name: "Home research", primary: false }] } }));
+    const peerPaseo = { ...paseo, hosts: { list: async () => ({
+      self: { serverId: "self", label: "Self" }, hosts: [{ serverId: "home", label: "Home", status: "offline", enabled: true }],
+    }) } };
+    assert.deepEqual((await rpc({ op: "list", local: true }, { paseo: peerPaseo })).bots, []);
+    assert.deepEqual((await rpc({ op: "list" }, { paseo: peerPaseo })).bots.map(({ name }) => name), ["Home research"]);
+    assert.deepEqual((await rpc({ op: "list" }, { paseo })).bots, []);
+    await unlink(cache);
+    await unlink(join(home, "plugin-data", "personal-assistants", "assistants.json"));
+  });
+  await rpc({ op: "list" }, { paseo });
+  await t.test("deletes the built-in Bot with the standard RPC", async () => {
+    const deletionPaseo = { ...paseo, agents: { ...paseo.agents, list: async () => ({ entries: [] }) } };
+    assert.deepEqual(await rpc({ op: "delete", id: "primary" }, { paseo: deletionPaseo }), {});
+    assert.deepEqual((await rpc({ op: "list", local: true }, { paseo: deletionPaseo })).bots, []);
+    await unlink(join(home, "plugin-data", "personal-assistants", "assistants.json"));
+  });
+  await rpc({ op: "list" }, { paseo });
   assert.equal(typeof createBefore, "function", "agent.create.before hook must be registered");
   const createdNewTab = await createBefore({
     request: { config: { provider: "codex", cwd }, metadata: {}, workspaceId: "wks-1" },
@@ -95,14 +120,6 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
     request: { config: { provider: "codex", cwd, internal: true }, metadata: {}, workspaceId: "wks-1" },
   });
   assert.equal(createdInternal, undefined);
-
-  const rpc = handlers.get("assistants");
-  await t.test("deletes the built-in Bot with the standard RPC", async () => {
-    const deletionPaseo = { ...paseo, agents: { ...paseo.agents, list: async () => ({ entries: [] }) } };
-    assert.deepEqual(await rpc({ op: "delete", id: "primary" }, { paseo: deletionPaseo }), {});
-    assert.deepEqual((await rpc({ op: "list", local: true }, { paseo: deletionPaseo })).bots, []);
-    await unlink(join(home, "plugin-data", "personal-assistants", "assistants.json"));
-  });
   assert.ok((await rpc({ op: "open", id: "primary" }, { paseo })).agent.id);
   assert.deepEqual(createdWorkspaces, [{ kind: "directory", path: cwd, projectId: "project" }]);
   assert.ok(opened.tools.some(({ name }) => name === "bot_mem_ls"));

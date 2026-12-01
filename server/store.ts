@@ -26,7 +26,11 @@ export function newProfile(profile: Pick<Profile, "name"> & Partial<Profile>): P
   return { ...initial, portrait: "bean", ...profile };
 }
 
-export function createStore(root: string) {
+function defaultBots(): Assistant[] {
+  return [{ ...initial, memoryEnabled: true, id: "primary", primary: true, agentId: null, history: [] }];
+}
+
+export function createStore(root: string, seedOnRead = true) {
   const file = join(root, "assistants.json");
   const serialized = createSerialQueue();
   async function save(bots: Assistant[]) {
@@ -35,16 +39,21 @@ export function createStore(root: string) {
     await writeFile(draft, JSON.stringify(bots, null, 2), { mode: 0o600 });
     await rename(draft, file);
   }
-  async function read(): Promise<Assistant[]> {
+  async function readSaved(): Promise<Assistant[] | null> {
     try {
       const stored = JSON.parse(await readFile(file, "utf8")) as (Omit<Assistant, "portrait"> & { portrait: StoredPortrait })[];
       return stored.map((bot) => ({ ...bot, portrait: currentPortrait(bot.portrait), memoryEnabled: bot.memoryEnabled ?? true }));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      const bots = [{ ...initial, memoryEnabled: true, id: "primary", primary: true, agentId: null, history: [] }];
-      await save(bots);
-      return bots;
+      return null;
     }
+  }
+  async function read(): Promise<Assistant[]> {
+    const saved = await readSaved();
+    if (saved || !seedOnRead) return saved ?? [];
+    const bots = defaultBots();
+    await save(bots);
+    return bots;
   }
   function find(bots: Assistant[], id: string) {
     const bot = bots.find((item) => item.id === id);
@@ -60,6 +69,11 @@ export function createStore(root: string) {
     });
   }
   return {
+    snapshot: () => serialized(readSaved),
+    initialize: (seedDefault: boolean) => serialized(async () => {
+      if (await readSaved()) return;
+      await save(seedDefault ? defaultBots() : []);
+    }),
     list: () => serialized(read),
     get: (id: string) => serialized(async () => find(await read(), id)),
     workspace: (id: string) => join(root, "bots", id, "workspace"),

@@ -185,7 +185,7 @@ export const taskAction = z.discriminatedUnion("action", [
 export const assistantRpc = defineRpc({
   name: "assistants",
   input: z.discriminatedUnion("op", [
-    z.object({ op: z.literal("list"), local: z.boolean().optional() }),
+    z.object({ op: z.literal("list"), local: z.boolean().optional(), knownHostIds: z.array(id).optional() }),
     z.object({ op: z.literal("create"), profile, hostId: id.optional() }),
     z.object({ op: z.literal("update"), id: botId, profile: profile.partial({ name: true }), hostId: id.optional() }),
     z.object({ op: z.literal("get"), id: botId, hostId: id.optional() }),
@@ -200,6 +200,7 @@ export const assistantRpc = defineRpc({
     bots: z.array(bot).optional(), bot: bot.optional(), agent: agentRef.optional(), memories: z.array(memory).optional(),
     skills: z.array(skill).optional(), tasks: z.array(task).optional(), error: z.string().optional(),
     reachableHostIds: z.array(id).optional(), registeredHostIds: z.array(id).optional(),
+    initialized: z.boolean().optional(),
     failedHosts: z.array(z.object({ id, label: z.string() })).optional(),
   }),
 });

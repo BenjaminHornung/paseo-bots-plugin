@@ -138,7 +138,7 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
   const [settings, setSettings] = useState<{ id?: string; hostId?: string; title: string } | null>(null);
   const [gridWidth, setGridWidth] = useState(0);
   const [expanded, setExpanded] = useState(false);
-  const botList = useAssistantList(data);
+  const botList = useAssistantList(data, host.id, hosts);
   const hostStatuses = JSON.stringify(hosts.map(({ serverId, status }) => [serverId, status]));
   const lastHostStatuses = useRef(hostStatuses);
   const { refetch } = botList;
