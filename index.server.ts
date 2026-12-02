@@ -24,7 +24,7 @@ import { invokeRemotePluginRpc } from "./server/hosts";
 import { createHostCache } from "./server/host-cache";
 import { resolveMention } from "./server/bot-mentions";
 import { createDelegations, DELEGATION_BOT_KEY, DELEGATION_TASK_KEY } from "./server/delegations";
-import { delegationDescriptions } from "./shared/delegation-tools";
+import { botIntroduction, delegationDescriptions } from "./shared/delegation-tools";
 
 const scheduleRunKey = "personal-assistants.schedule-run";
 const runnerSchema = z.object({ botId: z.string(), runId: z.string() });
@@ -1099,6 +1099,7 @@ export default function contribute(server: PluginServerContext) {
     request.appendSystemPrompt = [...(request.appendSystemPrompt ?? []), [
       "You are " + bot.name + ", a personal bot in Paseo.",
       bot.role,
+      scheduledBot ? "" : botIntroduction,
       memoryContext,
       scheduledBot ? "You are executing a scheduled task. The Bot's files and private Skills are under " + store.workspace(bot.id) + "."
         : bot.memoryEnabled ? "Use bot_mem_ls, bot_mem_search, bot_mem_overview, and bot_mem_read to progressively browse and read L0/L1/L2 memory details on demand." : "",
