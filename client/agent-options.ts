@@ -16,6 +16,10 @@ export function useAgentOptions(data: AssistantData, enabled: boolean, config?: 
   });
 }
 
+export function providerLabel(provider: string) {
+  return provider.charAt(0).toUpperCase() + provider.slice(1);
+}
+
 export function agentChoices(options: readonly { id: string; label: string }[]) {
   return options.map(({ id, label }) => ({ value: id, label }));
 }

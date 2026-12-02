@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { SettingsCard, SettingsSelect } from "@getpaseo/plugin/client/ui";
 import { View } from "react-native";
-import { agentChoices, modelThinking, useAgentOptions, useAgentProviders } from "./agent-options";
+import { agentChoices, modelThinking, providerLabel, useAgentOptions, useAgentProviders } from "./agent-options";
 import type { TaskAgent } from "../shared/bots";
 import { isUnattendedMode } from "../shared/task-permissions";
 import type { AssistantData } from "./data";
@@ -12,7 +12,7 @@ export function useScheduleAgent(initial: TaskAgent | undefined, defaults: TaskA
   const { t, pending } = data;
   const [choice, setChoice] = useState<Partial<TaskAgent>>(initial ? { ...initial, modeId: initial.modeId ?? "" } : defaults ?? {});
   const providers = useAgentProviders(data, enabled, hostId, id);
-  const providerOptions = (providers.data ?? []).map((provider) => ({ value: provider, label: provider }));
+  const providerOptions = (providers.data ?? []).map((provider) => ({ value: provider, label: providerLabel(provider) }));
   const provider = choice.provider ?? providerOptions[0]?.value ?? "";
   const options = useAgentOptions(data, enabled, provider ? { provider } : undefined, hostId, id);
   const modelChoices = options.data?.models ?? [];
@@ -35,7 +35,9 @@ export function useScheduleAgent(initial: TaskAgent | undefined, defaults: TaskA
     <Button theme={theme} outline label={t("retry")} onPress={() => { void providers.refetch(); if (provider) void options.refetch(); }} />
   </View> : <View style={{ gap: 12 }}>
     <SettingsCard>
-      <SettingsSelect label={t("scheduleAgent")} value={provider} options={providerOptions}
+      <SettingsSelect label={t("scheduleAgent")} value={provider}
+        options={provider && !providerOptions.some(({ value }) => value === provider)
+          ? [{ value: provider, label: providerLabel(provider) }, ...providerOptions] : providerOptions}
         disabled={pending || !providerOptions.length} onValueChange={(provider) => setChoice({ provider })} />
       <SettingsSelect label={t("scheduleModel")} value={choice.model ?? ""} disabled={pending || !modelChoices.length}
         options={[defaultOption, ...agentChoices(modelChoices)]}

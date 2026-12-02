@@ -30,7 +30,7 @@ async function owns(path: string, id: string) {
 }
 
 function filename(name: string, id: string, suffix: number) {
-  const end = `${suffix ? "-" + id : ""}${suffix > 1 ? "-" + suffix : ""}.md`;
+  const end = `${suffix ? "-" + id : ""}${suffix > 1 ? "-" + suffix : ""}.bot`;
   let stem = "";
   let size = Buffer.byteLength(end);
   for (const character of name.normalize("NFC").replace(/[\\/:*?"<>|\x00-\x1f]/g, "_")) {
@@ -52,7 +52,7 @@ async function readManifest(cwd: string): Promise<Mention[]> {
   const entries: unknown = JSON.parse(await readFile(path, "utf8"));
   if (!Array.isArray(entries)) return [];
   return entries.filter((entry): entry is Mention => typeof entry?.file === "string" &&
-    basename(entry.file) === entry.file && entry.file.endsWith(".md") &&
+    basename(entry.file) === entry.file && /\.(?:bot|md)$/.test(entry.file) &&
     typeof entry.botId === "string" && /^(?:primary|[0-9a-f-]{36})$/.test(entry.botId));
 }
 
@@ -121,7 +121,7 @@ export async function resolveMention(store: MentionStore, owner: string, name: s
   const entries = await readManifest(cwd);
   const entry = entries.find(({ file, botId }) => {
     if (botId !== target.id) return false;
-    const suffix = file.match(/-(\d+)\.md$/)?.[1];
+    const suffix = file.match(/-(\d+)\.bot$/)?.[1];
     return file === filename(target.name, target.id, 0) || file === filename(target.name, target.id, 1) ||
       (suffix && file === filename(target.name, target.id, Number(suffix)));
   });
