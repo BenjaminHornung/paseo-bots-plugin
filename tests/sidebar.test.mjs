@@ -323,6 +323,37 @@ test("settings expose eight avatar presets and highlight the selected one", () =
   assert.equal(pressStyles.get("square").borderColor, "transparent");
 });
 
+test("profile saves complete while their queries are still refreshing", async () => {
+  const { useAssistantData } = loadModule(resolve(import.meta.dirname, "../client/data"));
+  for (const input of [
+    { op: "create", profile: { name: "New Bot" } },
+    { op: "update", id: fixture.id, profile: { name: "Updated Bot" } },
+  ]) {
+    const client = new QueryClient();
+    const refresh = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    client.invalidateQueries = () => {
+      started.resolve();
+      return refresh.promise;
+    };
+    let change;
+    function Probe() {
+      ({ change } = useAssistantData());
+      return null;
+    }
+    renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(Probe)));
+    const saved = change(input);
+    try {
+      await started.promise;
+      const result = await Promise.race([saved, new Promise((resolve) => setImmediate(resolve, "refresh still pending"))]);
+      assert.deepEqual(result, { bots: [fixture] }, input.op);
+    } finally {
+      refresh.resolve();
+      await saved;
+    }
+  }
+});
+
 
 test("the sidebar selects the bot whose native chat is focused", () => {
   const key = ["assistants", "list"];

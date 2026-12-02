@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { Text, View } from "react-native";
 import { useTranslation } from "@getpaseo/plugin/client";
+import { Markdown } from "@getpaseo/plugin/client/ui";
 import { skillDiff } from "./review-content";
 import { messages } from "./strings";
 import { ModalText, useUiMetrics, type Theme } from "./ui";
@@ -27,7 +28,7 @@ export function ReviewTextDiff({ before, after, theme, title, testID }: {
     {title && <View style={{ paddingVertical: 8, paddingHorizontal: 12, borderBottomWidth: 1, borderColor: colors.border }}>
       <ModalText theme={theme} muted size="caption">{title}</ModalText>
     </View>}
-    {rows === null ? <Text selectable style={{ ...code, color: colors.foreground, padding: 12 }}>{after}</Text> :
+    {rows === null ? <View style={{ padding: 12 }}><Markdown>{after}</Markdown></View> :
       <View testID={testID}>
         {rows.map((row, index) => {
           if (row.kind === "gap") return <Text key={index} accessibilityLabel={t("reviewUnchangedLines")}

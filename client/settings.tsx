@@ -173,7 +173,7 @@ function ProfileEditor({ theme, data, bot, hostId, hosts, currentHostId, current
     <ActionBar leading={bot && <Button {...{ theme }} label={t("removeBot").replace(/[?？]$/, "")}
       icon="Trash2" iconOnly danger disabled={pending} onPress={() => setConfirmDelete(true)} />}>
       <Button {...{ theme }} outline label={t("cancel")} onPress={onClose} disabled={pending} />
-      <Button {...{ theme }} primary label={t(bot ? "save" : "create")} onPress={() => void save()}
+      <Button {...{ theme }} primary label={t(pending ? "savingBot" : bot ? "save" : "create")} onPress={() => void save()}
         busy={pending} disabled={!bot && !selectedHostAvailable} />
     </ActionBar>
   </View>;

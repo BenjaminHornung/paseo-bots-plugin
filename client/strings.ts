@@ -3,6 +3,7 @@ import { defineTranslations } from "@getpaseo/plugin/client";
 export const messages = defineTranslations({ resources: {
   en: {
     delegationNote: "Delegation note (optional)",
+    savingBot: "Saving…",
     delegationNotePlaceholder: "Ask me to turn meeting notes into decisions and action items.",
     botAdvanced: "Advanced configuration", botProvider: "Provider", hostDefault: "Use host defaults",
     botScheduleDefaults: "New schedules start with this model configuration. Set permissions in each schedule.",
@@ -42,6 +43,7 @@ export const messages = defineTranslations({ resources: {
     reviewNoChanges: "The requested change is already in effect.", reviewInvalidTiming: "Enter a valid Cron expression and time zone.",
     reviewRecheck: "The saved version changed. Review the updated draft.",
     reviewBefore: "Before", reviewAfter: "After", reviewOwner: "For {{name}}",
+    reviewMarkdownPreview: "Markdown preview", reviewViewChanges: "View changes",
     reviewAdded: "Added", reviewRemoved: "Removed", reviewUnchangedLines: "Unchanged lines omitted",
     retry: "Retry", loading: "Loading…",
     emptyMemory: "No memories yet", emptySkills: "No skills yet", emptyTasks: "No schedules yet",
@@ -135,6 +137,7 @@ export const messages = defineTranslations({ resources: {
     reviewNoChanges: "草稿中的变更已生效。", reviewInvalidTiming: "请输入有效的 Cron 表达式和时区。",
     reviewRecheck: "已保存的版本有变化，请重新查看草稿。",
     reviewBefore: "修改前", reviewAfter: "修改后", reviewOwner: "所属 Bot：{{name}}",
+    reviewMarkdownPreview: "Markdown 预览", reviewViewChanges: "查看变更",
     reviewAdded: "新增", reviewRemoved: "删除", reviewUnchangedLines: "已省略未改动的行",
     role: "角色", memory: "记忆", skills: "Skills", tasks: "定时任务", name: "名称", instructions: "角色指令",
     approvals: "聊天审批", approveSkillChanges: "Skill 变更需要审批",
@@ -207,6 +210,7 @@ export const messages = defineTranslations({ resources: {
     mint: "薄荷绿", violet: "淡紫", orange: "杏橙", blue: "湖蓝", pink: "浅粉",
     namePlaceholder: "例如，工作助手",
     delegationNote: "委派说明（可选）",
+    savingBot: "保存中…",
     delegationNotePlaceholder: "需要把会议讨论整理成结论和待办时，找我协助。",
     botAdvanced: "高级配置", botProvider: "提供方", hostDefault: "使用主机默认",
     botScheduleDefaults: "新建定时任务会预填模型配置，权限在各任务中单独设置。",

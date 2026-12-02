@@ -1,7 +1,7 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Text, View, type ViewStyle } from "react-native";
 import { useTranslation } from "@getpaseo/plugin/client";
-import { ScrollView } from "@getpaseo/plugin/client/ui";
+import { Markdown, ScrollView } from "@getpaseo/plugin/client/ui";
 import type { Profile, ReviewDraft, SkillManagementReview, TaskChangeReview } from "../shared/bots";
 import { agentConfigSummary } from "./bot-agent-settings";
 import { isUnattendedMode } from "../shared/task-permissions";
@@ -82,7 +82,7 @@ function BotChanges({ draft, theme, t }: { draft: Extract<ReviewDraft, { kind: "
       before={<View style={row}><Portrait bot={before} size={30} /><ModalText theme={theme}>{before.color.toUpperCase()}</ModalText></View>}
       after={<View style={row}><Portrait bot={after} size={30} /><ModalText theme={theme}>{after.color.toUpperCase()}</ModalText></View>} /></Field>}
     {before.role !== after.role && <Field theme={theme} label={t("instructions")}><Comparison {...{ theme, t }}
-      before={<ModalText theme={theme}>{before.role || "—"}</ModalText>} after={<ModalText theme={theme}>{after.role || "—"}</ModalText>} /></Field>}
+      before={<Markdown>{before.role || "—"}</Markdown>} after={<Markdown>{after.role || "—"}</Markdown>} /></Field>}
     {(before.delegationNote ?? "") !== (after.delegationNote ?? "") && <Field theme={theme} label={t("delegationNote")}>
       <Comparison {...{ theme, t }} before={<ModalText theme={theme}>{before.delegationNote || "—"}</ModalText>}
         after={<ModalText theme={theme}>{after.delegationNote || "—"}</ModalText>} />
@@ -97,13 +97,18 @@ function BotChanges({ draft, theme, t }: { draft: Extract<ReviewDraft, { kind: "
 function SkillContent({ draft, theme, t }: {
   draft: Extract<ReviewDraft, { kind: "skill.create" | "skill.edit" }>; theme: Theme; t: TextFor;
 }) {
+  const [preview, setPreview] = useState(false);
   return <>
     <View style={{ gap: 4 }}>
       <ModalText theme={theme} strong>{draft.skill}</ModalText>
       <ModalText theme={theme} muted size="caption">{t("reviewOwner", { name: draft.owner })}</ModalText>
     </View>
+    {draft.kind === "skill.edit" && <View style={{ alignSelf: "flex-start" }}>
+      <Button theme={theme} outline label={t(preview ? "reviewViewChanges" : "reviewMarkdownPreview")}
+        onPress={() => setPreview(!preview)} />
+    </View>}
     <ReviewTextDiff theme={theme} title="SKILL.md" testID="paseo-bots-skill-diff"
-      before={draft.kind === "skill.edit" ? draft.before : undefined} after={draft.after} />
+      before={draft.kind === "skill.edit" && !preview ? draft.before : undefined} after={draft.after} />
   </>;
 }
 
@@ -116,11 +121,11 @@ function SkillManagement({ draft, theme, t }: { draft: SkillManagementReview; th
       {draft.action === "import" ? <>
         {skill.url && <ModalText theme={theme} muted>{skill.url}</ModalText>}
         {skill.revision && <ModalText theme={theme} muted size="caption">{skill.revision}</ModalText>}
-        <ModalText theme={theme}>{skill.body}</ModalText>
+        <Markdown>{skill.body}</Markdown>
       </> : <ModalText theme={theme} muted>{t(skill.enabled ? "enabled" : "disabled")}</ModalText>}
       {draft.restoredContent && <Comparison {...{ theme, t }}
-        before={<ModalText theme={theme}>{skill.body}</ModalText>}
-        after={<ModalText theme={theme}>{draft.restoredContent}</ModalText>} />}
+        before={<Markdown>{skill.body}</Markdown>}
+        after={<Markdown>{draft.restoredContent}</Markdown>} />}
     </View>)}
   </>;
 }
@@ -147,7 +152,7 @@ function TaskChangeContent({ draft, theme, t }: { draft: TaskChangeReview; theme
       <ModalText theme={theme} strong>{task.name ?? t("reviewUnnamedSchedule")}</ModalText>
     </Field>
     <Field theme={theme} label={t("taskPrompt")}>
-      <ModalText theme={theme}>{task.prompt}</ModalText>
+      <Markdown>{task.prompt}</Markdown>
     </Field>
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 16, paddingTop: 16,
       borderTopWidth: 1, borderColor: theme.colors.border }}>
@@ -180,7 +185,7 @@ export function ReviewPanel({ draft, theme, t, error, changed, loading, pending,
       {draft?.kind === "bot.create" && <>
         <ProfileIdentity theme={theme} profile={draft.after} showColor />
         {draft.after.role && <Field theme={theme} label={t("instructions")}>
-          <ModalText theme={theme}>{draft.after.role}</ModalText>
+          <Markdown>{draft.after.role}</Markdown>
         </Field>}
         {draft.after.delegationNote && <Field theme={theme} label={t("delegationNote")}>
           <ModalText theme={theme}>{draft.after.delegationNote}</ModalText>

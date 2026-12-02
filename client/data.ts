@@ -136,8 +136,8 @@ export function useAssistantData(live = false) {
       } else if (!live || ("hostId" in input && input.hostId && sources.has(input.hostId))) {
         // A write can target a different host from the component's event subscription.
         switch (input.op) {
-          case "create": await refresh(cache, "list"); break;
-          case "update": await refresh(cache, { id: input.id, hostId: input.hostId, area: "profile" }); break;
+          case "create": void refresh(cache, "list"); break;
+          case "update": void refresh(cache, { id: input.id, hostId: input.hostId, area: "profile" }); break;
           case "memory": await refresh(cache, { id: input.id, hostId: input.hostId, area: "details" }); break;
           case "skills":
             if (input.change.action !== "preview") await refresh(cache, { id: input.id, hostId: input.hostId, area: "skills" });
