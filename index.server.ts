@@ -938,7 +938,7 @@ export default function contribute(server: PluginServerContext) {
         : bots.map(({ id, name, role, portrait, color }) => ({ id, name, role, portrait, color })) };
     }),
     botTool("bot_delegate", delegationDescriptions.delegate, z.object({
-      targetName: z.string().trim().min(1).max(80).describe("The exact local Bot name after @, without the @."),
+      targetName: z.string().trim().min(1).max(80).describe("The exact local Bot name. For a selected .bot mention, omit the trailing .bot and any wrapper quotes."),
       task: z.string().trim().min(1).max(32_000).describe("The work for the named Bot. For an explicit mention, pass the task text after its name."),
       targetBotId: z.string().optional().describe("The Bot ID from bot_list for proactive delegation."),
     }), async (sourceBot, input, paseo, agentId, _workspaceId, agent) => {

@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { Pressable, Switch, View } from "react-native";
 import type { BotAgentConfig } from "../shared/bots";
-import { agentChoices, modelThinking, useAgentOptions, useAgentProviders } from "./agent-options";
+import { agentChoices, modelThinking, providerLabel, useAgentOptions, useAgentProviders } from "./agent-options";
 import type { AssistantData } from "./data";
 import { Button, ModalLoading, ModalText, row, useUiMetrics, type Theme } from "./ui";
 
@@ -12,7 +12,7 @@ type ToggleField = { key: string; label: string; toggle: boolean; change(value: 
 type ControlField = SelectField | ToggleField;
 
 export function agentConfigSummary(config: BotAgentConfig | null | undefined, hostDefault: string) {
-  return config ? [config.provider, config.model, config.thinkingOptionId, config.modeId].filter(Boolean).join(" · ") : hostDefault;
+  return config ? [providerLabel(config.provider), config.model, config.thinkingOptionId, config.modeId].filter(Boolean).join(" · ") : hostDefault;
 }
 
 export function BotAgentSettings({ theme, data, id, hostId, config, onChange }: {
@@ -26,6 +26,7 @@ export function BotAgentSettings({ theme, data, id, hostId, config, onChange }: 
   const providers = useAgentProviders(data, expanded, hostId, id);
   const available = providers.data ?? [];
   const provider = config?.provider ?? "";
+  const providerChoices = provider && !available.includes(provider) ? [provider, ...available] : available;
   const options = useAgentOptions(data, expanded, config ?? (available[0] ? { provider: available[0] } : undefined), hostId, id);
   const { models = [], modes = [], controls, options: effective } = options.data ?? {};
   const fallback = { value: "", label: t("agentDefault") };
@@ -33,7 +34,7 @@ export function BotAgentSettings({ theme, data, id, hostId, config, onChange }: 
   const thinking = modelThinking(models, config?.model);
   const fields: ControlField[] = [
     { key: "provider", label: t("botProvider"), value: provider,
-      choices: [{ value: "", label: t("hostDefault") }, ...available.map((label) => ({ label, value: label }))],
+      choices: [{ value: "", label: t("hostDefault") }, ...providerChoices.map((value) => ({ value, label: providerLabel(value) }))],
       disabled: pending || !providers.isSuccess,
       change: (value: string) => onChange(value ? { provider: value } : null) },
     { key: "model", label: t("scheduleModel"), value: config?.model ?? "", choices: [fallback, ...agentChoices(models)],

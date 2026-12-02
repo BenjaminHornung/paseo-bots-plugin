@@ -39,7 +39,7 @@ async function smokeDelegation(paseo) {
   const sourceB = paseo.agents.ref((await rpc({ op: "open", id: b.id })).agent.id);
   const root = await realpath(join(home, "plugin-data", "personal-assistants"));
   const cwd = (bot) => join(root, "bots", bot.id, "workspace");
-  const mention = (owner, name) => join(cwd(owner), name + ".md");
+  const mention = (owner, name) => join(cwd(owner), name + ".bot");
   assert.equal(await readFile(mention(a, b.name), "utf8"), b.id + "\n");
   assert.equal(await readFile(mention(b, a.name), "utf8"), a.id + "\n");
   await rpc({ op: "update", id: b.id, profile: { name: "协作助手" } });
@@ -145,7 +145,7 @@ async function smokeRemoteMentions(peerHome) {
     const { bot: observer } = await remote({ op: "create", profile: { name: tag + " observer" } });
     remoteIds.push(observer.id);
     assert.ok((await remote({ op: "open", id: observer.id })).agent.id);
-    const files = (ownerHome, id, name) => join(ownerHome, "plugin-data", "personal-assistants", "bots", id, "workspace", name + ".md");
+    const files = (ownerHome, id, name) => join(ownerHome, "plugin-data", "personal-assistants", "bots", id, "workspace", name + ".bot");
     const name = tag + " peer";
     const { bot: target } = await rpc({ op: "create", hostId, profile: { name } });
     remoteIds.push(target.id);
