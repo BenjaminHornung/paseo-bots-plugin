@@ -1,5 +1,10 @@
 import { defineTranslations } from "@getpaseo/plugin/client";
 
+export const botMarkets = [
+  { url: "https://openbot.run/marketplace", label: "openBotMarket", name: "openBotMarketName" },
+  { url: "https://octop.cloud/experts", label: "octopMarket", name: "octopMarketName" },
+] as const;
+
 export const messages = defineTranslations({ resources: {
   en: {
     delegationNote: "Delegation note (optional)",
@@ -12,6 +17,19 @@ export const messages = defineTranslations({ resources: {
     botModeUnavailable: "The saved permission mode is unavailable. Select another mode in Advanced configuration.",
     botOptionsUnavailable: "Provider options are unavailable for this configuration.",
     assistants: "Bot", add: "New bot", settings: "Bot settings", host: "Host", offline: "Host offline",
+    addBotMenu: "Add Bot", newBot: "New Bot", importBotMenu: "Import from Marketplace", importBotTitle: "Import Bot from Marketplace",
+    botDownloadLink: "Download link", botDownloadPlaceholder: "Paste the Bot download link",
+    openBotMarket: "Open OpenBot marketplace", openBotMarketName: "OpenBot",
+    octopMarket: "Open Octop marketplace", octopMarketName: "Octop", marketSeparator: "、",
+    importBot: "Import Bot", importingBot: "Importing…", botImported: "Imported “{{name}}”",
+    botImportInvalidLink: "Import failed: Enter a valid download link.",
+    botImportUnsupportedSource: "Import failed: This source is unsupported.",
+    botImportInvalidOctopLink: "Import failed: Use an Octop expert ZIP download link.",
+    botImportInvalidOpenBotLink: "Import failed: Use a public OpenBot Agent detail link.",
+    botImportDownloadFailed: "Import failed: Could not download from the marketplace.",
+    botImportInvalidPackage: "Import failed: The listing or ZIP is invalid or exceeds the limits.",
+    botImportSaveFailed: "Import failed: Could not save the Bot.",
+    botImportFailed: "Import failed. Try again.",
     expandBots: "Show all bots", collapseBots: "Show fewer bots",
     hostRegistrationHint: "To create a bot there, switch to that host in Paseo or register it with the current daemon.",
     hostUnavailable: "This host is unavailable. Select another host or try again when it reconnects.",
@@ -121,6 +139,19 @@ export const messages = defineTranslations({ resources: {
   },
   "zh-CN": {
     assistants: "个人助手", add: "新建助手", settings: "助手设置", host: "主机", offline: "主机离线",
+    addBotMenu: "新增个人助手", newBot: "新建 Bot", importBotMenu: "从市场导入", importBotTitle: "从市场导入 Bot",
+    botDownloadLink: "下载链接", botDownloadPlaceholder: "粘贴 Bot 下载链接",
+    openBotMarket: "打开 OpenBot 市场", openBotMarketName: "OpenBot",
+    octopMarket: "打开 Octop 市场", octopMarketName: "Octop", marketSeparator: "、",
+    importBot: "导入 Bot", importingBot: "正在导入…", botImported: "已导入「{{name}}」",
+    botImportInvalidLink: "导入失败：请输入有效的下载链接",
+    botImportUnsupportedSource: "导入失败：不支持此来源",
+    botImportInvalidOctopLink: "导入失败：需要 Octop 专家 ZIP 下载链接",
+    botImportInvalidOpenBotLink: "导入失败：需要 OpenBot 公开 Agent 详情链接",
+    botImportDownloadFailed: "导入失败：无法从市场下载",
+    botImportInvalidPackage: "导入失败：市场条目或 ZIP 无效，或超出限制",
+    botImportSaveFailed: "导入失败：无法保存 Bot",
+    botImportFailed: "导入失败，请重试",
     expandBots: "展开助手", collapseBots: "收起助手",
     hostRegistrationHint: "要在该主机上创建助手，请先在 Paseo 切换到它，或将它登记到当前后台服务。",
     hostUnavailable: "此主机暂时不可用。请选择其他主机，或等它重新连接后重试。",
