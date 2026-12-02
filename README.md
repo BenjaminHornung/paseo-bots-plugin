@@ -4,7 +4,7 @@
 
 Add personal bots to the default Paseo sidebar. Each bot has a native Agent chat, its own role and memory, private Skills, and recurring tasks. Bots on the same host can delegate work to one another.
 
-![Paseo desktop showing the Bot sidebar and a delegated result in the originating chat](assets/screenshots/sidebar-and-chat.png)
+![Paseo Bots adds a dedicated Bot section to the Paseo sidebar, with long-term memory, private Skills, and recurring tasks.](assets/paseo-bots-promo.png)
 
 ## Features
 
@@ -27,6 +27,10 @@ Add personal bots to the default Paseo sidebar. Each bot has a native Agent chat
 - “Every Monday at 09:00, summarize the open launch decisions and send the result here.”
 
 ## Screenshots
+
+### Sidebar and chat
+
+![Paseo desktop showing the Bot sidebar and a delegated result in the originating chat](assets/screenshots/sidebar-and-chat.png)
 
 ### Delegation
 
