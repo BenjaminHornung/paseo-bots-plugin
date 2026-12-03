@@ -1,10 +1,11 @@
-import { useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
-import { Pressable, Switch, View } from "react-native";
+import { AccessibilityInfo, Platform, Pressable, Switch, View } from "react-native";
 import type { BotAgentConfig } from "../shared/bots";
 import { agentChoices, modelThinking, providerLabel, useAgentOptions, useAgentProviders } from "./agent-options";
 import type { AssistantData } from "./data";
 import { Button, ModalLoading, ModalText, row, useUiMetrics, type Theme } from "./ui";
+import { reviewFocus } from "./web";
 
 type Choice = { value: string; label: string };
 type SelectField = { key: string; label: string; value: string; choices: Choice[]; change(value: string): void; disabled?: boolean };
@@ -15,12 +16,20 @@ export function agentConfigSummary(config: BotAgentConfig | null | undefined, ho
   return config ? [providerLabel(config.provider), config.model, config.thinkingOptionId, config.modeId].filter(Boolean).join(" · ") : hostDefault;
 }
 
-export function BotAgentSettings({ theme, data, id, hostId, config, onChange, pending = data.pending }: {
+export function BotAgentSettings({ theme, data, id, hostId, config, onChange, pending = data.pending, focusRequest }: {
   theme: Theme; data: AssistantData; id?: string; hostId?: string; config?: BotAgentConfig | null;
-  onChange(value: BotAgentConfig | null): void; pending?: boolean;
+  onChange(value: BotAgentConfig | null): void; pending?: boolean; focusRequest?: number;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [open, setOpen] = useState<string>();
+  const disclosure = useRef<View>(null);
+  useLayoutEffect(() => {
+    if (!focusRequest) return;
+    setExpanded(true);
+    setOpen(undefined);
+    if (Platform.OS === "web") reviewFocus(disclosure.current)?.reveal(true);
+    else if (disclosure.current) AccessibilityInfo.sendAccessibilityEvent(disclosure.current, "focus");
+  }, [focusRequest]);
   const { t } = data;
   const { target } = useUiMetrics();
   const providers = useAgentProviders(data, expanded, hostId, id);
@@ -63,7 +72,8 @@ export function BotAgentSettings({ theme, data, id, hostId, config, onChange, pe
   const failed = providers.isError || (Boolean(config) && (options.isError || (options.isSuccess && !controls)));
   const loading = providers.isPending || (Boolean(config) && options.isPending);
   return <View style={{ gap: 8 }}>
-    <Pressable accessibilityRole="button" accessibilityState={{ expanded }}
+    <Pressable ref={disclosure} accessibilityRole="button" accessibilityLabel={focusRequest === undefined ? undefined : t("botAdvanced")}
+      accessibilityState={{ expanded }} aria-expanded={focusRequest === undefined ? undefined : expanded}
       onPress={() => { setExpanded(!expanded); setOpen(undefined); }}
       style={({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) => ({
         ...row, minHeight: target, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8, borderWidth: 1,

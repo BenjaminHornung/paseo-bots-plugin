@@ -16,6 +16,10 @@ type RowProps = PluginTimelineItemProps<ReviewRow>;
 const rowLabels = {
   pending: "reviewExpired", confirmed: "reviewConfirmed", queued: "reviewQueued", discarded: "reviewDiscarded", replaced: "reviewReplaced",
 } as const;
+const profileConfigErrors = new Set([
+  "BOT_AGENT_UNAVAILABLE", "BOT_MODEL_UNAVAILABLE", "BOT_THINKING_UNAVAILABLE", "BOT_MODE_UNAVAILABLE", "BOT_OPTIONS_UNAVAILABLE",
+]);
+const taskConfigErrors = new Set(["TASK_AGENT_UNAVAILABLE", "TASK_MODE_REQUIRED", "TASK_PROMPT_REQUIRED", "TASK_CADENCE_UNSUPPORTED"]);
 
 export function installReviews(client: PluginClientContext, cache: QueryClient) {
   let scopes: Map<string, ReviewScope> | null = null;
@@ -206,6 +210,8 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
   const [draft, setDraft] = useState<ReviewDraft>();
   const [edited, setEdited] = useState<Profile>();
   const [profileExpanded, setProfileExpanded] = useState(false);
+  const [agentFocusRequest, requestAgentFocus] = useState(0);
+  const [taskFocusRequest, requestTaskFocus] = useState(0);
   const [selectedTasks, setSelectedTasks] = useState<number[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -255,7 +261,17 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
           : op === "confirm" ? { botId, agentId, op, id, selectedTasks, profile } : { botId, agentId, op, id });
         if (result.error) {
           if (result.error === "REVIEW_NOT_FOUND") setAttempt((count) => count + 1);
-          else setError(assistantErrorKey(result.error));
+          else {
+            setError(assistantErrorKey(result.error));
+            if (op === "confirm" && profile) {
+              if (profileConfigErrors.has(result.error)) {
+                setProfileExpanded(true);
+                requestAgentFocus((count) => count + 1);
+              } else if (taskConfigErrors.has(result.error)) {
+                requestTaskFocus((count) => count + 1);
+              }
+            }
+          }
           return false;
         }
         const next = result.drafts.find((item) => item.id === id);
@@ -279,6 +295,9 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
   const state = error === "reviewExpired" ? "reviewExpired"
     : active?.kind === "bot.create" && active.created ? "reviewBotCreated" : "reviewPending";
   const nameError = nameFocusRequest > 0 && profile && !profile.name.trim() ? t("reviewNameRequired") : undefined;
+  const taskConfigError = profile && taskFocusRequest > 0 && (error === "scheduleAgentUnavailable" ||
+    error === "selectSchedulePermissions" || error === "reviewTaskPromptRequired" || error === "reviewInvalidTiming");
+  const errorText = loadFailed ? t("failed") : error && error !== "reviewExpired" ? t(error) : "";
   const identity = <ModalText theme={theme} strong numberOfLines={2}>{name || t("reviewOpen")}</ModalText>;
   const status = <ModalText theme={theme} muted size="caption">{t(state)}</ModalText>;
   const action = title && <ModalText theme={theme} muted size="caption">{title}</ModalText>;
@@ -300,7 +319,7 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
         <View style={{ ...wrapRow, justifyContent: "space-between" }}>{action}{status}</View>
       </>}
     </View>
-    <ReviewPanel draft={active} {...{ theme, t, pending, selectedTasks, retryingTask, profileExpanded }}
+    <ReviewPanel draft={active} {...{ theme, t, pending, selectedTasks, retryingTask, profileExpanded, taskFocusRequest }}
       onProfileToggle={() => setProfileExpanded(!profileExpanded)}
       memoryEnabled={profile?.memoryEnabled ?? true}
       onMemoryEnabledChange={(memoryEnabled) => {
@@ -308,9 +327,10 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
       }}
       compact={width !== undefined && width < 440} onExpand={() => { showDetails.current = true; }}
       loading={loading && !active} disabled={locked || loading || loadFailed || error === "reviewExpired"}
-      changed={scope.conflictId === id || row?.conflict} error={loadFailed ? t("failed") : error && error !== "reviewExpired" ? t(error) : ""}
-      profileFields={profile && <BotProfileFields {...{ theme, data, profile, nameError, nameFocusRequest, colorValidation }} hostId={host.id}
-        hostField={<ModalText theme={theme}>{host.label || host.id}</ModalText>}
+      changed={scope.conflictId === id || row?.conflict}
+      error={taskConfigError && errorText ? `${errorText} ${t("reviewTaskConfigRecovery")}` : errorText}
+      profileFields={profile && <BotProfileFields {...{ theme, data, profile, nameError, nameFocusRequest, colorValidation, agentFocusRequest }} hostId={host.id}
+        hostField={<ModalText theme={theme}>{host.label?.trim() || host.id || t("reviewHostUnselected")}</ModalText>}
         pending={locked || loading} onChange={(fields) => setEdited((current) => ({ ...(current ?? profile), ...fields }))} />}
       onResolve={(op) => void resolve(op)}
       onTaskSelection={(index, selected) => setSelectedTasks((current) =>

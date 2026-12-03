@@ -171,12 +171,12 @@ export function Input({ theme, invalid, ref, style, onFocus, onBlur, ...props }:
 }
 
 export function Field({ theme, label, placeholder, value, onChangeText, multiline, code, maxLength,
-  autoFocus, editable, keyboardType, onSubmitEditing, invalid, icon, describedBy, hideLabel, inputRef, error }: {
+  autoFocus, editable, keyboardType, onSubmitEditing, invalid, icon, describedBy, hideLabel, inputRef, error, errorMessage }: {
   theme: Theme; label: string; value: string; onChangeText(value: string): void;
   placeholder?: string; multiline?: boolean; code?: boolean; maxLength?: number;
   autoFocus?: boolean; editable?: boolean; keyboardType?: "url"; onSubmitEditing?(): void;
   invalid?: boolean; icon?: string; describedBy?: string; hideLabel?: boolean;
-  inputRef?: Ref<NativeTextInput>; error?: string;
+  inputRef?: Ref<NativeTextInput>; error?: string; errorMessage?: boolean;
 }) {
   const { fontFamily, fontSize, target } = useUiMetrics();
   const errorId = useId();
@@ -200,7 +200,9 @@ export function Field({ theme, label, placeholder, value, onChangeText, multilin
           <Icon name={icon} size={16} color={theme.colors.foregroundMuted} />
       </View>}
       </View>
-      {error && <View nativeID={errorId}><Status theme={theme} text={error} /></View>}
+      {error && <View nativeID={errorId}>
+        {errorMessage ? <Message theme={theme} text={error} /> : <Status theme={theme} text={error} />}
+      </View>}
     </View>
   );
 }
@@ -212,4 +214,15 @@ export function Muted({ theme, children }: { theme: Theme; children: ReactNode }
 export function Status({ theme, text }: { theme: Theme; text?: string }) {
   const { fontFamily, fontSize } = useUiMetrics();
   return text ? <Text accessibilityRole="alert" style={{ color: theme.colors.statusDanger, fontFamily, fontSize }}>{text}</Text> : null;
+}
+
+export function Message({ theme, text }: { theme: Theme; text: string }) {
+  return <View accessibilityRole="alert" accessibilityLiveRegion="polite" style={{
+    ...row, alignItems: "flex-start", padding: 8, borderRadius: 8, backgroundColor: theme.colors.surface0,
+  }}>
+    <View aria-hidden style={{ marginTop: 2 }}>
+      <Icon name="CircleAlert" size={16} color={theme.colors.statusDanger} />
+    </View>
+    <View style={{ flex: 1, minWidth: 0 }}><ModalText theme={theme} size="caption">{text}</ModalText></View>
+  </View>;
 }

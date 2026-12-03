@@ -23,11 +23,12 @@ const colors = [
 
 export function BotProfileFields({ theme, data, profile, onChange, id, hostId, hostField, pending = data.pending,
   swatchSurface = theme.colors.surface1,
-  nameError, nameFocusRequest, colorValidation }: {
+  nameError, nameFocusRequest, colorValidation, agentFocusRequest }: {
   theme: Theme; data: AssistantData; profile: Profile; onChange(fields: Partial<Profile>): void;
   id?: string; hostId?: string; hostField?: ReactNode; pending?: boolean; nameError?: string; nameFocusRequest?: number;
   swatchSurface?: string;
   colorValidation?: Ref<ColorValidation>;
+  agentFocusRequest?: number;
 }) {
   const { t } = data;
   const { target } = useUiMetrics();
@@ -39,18 +40,22 @@ export function BotProfileFields({ theme, data, profile, onChange, id, hostId, h
   }, [nameFocusRequest]);
   const column = { flexBasis: 140, flexGrow: 1, flexShrink: 1, minWidth: 0 };
   const setColor = (color: string) => onChange({ color });
+  const agentSettings = <BotAgentSettings key={hostId} {...{ theme, data, id, hostId, pending }}
+    focusRequest={agentFocusRequest} config={agentConfig} onChange={(agentConfig) => onChange({ agentConfig })} />;
 
   return <View style={{ gap: 12 }}>
     <View style={{ ...wrapRow, alignItems: "flex-start", gap: 12 }}>
       <View style={column}>
         <Field theme={theme} label={t("name")} placeholder={t("namePlaceholder")} value={name}
-          onChangeText={(name) => onChange({ name })} inputRef={nameInput} error={nameError} editable={!pending} maxLength={80} />
+          onChangeText={(name) => onChange({ name })} inputRef={nameInput} error={nameError}
+          errorMessage={agentFocusRequest !== undefined} editable={!pending} maxLength={80} />
       </View>
       {hostField && <View style={[column, { gap: 8 }]}>
         <ModalText theme={theme} strong size="caption">{t("host")}</ModalText>
         {hostField}
       </View>}
     </View>
+    {agentFocusRequest !== undefined && agentSettings}
     <View style={{ gap: 8 }}>
       <ModalText theme={theme} strong size="caption">{t("avatar")}</ModalText>
       <ScrollView horizontal contentContainerStyle={{ alignItems: "center", gap: 4 }}>
@@ -93,7 +98,6 @@ export function BotProfileFields({ theme, data, profile, onChange, id, hostId, h
     <Field {...{ theme }} label={t("instructions")} placeholder={t("instructionsPlaceholder")} value={role} onChangeText={(role) => onChange({ role })} editable={!pending} multiline maxLength={16_000} />
     <Field {...{ theme }} label={t("delegationNote")} placeholder={t("delegationNotePlaceholder")}
       value={delegationNote ?? ""} onChangeText={(delegationNote) => onChange({ delegationNote })} editable={!pending} maxLength={120} />
-    <BotAgentSettings key={hostId} {...{ theme, data, id, hostId, pending }}
-      config={agentConfig} onChange={(agentConfig) => onChange({ agentConfig })} />
+    {agentFocusRequest === undefined && agentSettings}
   </View>;
 }
