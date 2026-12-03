@@ -40,7 +40,7 @@ async function receive(tasks: EventTasks, request: IncomingMessage, response: Se
   if (!task || task.trigger.source !== route[1]) return reply(404);
   const trigger = task.trigger;
   let delivery: string;
-  let eventKey: string | undefined;
+  let event: { key: string; context: string } | undefined;
   if (trigger.source === "webhook") {
     if (!equal(request.headers.authorization, "Bearer " + task.secret)) return reply(401);
     const key = request.headers["idempotency-key"];
@@ -59,15 +59,22 @@ async function receive(tasks: EventTasks, request: IncomingMessage, response: Se
     if (typeof key !== "string" || !key || key.length > 256) return reply(400);
     let payload;
     try { payload = JSON.parse(body.toString("utf8")); } catch { return reply(400); }
-    const entry = trigger.event === "pull_request" ? payload?.pull_request : payload?.issue;
+    const isPullRequest = trigger.event === "pull_request";
+    const entry = isPullRequest ? payload?.pull_request : payload?.issue;
     if (payload?.action !== "opened" || !Number.isSafeInteger(entry?.id) ||
+        !Number.isSafeInteger(entry.number) || entry.number <= 0 ||
         typeof payload.repository?.full_name !== "string" || payload.repository.full_name.toLowerCase() !== trigger.repository) return reply(204);
     delivery = key;
-    eventKey = JSON.stringify([trigger.event, trigger.repository, entry.id]);
+    const kind = isPullRequest ? "pull request" : "issue";
+    const url = `https://github.com/${trigger.repository}/${isPullRequest ? "pull" : "issues"}/${entry.number}`;
+    event = {
+      key: JSON.stringify([trigger.event, trigger.repository, entry.id]),
+      context: `GitHub ${kind} opened: ${url}`,
+    };
   } else {
     return reply(404);
   }
-  const accepted = await tasks.external(task, delivery, eventKey);
+  const accepted = await tasks.external(task, delivery, event);
   if (accepted) notify(task.botId);
   reply(accepted ? 202 : 204);
 }

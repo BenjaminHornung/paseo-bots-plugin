@@ -83,7 +83,7 @@ try {
 
   const githubConnection = await connection(pr);
   function github({ event = "pull_request", action = "opened", repo = "Demo/Repo", valid = true, key = "demo-pr-opened" } = {}) {
-    const body = JSON.stringify({ action, repository: { full_name: repo }, pull_request: { id: 42, body: "UNTRUSTED_" + token } });
+    const body = JSON.stringify({ action, repository: { full_name: repo }, pull_request: { id: 42, number: 7, body: "UNTRUSTED_" + token } });
     const signature = createHmac("sha256", valid ? githubConnection.secret : "invalid").update(body).digest("hex");
     return fetch(githubConnection.url, { method: "POST", body, headers: {
       "Content-Type": "application/json", "X-GitHub-Event": event, "X-GitHub-Delivery": key, "X-Hub-Signature-256": "sha256=" + signature,
@@ -105,6 +105,7 @@ try {
   assert.equal(runnerState.currentModeId, agent.modeId);
   assert.equal(runnerState.background, true);
   const entries = await timeline(runner);
+  assert.ok(JSON.stringify(entries).includes("https://github.com/demo/repo/pull/7"));
   assert.ok(entries.some((item) => item.type === "assistant_message" && item.text.includes(token)));
   assert.ok(!JSON.stringify(entries).includes("UNTRUSTED_"));
   assert.equal(prReport.data.text, "");
@@ -164,13 +165,15 @@ try {
   const issue = (await list()).find(({ id }) => id === proposal.taskId);
   assert.equal(issue.trigger.event, "issues");
   const issueConnection = await connection(issue);
-  const body = JSON.stringify({ action: "opened", repository: { full_name: "demo/issues" }, issue: { id: 1234 } });
+  const body = JSON.stringify({ action: "opened", repository: { full_name: "demo/issues" }, issue: { id: 1234, number: 8 } });
   const signature = createHmac("sha256", issueConnection.secret).update(body).digest("hex");
   const response = await fetch(issueConnection.url, { method: "POST", body, headers: {
     "X-Hub-Signature-256": "sha256=" + signature, "X-GitHub-Event": "issues", "X-GitHub-Delivery": randomUUID(),
   } });
   assert.equal(response.status, 202);
-  await result(issue, "completed");
+  const issueReport = await result(issue, "completed");
+  assert.ok(JSON.stringify(await timeline(paseo.agents.ref(issueReport.data.runAgentId)))
+    .includes("https://github.com/demo/issues/issues/8"));
   const changedTask = { ...requested, prompt: "Updated instructions." };
   await fixturePrompt([{ action: "update_event_task", id: issue.id, revision: issue.revision, task: changedTask }]);
   const edit = await findDraft();

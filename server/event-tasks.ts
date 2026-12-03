@@ -5,6 +5,7 @@ import type { EventTask, EventTaskMutation } from "../shared/event-tasks.ts";
 import { createSerialQueue } from "./serial-queue.ts";
 
 type StoredTask = EventTask & { botId: string; secret: string };
+type ExternalEvent = { key: string; context: string };
 export const EVENT_RUN_KEY = "personal-assistants.event-run";
 export type EventRun = {
   id: string; botId: string; taskId: string; revision: number; chatId?: string;
@@ -55,18 +56,19 @@ export function createEventTasks(root: string) {
       if (run?.taskId === taskId && run.phase === "queued" && run.id !== except) state.runs[key] = null;
     }
   }
-  function enqueue(state: State, task: StoredTask, delivery: string, chatId?: string, eventKey?: string) {
+  function enqueue(state: State, task: StoredTask, delivery: string, chatId?: string, event?: ExternalEvent) {
     if (!task.enabled) return false;
     const hash = (value: string) => createHash("sha256").update(JSON.stringify([task.id, value])).digest("hex");
     const key = hash(delivery);
-    const signedKey = eventKey && "signed:" + hash(eventKey);
+    const signedKey = event && "signed:" + hash(event.key);
     // The delivery header is outside the GitHub signature. The signed object's
     // creation identifies the same event even when that header changes.
     if (Object.hasOwn(state.runs, key) || (signedKey && Object.hasOwn(state.runs, signedKey))) return false;
     if (signedKey) state.runs[signedKey] = null;
     state.runs[key] = {
       id: randomUUID(), messageId: randomUUID(), phase: "queued", createdAt: new Date().toISOString(),
-      botId: task.botId, taskId: task.id, revision: task.revision, chatId, agent: task.agent, prompt: task.prompt,
+      botId: task.botId, taskId: task.id, revision: task.revision, chatId, agent: task.agent,
+      prompt: event ? task.prompt + "\n\n" + event.context : task.prompt,
     };
     if (task.trigger.source !== "paseo") task.receivedAt ??= state.runs[key].createdAt;
     return true;
@@ -132,10 +134,10 @@ export function createEventTasks(root: string) {
       if (task.trigger.source === "paseo") throw new Error("TASK_NOT_FOUND");
       return { secret: task.secret, source: task.trigger.source };
     },
-    external: async (verified: StoredTask, delivery: string, eventKey?: string) => Boolean(await mutate((state) => {
+    external: async (verified: StoredTask, delivery: string, event?: ExternalEvent) => Boolean(await mutate((state) => {
       const task = state.tasks.find((task) => task.id === verified.id && task.secret === verified.secret &&
         JSON.stringify(task.trigger) === JSON.stringify(verified.trigger));
-      return task && enqueue(state, task, delivery, undefined, eventKey) ? true : undefined;
+      return task && enqueue(state, task, delivery, undefined, event) ? true : undefined;
     })),
     local: async (botId: string, chatId: string, turnId: string) => await mutate((state) => {
       const matching = state.tasks.filter((task) => task.botId === botId && task.trigger.source === "paseo");

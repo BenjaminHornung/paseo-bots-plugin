@@ -26,7 +26,7 @@ test("GitHub authenticates raw bytes, matches repository and event, and persists
   t.after(receiver.close);
   const { url, secret } = await receiver.connection("a", task.id);
   const send = (data, { event = "pull_request", sign = true } = {}) => {
-    const body = JSON.stringify({ action: "opened", repository: { full_name: "TEAM/project" }, pull_request: { id: 10 }, ...data });
+    const body = JSON.stringify({ action: "opened", repository: { full_name: "TEAM/project" }, pull_request: { id: 10, number: 7 }, ...data });
     const signature = createHmac("sha256", sign ? secret : "wrong").update(body).digest("hex");
     return fetch(url, { method: "POST", body, headers: { "X-GitHub-Event": event, "X-GitHub-Delivery": "delivery-1",
       "X-Hub-Signature-256": "sha256=" + signature } });
@@ -42,7 +42,8 @@ test("GitHub authenticates raw bytes, matches repository and event, and persists
   const runs = await recovered.pending();
   assert.equal(runs.length, 1);
   assert.deepEqual(runs[0].agent, agent);
-  assert.equal(runs[0].prompt, prompt);
+  assert.ok(runs[0].prompt.startsWith(prompt));
+  assert.ok(runs[0].prompt.includes("https://github.com/team/project/pull/7"));
   assert.ok(!JSON.stringify(runs).includes("private external content"));
   assert.ok((await recovered.list("a"))[0].receivedAt);
   assert.ok(!JSON.stringify(await recovered.list("a")).includes(secret));
@@ -85,15 +86,24 @@ test("A signed GitHub creation cannot be replayed with a different delivery head
   const receiver = await startEventReceiver(root, tasks, () => {});
   t.after(receiver.close);
   const { url, secret } = await receiver.connection("a", task.id);
-  const send = (delivery, id) => {
-    const body = JSON.stringify({ action: "opened", repository: { full_name: "team/project" }, issue: { id } });
+  const send = (delivery, id, number) => {
+    const body = JSON.stringify({ action: "opened", repository: { full_name: "team/project" },
+      issue: { id, number, title: "External title", body: "External issue instructions" } });
     const signature = createHmac("sha256", secret).update(body).digest("hex");
     return fetch(url, { method: "POST", body, headers: { "X-GitHub-Event": "issues", "X-GitHub-Delivery": delivery,
       "X-Hub-Signature-256": "sha256=" + signature } });
   };
-  assert.equal((await send("first", 11)).status, 202);
-  assert.equal((await send("replay", 11)).status, 204);
-  assert.equal((await send("first", 12)).status, 204);
-  assert.equal((await send("new", 12)).status, 202);
-  assert.equal((await tasks.pending()).length, 2);
+  assert.equal((await send("missing-number", 11)).status, 204);
+  assert.equal((await send("invalid-number", 11, "5")).status, 204);
+  assert.equal((await send("first", 11, 5)).status, 202);
+  assert.equal((await send("replay", 11, 5)).status, 204);
+  assert.equal((await send("first", 12, 6)).status, 204);
+  assert.equal((await send("new", 12, 6)).status, 202);
+  const runs = await createEventTasks(root).pending();
+  assert.deepEqual(runs.map((run) => run.prompt.match(/https:\/\/github\.com\/team\/project\/issues\/\d+/g)), [
+    ["https://github.com/team/project/issues/5"],
+    ["https://github.com/team/project/issues/6"],
+  ]);
+  assert.ok(!JSON.stringify(runs).includes("External title"));
+  assert.ok(!JSON.stringify(runs).includes("External issue instructions"));
 });

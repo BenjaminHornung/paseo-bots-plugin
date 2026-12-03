@@ -52,7 +52,7 @@ Open **Bot settings → Tasks → Event tasks**. Choose a generic Webhook, a Git
 
 For remote senders, forward `/bot-events/` on your HTTPS reverse proxy to the loopback address shown in **Connection settings**. The listener keeps its port across restarts. Set `PASEO_BOT_EVENTS_PUBLIC_URL` in the daemon's environment to show the public HTTPS origin in copyable URLs. Keep the daemon running to receive events. Copy the signing secret or Bearer token from the task's connection settings.
 
-- **GitHub** — Add the task's Payload URL and Secret in the repository's Webhooks settings. Choose `application/json` and select **Pull requests** or **Issues** for the task. Open a new PR or issue to verify delivery.
+- **GitHub** — Add the task's Payload URL and Secret in the repository's Webhooks settings. Choose `application/json` and select **Pull requests** or **Issues** for the task. Open a new PR or issue to verify delivery. Each run receives the event type and the GitHub URL of the newly opened item in addition to the task instructions.
 - **Generic Webhook** — Send a POST with `Authorization: Bearer <token>`. Send an `Idempotency-Key` and reuse it for retries of the same delivery.
 
 ## Local development
