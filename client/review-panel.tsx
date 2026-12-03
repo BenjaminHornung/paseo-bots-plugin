@@ -1,15 +1,15 @@
-import { useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
-import { AccessibilityInfo, Platform, Pressable, ScrollView, View, type ViewStyle } from "react-native";
+import { useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { AccessibilityInfo, Platform, Pressable, ScrollView, Switch, View, type ViewStyle } from "react-native";
 import { useTranslation } from "@getpaseo/plugin/client";
-import { Icon, Markdown, SettingsSwitch } from "@getpaseo/plugin/client/ui";
+import { Icon, Markdown, SettingsRow, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import type { HubBindingPreview, NewBotSkill, NewBotTaskReview, Profile, ReviewDraft, SkillManagementReview, TaskChangeReview } from "../shared/bots";
 import { agentConfigSummary } from "./bot-agent-settings";
 import { isUnattendedMode } from "../shared/task-permissions";
 import { assistantErrorKey } from "./data";
 import { ReviewTextDiff } from "./review-text-diff";
 import { messages } from "./strings";
-import { ActionBar, Button, Message, ModalLoading, ModalText, Portrait, Status, row, useUiMetrics, type Theme } from "./ui";
-import { focusFirstControl, reviewFocus } from "./web";
+import { ActionBar, Button, ErrorDescription, Message, ModalLoading, ModalText, Portrait, ReviewControlReveal, Status, row, useUiMetrics, type Theme } from "./ui";
+import { describeInvalidControl, reviewFocus } from "./web";
 
 type TextFor = ReturnType<typeof useTranslation<typeof messages.resources.en>>["t"];
 const titles = {
@@ -228,13 +228,15 @@ function CreationGroup({ theme, label, summary, expanded, onToggle, children, bu
   </View>;
 }
 
-function CreationTask({ task, theme, t, created, selected, busy, onSelect, onRetry, retrying, issue, issueTarget, issueHeading }: {
+function CreationTask({ task, theme, t, created, selected, busy, onSelect, onRetry, retrying, issue, issueTarget, issueSwitch }: {
   task: NewBotTaskReview; theme: Theme; t: TextFor; created: boolean; selected: boolean; busy: boolean;
   onSelect(value: boolean): void; onRetry?(): void; retrying?: boolean;
-  issue?: string; issueTarget?: Ref<View>; issueHeading?: Ref<View>;
+  issue?: string; issueTarget?: Ref<View>; issueSwitch?: (control: Switch | null) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const errorId = useId();
   const name = task.name ?? t("reviewUnnamedSchedule");
+  const enableLabel = t("reviewEnableNewTask", { name });
   const settings = [
     [t("reviewCadence"), task.cron ?? task.sourceSchedule],
     [t("reviewTimezone"), task.timezone],
@@ -242,15 +244,24 @@ function CreationTask({ task, theme, t, created, selected, busy, onSelect, onRet
   ] as const;
   return <View style={{ gap: 6, paddingVertical: 8 }}>
     <View ref={issueTarget} collapsable={false} style={{ gap: 6 }}>
-      <View ref={issueHeading} accessible={Platform.OS !== "web" && !!issue} accessibilityRole={issue ? "header" : undefined}>
-        <ModalText theme={theme} strong>{name}</ModalText>
-      </View>
+      <ModalText theme={theme} strong>{name}</ModalText>
       {task.sourceActive !== undefined && <ModalText theme={theme} muted size="caption">
         {t(task.sourceActive ? "reviewSourceTaskEnabled" : "reviewSourceTaskPaused")}
       </ModalText>}
-      {!created && <SettingsSwitch label={t("reviewEnableNewTask", { name })} value={selected}
-        disabled={busy || (!!task.error && !selected)} onValueChange={onSelect} />}
-      {issue && <Message theme={theme} text={issue} />}
+      {!created && <SettingsRow label={enableLabel}>
+        <View style={{ borderWidth: 1, borderRadius: 16, padding: 2,
+          borderColor: issue ? theme.colors.statusDanger : "transparent" }}>
+          <Switch ref={(control) => {
+            issueSwitch?.(control);
+            describeInvalidControl(control, issue ? errorId : undefined);
+          }} accessibilityLabel={enableLabel} value={selected}
+            accessibilityHint={Platform.OS !== "web" ? issue : undefined}
+            trackColor={{ false: theme.colors.surface1, true: theme.colors.accent }}
+            thumbColor={selected ? theme.colors.accentForeground : theme.colors.foregroundMuted}
+            disabled={busy || (!!task.error && !selected)} onValueChange={onSelect} />
+        </View>
+      </SettingsRow>}
+      {issue && <ErrorDescription id={errorId} text={issue} />}
     </View>
     {created && <ModalText theme={theme} muted>
       {t(task.state === "created" ? "reviewTaskCreated" : task.state === "failed" ? "reviewTaskFailed" : "reviewTaskSkipped")}
@@ -298,8 +309,18 @@ export function ReviewPanel({ draft, theme, t, error, changed, loading, disabled
   const creationContent = useRef<View>(null);
   const taskButton = useRef<View>(null);
   const issueTarget = useRef<View>(null);
-  const issueHeading = useRef<View>(null);
+  const issueSwitch = useRef<Switch>(null);
   const openedTasks = useRef(false);
+  const revealControl = useCallback((control: View, focus: boolean) => {
+    if (Platform.OS === "web") {
+      reviewFocus(control)?.reveal(focus);
+    } else if (creationContent.current) {
+      control.measureLayout(creationContent.current, (_x, y) => {
+        body.current?.scrollTo({ y, animated: false });
+        if (focus) AccessibilityInfo.sendAccessibilityEvent(control, "focus");
+      });
+    }
+  }, []);
   const labels = draft && reviewLabels(draft);
   const creation = draft?.kind === "bot.create" ? draft : undefined;
   const created = creation?.created === true;
@@ -323,11 +344,10 @@ export function ReviewPanel({ draft, theme, t, error, changed, loading, disabled
       body.current?.scrollTo({ y, animated: false });
       if (!taskIssue || disabled) return;
       if (Platform.OS === "web") {
-        if (indexed) focusFirstControl(target, '[role="switch"]');
-        else reviewFocus(target)?.reveal(true);
+        reviewFocus(indexed ? issueSwitch.current : target)?.reveal(true);
       } else {
-        const heading = indexed ? issueHeading.current : target;
-        if (heading) AccessibilityInfo.sendAccessibilityEvent(heading, "focus");
+        const control = indexed ? issueSwitch.current : target;
+        if (control) AccessibilityInfo.sendAccessibilityEvent(control, "focus");
       }
     });
     return () => { current = false; };
@@ -369,7 +389,8 @@ export function ReviewPanel({ draft, theme, t, error, changed, loading, disabled
   const taskDetails = tasks?.map((task, index) => <CreationTask key={index} {...{ task, theme, t, created }}
     selected={selectedTasks.includes(index)} busy={disabled} retrying={retryingTask === index}
     {...(taskIssue?.index === index && {
-      issue: `${t(taskIssue.reason)} ${t("reviewTaskItemRecovery")}`, issueTarget, issueHeading,
+      issue: `${t(taskIssue.reason)} ${t("reviewTaskItemRecovery")}`, issueTarget,
+      issueSwitch: (control: Switch | null) => { issueSwitch.current = control; },
     })}
     onSelect={(value) => onTaskSelection(index, value)}
     onRetry={failures.length > 1 && task.state === "failed" ? () => onRetryTask(index) : undefined} />);
@@ -384,7 +405,7 @@ export function ReviewPanel({ draft, theme, t, error, changed, loading, disabled
           expanded={profileExpanded} onToggle={() => { if (!profileExpanded) onExpand(); onProfileToggle(); }}>
           <SettingsSwitch label={t("memoryEnabled")} value={memoryEnabled}
             disabled={disabled} onValueChange={onMemoryEnabledChange} />
-          {profileFields}
+          <ReviewControlReveal.Provider value={revealControl}>{profileFields}</ReviewControlReveal.Provider>
         </CreationGroup>}
         {!created && !!skills?.length && <CreationGroup theme={theme} label={t("reviewPrivateSkills")}
           summary={t("reviewSkillCount", { count: skills.length })} expanded={skillsExpanded}

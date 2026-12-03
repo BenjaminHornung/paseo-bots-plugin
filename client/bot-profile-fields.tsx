@@ -23,12 +23,13 @@ const colors = [
 
 export function BotProfileFields({ theme, data, profile, onChange, id, hostId, hostField, pending = data.pending,
   swatchSurface = theme.colors.surface1,
-  nameError, nameFocusRequest, colorValidation, agentFocusRequest }: {
+  nameError, nameFocusRequest, colorValidation, agentFocusRequest, agentIssue }: {
   theme: Theme; data: AssistantData; profile: Profile; onChange(fields: Partial<Profile>): void;
   id?: string; hostId?: string; hostField?: ReactNode; pending?: boolean; nameError?: string; nameFocusRequest?: number;
   swatchSurface?: string;
   colorValidation?: Ref<ColorValidation>;
   agentFocusRequest?: number;
+  agentIssue?: React.ComponentProps<typeof BotAgentSettings>["issue"];
 }) {
   const { t } = data;
   const { target } = useUiMetrics();
@@ -41,7 +42,7 @@ export function BotProfileFields({ theme, data, profile, onChange, id, hostId, h
   const column = { flexBasis: 140, flexGrow: 1, flexShrink: 1, minWidth: 0 };
   const setColor = (color: string) => onChange({ color });
   const agentSettings = <BotAgentSettings key={hostId} {...{ theme, data, id, hostId, pending }}
-    focusRequest={agentFocusRequest} config={agentConfig} onChange={(agentConfig) => onChange({ agentConfig })} />;
+    focusRequest={agentFocusRequest} issue={agentIssue} config={agentConfig} onChange={(agentConfig) => onChange({ agentConfig })} />;
 
   return <View style={{ gap: 12 }}>
     <View style={{ ...wrapRow, alignItems: "flex-start", gap: 12 }}>

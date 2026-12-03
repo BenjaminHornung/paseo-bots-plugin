@@ -1,6 +1,6 @@
 import { createContext, useContext, useId, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
 import type { PluginHostProps } from "@getpaseo/plugin/client";
-import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
+import { Icon, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { ActivityIndicator, Platform, Pressable, Text, View, type PressableStateCallbackType, type TextInput as NativeTextInput, type TextInputProps, type TextStyle } from "react-native";
 import type { Bot } from "../shared/bots";
 import type { AssistantData } from "./data";
@@ -11,6 +11,7 @@ export const row = { flexDirection: "row" as const, gap: 8, alignItems: "center"
 export const wrapRow = { ...row, flexWrap: "wrap" as const };
 
 const uiMetrics = createContext<ReturnType<typeof getUiTypography> & { target: number; inset: number } | null>(null);
+export const ReviewControlReveal = createContext<((control: View, focus: boolean) => void) | undefined>(undefined);
 
 export function UiMetrics({ compact, children }: { compact: boolean; children: ReactNode }) {
   const typography = useSyncExternalStore(subscribeToUiTypography, getUiTypography, getUiTypography);
@@ -225,4 +226,13 @@ export function Message({ theme, text }: { theme: Theme; text: string }) {
     </View>
     <View style={{ flex: 1, minWidth: 0 }}><ModalText theme={theme} size="caption">{text}</ModalText></View>
   </View>;
+}
+
+export function useFloatingMessage() {
+  const toast = useToast();
+  return (text: string) => toast.error(text);
+}
+
+export function ErrorDescription({ id, text }: { id: string; text: string }) {
+  return Platform.OS === "web" ? <Text nativeID={id} style={{ display: "none" }}>{text}</Text> : null;
 }

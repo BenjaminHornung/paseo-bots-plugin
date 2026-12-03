@@ -1,9 +1,18 @@
 import { Platform } from "react-native";
 
-export function focusFirstControl(container: unknown, selector = 'button:not(:disabled), [role="button"][tabindex="0"], [role="checkbox"][tabindex="0"]') {
+export function focusFirstControl(container: unknown) {
   if (Platform.OS !== "web") return;
   const node = container as { querySelector(selector: string): { focus(): void } | null } | null;
-  node?.querySelector(selector)?.focus();
+  node?.querySelector('button:not(:disabled), [role="button"][tabindex="0"], [role="checkbox"][tabindex="0"]')?.focus();
+}
+
+export function describeInvalidControl(control: unknown, descriptionId?: string) {
+  if (Platform.OS !== "web" || !control) return;
+  const node = control as { setAttribute(name: string, value: string): void; removeAttribute(name: string): void };
+  for (const [attribute, value] of [["aria-describedby", descriptionId], ["aria-invalid", descriptionId && "true"]] as const) {
+    if (value) node.setAttribute(attribute, value);
+    else node.removeAttribute(attribute);
+  }
 }
 
 const settingsKey = "@paseo:app-settings";

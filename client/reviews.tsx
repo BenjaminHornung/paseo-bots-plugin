@@ -6,9 +6,10 @@ import { reviewChanges, reviewRpc, type Profile, type ReviewDraft, type ReviewRo
 import { BotProfileFields } from "./bot-profile-fields";
 import type { ColorValidation } from "./color-picker";
 import { assistantErrorKey, useAssistantData } from "./data";
+import { agentConfigErrorField, changedAgentConfigError } from "./review-content";
 import { ReviewPanel, reviewLabels, reviewObjectName } from "./review-panel";
 import { messages } from "./strings";
-import { ModalText, UiMetrics, wrapRow, type Theme } from "./ui";
+import { ModalText, UiMetrics, useFloatingMessage, wrapRow, type Theme } from "./ui";
 import { observeChatViewport, reviewFocus } from "./web";
 
 type Resolve = "confirm" | "discard" | "retry";
@@ -16,10 +17,6 @@ type RowProps = PluginTimelineItemProps<ReviewRow>;
 const rowLabels = {
   pending: "reviewExpired", confirmed: "reviewConfirmed", queued: "reviewQueued", discarded: "reviewDiscarded", replaced: "reviewReplaced",
 } as const;
-const profileConfigErrors = new Set([
-  "BOT_AGENT_UNAVAILABLE", "BOT_PROVIDER_UNAVAILABLE", "BOT_MODEL_UNAVAILABLE",
-  "BOT_THINKING_UNAVAILABLE", "BOT_MODE_UNAVAILABLE", "BOT_OPTIONS_UNAVAILABLE",
-].map(assistantErrorKey));
 const taskConfigErrors = new Set(["TASK_AGENT_UNAVAILABLE", "TASK_MODE_REQUIRED", "TASK_PROMPT_REQUIRED", "TASK_CADENCE_UNSUPPORTED"]);
 
 export function installReviews(client: PluginClientContext, cache: QueryClient) {
@@ -201,6 +198,7 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
 }) {
   const data = useAssistantData();
   const { t } = data;
+  const showError = useFloatingMessage();
   const { height } = useWindowDimensions();
   const card = useRef<View>(null);
   const [viewport, setViewport] = useState<number>();
@@ -268,11 +266,14 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
             if (op === "confirm" && profile) {
               if (result.taskIndex !== undefined && selectedTasks.includes(result.taskIndex)) {
                 setTaskIssue({ index: result.taskIndex, reason });
+                const name = active.kind === "bot.create" ? active.tasks?.[result.taskIndex]?.name : undefined;
+                showError(`${name ?? t("reviewUnnamedSchedule")} · ${t(reason)} ${t("reviewTaskItemRecovery")}`);
                 return false;
               }
-              if (profileConfigErrors.has(reason)) {
+              if (agentConfigErrorField(reason)) {
                 setProfileExpanded(true);
                 requestAgentFocus((count) => count + 1);
+                showError(t(reason));
               } else if (taskConfigErrors.has(result.error)) {
                 setTaskIssue({ reason });
                 return false;
@@ -303,7 +304,9 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
   const state = error === "reviewExpired" ? "reviewExpired"
     : active?.kind === "bot.create" && active.created ? "reviewBotCreated" : "reviewPending";
   const nameError = nameFocusRequest > 0 && profile && !profile.name.trim() ? t("reviewNameRequired") : undefined;
-  const errorText = loadFailed ? t("failed") : error && error !== "reviewExpired" ? t(error) : "";
+  const agentField = profile ? agentConfigErrorField(error) : undefined;
+  const agentIssue = agentField && error && error !== "reviewExpired" ? { field: agentField, text: t(error) } : undefined;
+  const errorText = loadFailed ? t("failed") : !agentIssue && error && error !== "reviewExpired" ? t(error) : "";
   const identity = <ModalText theme={theme} strong numberOfLines={2}>{name || t("reviewOpen")}</ModalText>;
   const status = <ModalText theme={theme} muted size="caption">{t(state)}</ModalText>;
   const action = title && <ModalText theme={theme} muted size="caption">{title}</ModalText>;
@@ -335,12 +338,12 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
       loading={loading && !active} disabled={locked || loading || loadFailed || error === "reviewExpired"}
       changed={scope.conflictId === id || row?.conflict}
       error={errorText}
-      profileFields={profile && <BotProfileFields {...{ theme, data, profile, nameError, nameFocusRequest, colorValidation, agentFocusRequest }} hostId={host.id}
+      profileFields={profile && <BotProfileFields {...{ theme, data, profile, nameError, nameFocusRequest, colorValidation, agentFocusRequest, agentIssue }} hostId={host.id}
         hostField={<ModalText theme={theme}>{host.label?.trim() || host.id || t("reviewHostUnselected")}</ModalText>}
         pending={locked || loading} onChange={(fields) => {
           setEdited((current) => ({ ...(current ?? profile), ...fields }));
           if ("agentConfig" in fields) {
-            setError((current) => current && current !== "reviewExpired" && profileConfigErrors.has(current) ? "" : current);
+            setError((current) => changedAgentConfigError(current, profile.agentConfig, fields.agentConfig) ? "" : current);
           }
         }} />}
       onResolve={(op) => void resolve(op)}
