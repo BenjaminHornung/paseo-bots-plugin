@@ -1,9 +1,9 @@
 import { Platform } from "react-native";
 
-export function focusFirstControl(container: unknown) {
+export function focusFirstControl(container: unknown, selector = 'button:not(:disabled), [role="button"][tabindex="0"], [role="checkbox"][tabindex="0"]') {
   if (Platform.OS !== "web") return;
   const node = container as { querySelector(selector: string): { focus(): void } | null } | null;
-  node?.querySelector('button:not(:disabled), [role="button"][tabindex="0"], [role="checkbox"][tabindex="0"]')?.focus();
+  node?.querySelector(selector)?.focus();
 }
 
 const settingsKey = "@paseo:app-settings";

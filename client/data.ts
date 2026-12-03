@@ -98,6 +98,7 @@ export function assistantErrorKey(code: string) {
     case "PRIMARY_ASSISTANT": return "updateAssistantHost";
     case "ASSISTANT_BUSY": return "assistantBusy";
     case "BOT_AGENT_UNAVAILABLE": return "botAgentUnavailable";
+    case "BOT_PROVIDER_UNAVAILABLE": return "botProviderUnavailable";
     case "BOT_MODEL_UNAVAILABLE": return "botModelUnavailable";
     case "BOT_THINKING_UNAVAILABLE": return "botThinkingUnavailable";
     case "BOT_MODE_UNAVAILABLE": return "botModeUnavailable";

@@ -363,6 +363,7 @@ export const reviewRpc = defineRpc({
     replacementId: id.optional(),
     anchor: reviewRow.optional(),
     error: z.string().optional(),
+    taskIndex: z.number().int().nonnegative().optional(),
   }),
 });
 const reviewScope = z.object({ botId, agentId: id, workspaceId: id, anchorId: id, conflictId: id.optional(), revision: z.number().int().positive(), draftIds: z.array(id) });
