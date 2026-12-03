@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useHosts, usePaseo, useTranslation, type PluginClientContext, type PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import { Icon, Markdown, Modal } from "@getpaseo/plugin/client/ui";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Linking, View } from "react-native";
 import type { z } from "zod";
 import type { scheduledResult } from "../shared/bots";
@@ -9,7 +9,7 @@ import { useAssistantData } from "./data";
 import { EventNotice, EventTaskEditor, useEventTasks } from "./event-tasks";
 import { SchedulePermissionSettings } from "./schedule-agent";
 import { messages } from "./strings";
-import { Button, ModalText, UiMetrics, useUiMetrics, wrapRow } from "./ui";
+import { Button, ModalDismiss, ModalText, UiMetrics, useUiMetrics, wrapRow } from "./ui";
 
 type Props = PluginTimelineItemProps<z.infer<typeof scheduledResult>> & {
   openScreen: PluginClientContext["openScreen"];
@@ -36,6 +36,7 @@ function ScheduleNotice({ item: { data }, theme, host, openScreen }: Props) {
   const assistant = useAssistantData();
   const [width, setWidth] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const childDismiss = useRef<(() => void) | null>(null);
   const { botId, scheduleId, eventTaskId, runAgentId, startedAt, permissionStopped } = data;
   const permission = data.state === "permission";
   const repairEvent = Boolean(eventTaskId && !permission && !runAgentId);
@@ -116,13 +117,19 @@ function ScheduleNotice({ item: { data }, theme, host, openScreen }: Props) {
       {data.hubUrl && <HubActivity theme={theme} url={data.hubUrl} label={t("hubRunLink")} />}
     </View>}
     {settingsOpen && connected && botId && task?.agent && <Modal open title={t(repairEvent ? "eventViewTask" : "schedulePermissions")}
-      onOpenChange={(visible) => { if (!visible) setSettingsOpen(false); }}>
+      onOpenChange={(visible) => {
+        if (visible) return;
+        if (childDismiss.current) childDismiss.current();
+        else setSettingsOpen(false);
+      }}>
       <Modal.Content contentContainerStyle={{ paddingHorizontal: inset, paddingVertical: 20 }}>
-        {repairEvent && "revision" in task
-          ? <EventTaskEditor {...{ task, hostId, theme }} data={assistant} id={botId}
-            onClose={() => setSettingsOpen(false)} onConnect={() => setSettingsOpen(false)} />
-          : <SchedulePermissionSettings {...{ task, hostId, theme }} agent={task.agent} data={assistant} id={botId}
-            onClose={() => setSettingsOpen(false)} />}
+        <ModalDismiss.Provider value={childDismiss}>
+          {repairEvent && "revision" in task
+            ? <EventTaskEditor {...{ task, hostId, theme }} data={assistant} id={botId}
+              onClose={() => setSettingsOpen(false)} onConnect={() => setSettingsOpen(false)} />
+            : <SchedulePermissionSettings {...{ task, hostId, theme }} agent={task.agent} data={assistant} id={botId}
+              onClose={() => setSettingsOpen(false)} />}
+        </ModalDismiss.Provider>
       </Modal.Content>
     </Modal>}
   </>;

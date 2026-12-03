@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { EventHelpDismiss } from "./event-tasks";
 import { useAgent, useComposers, useHosts, type AgentRef, type PluginComposer, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { Icon, Modal } from "@getpaseo/plugin/client/ui";
 import { AccessibilityInfo, ActivityIndicator, Animated, Easing, Platform, Pressable, Text, View, useWindowDimensions } from "react-native";
 import { BOT_HOST_METADATA_KEY, BOT_METADATA_KEY, type Bot, type ReviewScope } from "../shared/bots";
 import { useAssistantChanges, useAssistantData, useAssistantList, type AssistantData } from "./data";
 import { AssistantSettings } from "./settings";
-import { Muted, Portrait, Status, row, useUiMetrics, type Theme } from "./ui";
+import { ModalDismiss, Muted, Portrait, Status, row, useUiMetrics, type Theme } from "./ui";
 
 const BOT_COLUMN_GAP = 6;
 const MIN_BOT_TILE_WIDTH = 80;
@@ -187,7 +186,7 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
   const activeBotId = focusedComposer?.agent.metadata[BOT_METADATA_KEY];
   const activeHostId = focusedComposer?.agent.metadata[BOT_HOST_METADATA_KEY] ?? host.id;
   const latestOpen = useRef(0);
-  const eventHelpDismiss = useRef<(() => void) | null>(null);
+  const childDismiss = useRef<(() => void) | null>(null);
   const [settings, setSettings] = useState<{ id?: string; hostId?: string; title: string } | null>(null);
   const [gridWidth, setGridWidth] = useState(0);
   const browser = globalThis as { matchMedia?: (query: string) => { matches: boolean } };
@@ -286,16 +285,16 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
       icon={settingsBot ? <Portrait bot={settingsBot} size={24} /> : undefined}
       onOpenChange={(open) => {
         if (open) return;
-        if (eventHelpDismiss.current) eventHelpDismiss.current();
+        if (childDismiss.current) childDismiss.current();
         else setSettings(null);
       }}>
       <Modal.Content contentContainerStyle={{ paddingHorizontal: inset, paddingVertical: 20 }}>
-        <EventHelpDismiss.Provider value={eventHelpDismiss}>
+        <ModalDismiss.Provider value={childDismiss}>
           <AssistantSettings key={settings.id ?? "new"} id={settings.id} live={live} theme={theme}
             hostId={settings.hostId} hosts={hosts} reachableHostIds={reachable} registeredHostIds={registered}
             currentHostId={host.id} currentHostLabel={host.label}
             onClose={() => setSettings(null)} />
-        </EventHelpDismiss.Provider>
+        </ModalDismiss.Provider>
       </Modal.Content>
     </Modal>}
   </>;

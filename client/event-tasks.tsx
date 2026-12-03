@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { copyText, Icon, Modal } from "@getpaseo/plugin/client/ui";
 import { Platform, Pressable, View, useWindowDimensions } from "react-native";
@@ -8,7 +8,7 @@ import { agentChoices, modelThinking, providerLabel, useAgentOptions, useAgentPr
 import { readableMuted } from "./colors";
 import { AgentSelect } from "./bot-agent-settings";
 import { useAssistantData, type AssistantData } from "./data";
-import { ActionBar, Button, ConfirmDelete, Field, Message, ModalLoading, ModalState, ModalText, Muted, useUiMetrics, wrapRow, type Theme } from "./ui";
+import { ActionBar, Button, ConfirmDelete, Field, Message, ModalDismiss, ModalLoading, ModalState, ModalText, Muted, useUiMetrics, wrapRow, type Theme } from "./ui";
 
 type Trigger = EventTaskConfig["trigger"];
 type Props = { id: string; hostId?: string; theme: Theme; data: AssistantData };
@@ -230,8 +230,6 @@ export function EventTaskEditor(props: Props & {
   </View>;
 }
 
-export const EventHelpDismiss = createContext<RefObject<(() => void) | null> | null>(null);
-
 export function EventConnectionSettings(props: Props & { taskId: string; onClose(): void; dialogSource?: "webhook" | "github" }) {
   const { data, theme, id, hostId, taskId, onClose, dialogSource } = props;
   const { t } = data;
@@ -271,7 +269,7 @@ export function EventConnectionSettings(props: Props & { taskId: string; onClose
 
   const helpPanel = useRef<View>(null);
   const dialogDismiss = useRef<(() => void) | null>(null);
-  const settingsDismiss = useContext(EventHelpDismiss);
+  const settingsDismiss = useContext(ModalDismiss);
   const helpDismiss = dialogSource ? dialogDismiss : settingsDismiss;
   useLayoutEffect(() => {
     if (!help || !helpDismiss) return;

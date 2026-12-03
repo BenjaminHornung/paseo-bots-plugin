@@ -1,11 +1,12 @@
-import { useContext, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
-import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
-import { Platform, Pressable, Switch, View } from "react-native";
+import { useCallback, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { Icon } from "@getpaseo/plugin/client/ui";
+import { Platform, Pressable, ScrollView, Switch, View } from "react-native";
 import type { BotAgentConfig } from "../shared/bots";
 import { agentChoices, modelThinking, providerLabel, useAgentOptions, useAgentProviders } from "./agent-options";
 import type { AssistantData } from "./data";
 import { Button, ErrorDescription, ModalLoading, ModalText, ReviewControlReveal, row, useUiMetrics, type Theme } from "./ui";
 import type { agentConfigErrorField } from "./review-content";
+import { SelectPopup } from "./select-popup";
 
 type Choice<Value extends string = string> = { value: Value; label: string };
 type SelectField<Value extends string = string> = {
@@ -139,31 +140,52 @@ export function AgentSelect<Value extends string>({ theme, field, expanded, onTo
   controlRef?: Ref<View>; descriptionId?: string; error?: string;
 }) {
   const { target } = useUiMetrics();
+  const anchor = useRef<View>(null);
+  const setAnchor = useCallback((node: View | null) => {
+    anchor.current = node;
+    if (typeof controlRef === "function") return controlRef(node);
+    if (controlRef) controlRef.current = node;
+  }, [controlRef]);
+  const popupId = useId();
+  const visible = expanded && !field.disabled;
+  const web = Platform.OS === "web";
+  useLayoutEffect(() => {
+    if (expanded && field.disabled) onClose();
+  }, [expanded, field.disabled, onClose]);
   const label = field.choices.find(({ value }) => value === field.value)?.label ?? (field.value || "—");
   const line = (text: string): ReactNode => <View style={{ flex: 1, minWidth: 0 }}>
     <ModalText theme={theme} numberOfLines={1}>{text}</ModalText>
   </View>;
+  const options = field.choices.map((item) => <Pressable key={item.value} role={web ? "option" : "button"} tabIndex={web ? -1 : undefined}
+    accessibilityLabel={item.label} aria-selected={web ? field.value === item.value : undefined}
+    accessibilityState={{ selected: field.value === item.value }}
+    onPress={() => {
+      if (web) (anchor.current as unknown as HTMLElement)?.focus({ preventScroll: true });
+      if (item.value !== field.value) field.change(item.value);
+      onClose();
+    }}
+    style={({ hovered, pressed, focused }: { hovered?: boolean; pressed: boolean; focused?: boolean }) => ({
+      ...row, minHeight: target, paddingHorizontal: 8,
+      backgroundColor: hovered || pressed || focused ? theme.colors.surface1 : "transparent",
+      outlineOffset: web ? -2 : undefined,
+    })}>
+    {line(item.label)}
+    {field.value === item.value && <Icon name="Check" size={13} color={theme.colors.accent} />}
+  </Pressable>);
   return <>
-    <Pressable ref={controlRef} accessibilityRole="button" accessibilityLabel={field.label} accessibilityValue={{ text: label }}
+    <Pressable ref={setAnchor} accessibilityRole="button" accessibilityLabel={field.label} accessibilityValue={{ text: label }}
       aria-describedby={descriptionId} aria-invalid={!!error || undefined} accessibilityHint={Platform.OS !== "web" ? error : undefined}
-      accessibilityState={{ expanded, disabled: field.disabled }} disabled={field.disabled} onPress={onToggle}
+      aria-haspopup={web ? "listbox" : undefined} aria-controls={web && visible ? popupId : undefined}
+      accessibilityState={{ expanded: visible, disabled: field.disabled }} disabled={field.disabled} onPress={onToggle}
       style={{ ...row, minHeight: target, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, borderWidth: 1,
         borderColor: error ? theme.colors.statusDanger : theme.colors.border,
         backgroundColor: theme.colors.surface0, opacity: field.disabled ? 0.55 : 1 }}>
       {line(label)}
       <Icon name="ChevronsUpDown" size={13} color={theme.colors.foregroundMuted} />
     </Pressable>
-    {expanded && !field.disabled && <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled"
-      style={{ maxHeight: 180, borderWidth: 1, borderColor: theme.colors.border, borderRadius: 6, backgroundColor: theme.colors.surface0 }}>
-      {field.choices.map((item) => <Pressable key={item.value} accessibilityRole="button"
-        accessibilityState={{ selected: field.value === item.value }}
-        onPress={() => { if (item.value !== field.value) field.change(item.value); onClose(); }}
-        style={({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) => ({
-          ...row, minHeight: target, paddingHorizontal: 8, backgroundColor: hovered || pressed ? theme.colors.surface1 : "transparent",
-        })}>
-        {line(item.label)}
-        {field.value === item.value && <Icon name="Check" size={13} color={theme.colors.accent} />}
-      </Pressable>)}
-    </ScrollView>}
+    {visible && <SelectPopup anchor={anchor} id={popupId} label={field.label} theme={theme} onClose={onClose}
+      desiredHeight={Math.min(180, field.choices.length * target + 2)}>
+      {web ? options : <ScrollView keyboardShouldPersistTaps="handled">{options}</ScrollView>}
+    </SelectPopup>}
   </>;
 }
