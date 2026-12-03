@@ -3,6 +3,7 @@ import { Platform, View, useWindowDimensions } from "react-native";
 import { type PluginClientContext, type PluginButtonRegistration, type PluginTimelineItemProps, useTranslation } from "@getpaseo/plugin/client";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { reviewChanges, reviewRpc, type Profile, type ReviewDraft, type ReviewRow, type ReviewScope } from "../shared/bots";
+import { EventConnectionButton, EventNotice } from "./event-tasks";
 import { BotProfileFields } from "./bot-profile-fields";
 import type { ColorValidation } from "./color-picker";
 import { assistantErrorKey, useAssistantData } from "./data";
@@ -126,6 +127,17 @@ export function installReviews(client: PluginClientContext, cache: QueryClient) 
     return <UiMetrics compact={layout.compact || layout.platform !== "web"}>
       {(group ?? (receipt ? [data] : [])).map((item) => {
         if (item.state === "anchor") return null;
+        if (item.eventTask) {
+          const { botId, taskId, source, waiting } = item.eventTask;
+          const connect = source !== "paseo" && <QueryClientProvider client={cache}>
+            <EventConnectionButton {...{ theme, taskId, source }} hostId={host.id} id={botId} />
+          </QueryClientProvider>;
+          return <EventNotice key={item.id} theme={theme} testID="bot-event-saved" title={t("eventSaved")} action={connect}>
+            <ModalText theme={theme} size="caption" muted>
+              {t(source === "paseo" ? "eventReady" : waiting ? "eventWaiting" : "eventReceiving")}
+            </ModalText>
+          </EventNotice>;
+        }
         const label = item.created ? "reviewCreated"
           : item.hubAction && item.state === "confirmed" ? (item.hubAction === "bind" ? "hubBound" : "hubUnbound")
           : rowLabels[item.state];
@@ -320,7 +332,9 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
     maxHeight, borderWidth: 1, borderColor: theme.colors.border, borderRadius: 8, backgroundColor: theme.colors.surface1,
   }}>
     <View testID="paseo-bots-review-header" style={{ gap: 4, padding: 12 }} accessibilityLiveRegion="polite">
-      {active?.kind === "bot.create" ? <View style={{ ...wrapRow, justifyContent: "space-between", alignItems: "flex-start" }}>
+      {active?.kind === "event-task.change" ? <View style={{ ...wrapRow, justifyContent: "space-between" }}>
+        <ModalText theme={theme} strong>{title}</ModalText>{status}
+      </View> : active?.kind === "bot.create" ? <View style={{ ...wrapRow, justifyContent: "space-between", alignItems: "flex-start" }}>
         <View style={{ flex: 1, minWidth: 0, gap: 4 }}>{identity}{status}</View>
         {action}
       </View> : <>

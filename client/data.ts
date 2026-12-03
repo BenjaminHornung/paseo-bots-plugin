@@ -89,6 +89,8 @@ export function useAssistantChanges() {
 
 export function assistantErrorKey(code: string) {
   switch (code) {
+    case "EVENT_TASK_CHANGED": return "eventChanged";
+    case "EVENT_RECEIVER_UNAVAILABLE": return "eventReceiverUnavailable";
     case "TRIGGER_CHANGED": return "hubNeedsReview";
     case "ALREADY_BOUND": return "hubAlreadyBound";
     case "HUB_NOT_CONNECTED": return "hubNotConnected";

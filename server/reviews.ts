@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { HubBindingPreview, Profile, ReviewDraft, SkillManagementReview, TaskChangeReview } from "../shared/bots";
+import type { EventTaskReview } from "../shared/event-tasks";
 import { prepareBotCreation, type BotCreation } from "./bot-creation.ts";
 import type { createBotImports } from "./bot-import.ts";
 import { createSerialQueue } from "./serial-queue.ts";
@@ -8,7 +9,7 @@ import { newProfile, type createStore } from "./store.ts";
 
 type SkillInput = { id: string; description: string; body: string };
 type ManagedReview = {
-  preview: SkillManagementReview | TaskChangeReview | HubBindingPreview;
+  preview: SkillManagementReview | TaskChangeReview | HubBindingPreview | EventTaskReview;
   revision?: string;
   apply(): Promise<void>;
 };
@@ -16,7 +17,7 @@ export type ReviewInput = { replace?: string } & (
   | ({ kind: "bot.create"; profile: Pick<Profile, "name"> & Partial<Profile> } & BotCreation)
   | { kind: "bot.edit"; targetId: string; profile: Partial<Profile> }
   | { kind: "skill.create" | "skill.edit"; skill: SkillInput }
-  | { kind: "skill.manage" | "task.change" | "hub.binding"; target: string; prepare(): Promise<ManagedReview> }
+  | { kind: "skill.manage" | "task.change" | "hub.binding" | "event-task.change"; target: string; prepare(): Promise<ManagedReview> }
 );
 
 type ReviewResolution = { draft: ReviewDraft; replacement?: ReviewDraft; targetId?: string; pending?: ReviewDraft };
@@ -29,6 +30,7 @@ function profileOf({ name, role, portrait, color, delegationNote, agentConfig }:
 
 export function reviewName(draft: ReviewDraft) {
   if ("skill" in draft) return draft.skill;
+  if (draft.kind === "event-task.change") return "";
   if (draft.kind === "skill.manage") return draft.skills.map(({ id }) => id).join(", ");
   if (draft.kind === "task.change") {
     const schedule = draft.after ?? draft.before;
@@ -85,6 +87,7 @@ export function createReviews(store: ReturnType<typeof createStore>, root: strin
       case "skill.manage":
       case "task.change":
       case "hub.binding":
+      case "event-task.change":
         managed ??= await input.prepare();
         draft = { id, ...managed.preview };
         break;

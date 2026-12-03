@@ -7,8 +7,10 @@ import type { AssistantData } from "./data";
 import { Button, ErrorDescription, ModalLoading, ModalText, ReviewControlReveal, row, useUiMetrics, type Theme } from "./ui";
 import type { agentConfigErrorField } from "./review-content";
 
-type Choice = { value: string; label: string };
-type SelectField = { key: string; label: string; value: string; choices: Choice[]; change(value: string): void; disabled?: boolean };
+type Choice<Value extends string = string> = { value: Value; label: string };
+type SelectField<Value extends string = string> = {
+  key: string; label: string; value: Value; choices: readonly Choice<Value>[]; change(value: Value): void; disabled?: boolean;
+};
 type ToggleField = { key: string; label: string; toggle: boolean; change(value: boolean): void };
 type ControlField = SelectField | ToggleField;
 
@@ -132,8 +134,8 @@ export function BotAgentSettings({ theme, data, id, hostId, config, onChange, pe
   </View>;
 }
 
-function AgentSelect({ theme, field, expanded, onToggle, onClose, controlRef, descriptionId, error }: {
-  theme: Theme; field: SelectField; expanded: boolean; onToggle(): void; onClose(): void;
+export function AgentSelect<Value extends string>({ theme, field, expanded, onToggle, onClose, controlRef, descriptionId, error }: {
+  theme: Theme; field: SelectField<Value>; expanded: boolean; onToggle(): void; onClose(): void;
   controlRef?: Ref<View>; descriptionId?: string; error?: string;
 }) {
   const { target } = useUiMetrics();

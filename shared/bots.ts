@@ -1,5 +1,6 @@
 import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
+import { eventConnection, eventTask as eventTriggerTask, eventTaskMutations, eventTaskReview } from "./event-tasks.ts";
 
 export const BOT_METADATA_KEY = "personal-assistants.bot-id";
 export const BOT_HOST_METADATA_KEY = "personal-assistants.bot-host-id";
@@ -97,7 +98,7 @@ export const scheduledResult = z.object({
   name: z.string().nullable(), text: z.string(), state: z.enum(["completed", "failed", "permission"]),
   startedAt: z.iso.datetime({ offset: true }).optional(),
   permissionStopped: z.literal(true).optional(),
-  runAgentId: id.optional(), botId: botId.optional(), scheduleId: id.optional(),
+  runAgentId: id.optional(), botId: botId.optional(), scheduleId: id.optional(), eventTaskId: z.uuid().optional(), eventConfigUnavailable: z.literal(true).optional(),
 });
 export const SCHEDULE_RESULT_KIND = "bot-schedule-result";
 const task = z.object({
@@ -225,7 +226,7 @@ export const eventTaskActions = [
   z.object({ action: z.literal("unbind_hub_trigger"), bindingId: z.uuid(), replace: id.optional() }),
 ] as const;
 export const taskAction = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("list"), kind: z.enum(["schedule", "event"]).optional() }),
+  z.object({ action: z.literal("list"), kind: z.enum(["schedule", "event", "event_trigger"]).optional() }),
   z.object({ action: z.literal("save"), id: id.optional(), name: name.optional(), prompt: content,
     cron: z.string().trim().regex(/^\S+(?: +\S+){4}$/).max(100), timezone: z.string().trim().min(1).max(100), agent: taskAgent.optional() }),
   z.object({ action: z.literal("pause"), id }),
@@ -288,11 +289,13 @@ export const assistantRpc = defineRpc({
     z.object({ op: z.literal("viewed"), id: botId, agentId: id, resultId: id, hostId: id.optional() }),
     z.object({ op: z.literal("memory"), id: botId, change: memoryAction, hostId: id.optional() }),
     z.object({ op: z.literal("skills"), id: botId, change: skillAction, hostId: id.optional() }),
-    z.object({ op: z.literal("tasks"), id: botId, change: z.discriminatedUnion("action", [...taskAction.options, taskPermissions, hubTriggerList, ...hubSettingsActions]), hostId: id.optional() }),
+    z.object({ op: z.literal("tasks"), id: botId, change: z.discriminatedUnion("action", [...taskAction.options, taskPermissions, hubTriggerList, ...hubSettingsActions, ...eventTaskMutations,
+      z.object({ action: z.literal("event_connection"), id: z.uuid() })]), hostId: id.optional() }),
   ]),
   output: z.object({
     agentOptions: agentOptions.optional(), bots: z.array(bot).optional(), bot: bot.optional(), agent: agentRef.optional(), memories: z.array(memory).optional(),
     skills: z.array(skill).optional(), tasks: z.array(task).optional(), error: z.string().optional(),
+    eventTriggers: z.array(eventTriggerTask).optional(), savedEventTask: eventTriggerTask.optional(), eventConnection: eventConnection.optional(),
     hubEventsSupported: z.literal(true).optional(), eventTasks: z.array(eventTask).optional(), hubReview: hubBindingPreview.extend({ id }).optional(),
     hubTriggers: z.array(hubTrigger).optional(), hubUrl: z.url().optional(),
     hubAccessUnknown: z.literal(true).optional(), nextCursor: z.uuid().optional(),
@@ -336,12 +339,13 @@ const reviewDraft = z.object({ id }).and(z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("bot.edit"), before: profileResult, after: profileResult }),
   z.object({ kind: z.literal("skill.create"), skill: skillId, owner: name, after: z.string() }),
   z.object({ kind: z.literal("skill.edit"), skill: skillId, owner: name, before: z.string(), after: z.string() }),
-  skillManagementReview, taskChangeReview, hubBindingPreview,
+  skillManagementReview, taskChangeReview, hubBindingPreview, eventTaskReview,
 ]));
 const reviewReceipt = z.object({
   id, name: z.string(), state: z.enum(["confirmed", "queued", "discarded", "replaced"]),
   created: z.literal(true).optional(),
   hubAction: z.enum(["bind", "unbind"]).optional(),
+  eventTask: z.object({ botId, taskId: z.uuid(), source: z.enum(["webhook", "github", "paseo"]), waiting: z.boolean() }).optional(),
 });
 export const reviewRow = reviewReceipt.extend({
   state: z.enum(["pending", "confirmed", "queued", "discarded", "replaced", "anchor"]),

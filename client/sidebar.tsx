@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { EventHelpDismiss } from "./event-tasks";
 import { useAgent, useComposers, useHosts, type AgentRef, type PluginComposer, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { Icon, Modal } from "@getpaseo/plugin/client/ui";
 import { AccessibilityInfo, ActivityIndicator, Animated, Easing, Platform, Pressable, Text, View, useWindowDimensions } from "react-native";
@@ -186,6 +187,7 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
   const activeBotId = focusedComposer?.agent.metadata[BOT_METADATA_KEY];
   const activeHostId = focusedComposer?.agent.metadata[BOT_HOST_METADATA_KEY] ?? host.id;
   const latestOpen = useRef(0);
+  const eventHelpDismiss = useRef<(() => void) | null>(null);
   const [settings, setSettings] = useState<{ id?: string; hostId?: string; title: string } | null>(null);
   const [gridWidth, setGridWidth] = useState(0);
   const [expanded, setExpanded] = useState(false);
@@ -286,12 +288,18 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
     </View>
     {settings && <Modal open title={settingsBot ? [settingsBot.name, settingsHostLabel].filter(Boolean).join(" · ") : settings.title}
       icon={settingsBot ? <Portrait bot={settingsBot} size={24} /> : undefined}
-      onOpenChange={(open) => { if (!open) setSettings(null); }}>
+      onOpenChange={(open) => {
+        if (open) return;
+        if (eventHelpDismiss.current) eventHelpDismiss.current();
+        else setSettings(null);
+      }}>
       <Modal.Content contentContainerStyle={{ paddingHorizontal: inset, paddingVertical: 20 }}>
-        <AssistantSettings key={settings.id ?? "new"} id={settings.id} live={live} theme={theme}
-          hostId={settings.hostId} hosts={hosts} reachableHostIds={reachable} registeredHostIds={registered}
-          currentHostId={host.id} currentHostLabel={host.label}
-          onClose={() => setSettings(null)} />
+        <EventHelpDismiss.Provider value={eventHelpDismiss}>
+          <AssistantSettings key={settings.id ?? "new"} id={settings.id} live={live} theme={theme}
+            hostId={settings.hostId} hosts={hosts} reachableHostIds={reachable} registeredHostIds={registered}
+            currentHostId={host.id} currentHostLabel={host.label}
+            onClose={() => setSettings(null)} />
+        </EventHelpDismiss.Provider>
       </Modal.Content>
     </Modal>}
   </>;

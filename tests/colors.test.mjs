@@ -30,3 +30,10 @@ test("chooses a higher contrast neutral when the default outline blends into the
   assert.equal(swatchOutline("#888888", "#808080"), "#000000");
   assert.equal(swatchOutline("#606060", "#555555"), "#FFFFFF");
 });
+
+test("summary labels keep the muted tone while meeting normal text contrast on the surface", async () => {
+  const { readableMuted } = await import("../client/colors.ts");
+  assert.equal(readableMuted("#a1a5a4", "#fafafa", "#272a29"), "#a1a5a4");
+  assert.equal(readableMuted("#71717a", "#1a1a1e", "#f4f4f5"), "#686871");
+  assert.equal(readableMuted("#939393", "#ffffff", "#383838"), "#a9a9a9");
+});

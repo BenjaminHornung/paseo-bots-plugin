@@ -46,6 +46,15 @@ Add personal bots to the default Paseo sidebar. Each bot has a native Agent chat
 
 Enable plugins on the Paseo host, then install **Paseo Bots** from the plugin catalog. Chat-based management and delegation require Paseo tools in the agent session. Enable **Inject Paseo tools into agents** under the host's **Tools & prompts** settings if needed.
 
+## Event tasks
+
+Open **Bot settings → Tasks → Event tasks**. Choose a generic Webhook, a GitHub PR or issue opening, or the end of a turn in the Bot's current chat. Each match starts a separate Agent using the saved instructions, model and permissions. The Bot's chat receives the status and a link to the run or its permission settings.
+
+For remote senders, forward `/bot-events/` on your HTTPS reverse proxy to the loopback address shown in **Connection settings**. The listener keeps its port across restarts. Set `PASEO_BOT_EVENTS_PUBLIC_URL` in the daemon's environment to show the public HTTPS origin in copyable URLs. Keep the daemon running to receive events. Copy the signing secret or Bearer token from the task's connection settings.
+
+- **GitHub** — Add the task's Payload URL and Secret in the repository's Webhooks settings. Choose `application/json` and select **Pull requests** or **Issues** for the task. Open a new PR or issue to verify delivery.
+- **Generic Webhook** — Send a POST with `Authorization: Bearer <token>`. Send an `Idempotency-Key` and reuse it for retries of the same delivery.
+
 ## Local development
 
 Use Node.js 22 and a Paseo host running version 0.17.5 or later. Run these commands from the repository root on that host.

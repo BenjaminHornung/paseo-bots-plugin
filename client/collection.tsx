@@ -5,6 +5,8 @@ import { Linking, Pressable, View, type TextInput } from "react-native";
 import { MEMORY_CATEGORIES, scheduleAgentDefaults, skillId, type BotAgentConfig, type Memory, type MemoryCategory, type Skill, type Task } from "../shared/bots";
 import { assistantErrorKey, type AssistantData, type AssistantResult } from "./data";
 import { categoryMessageKey, countMemoryFilters, filterMemories, isMemoryExpired, MEMORY_FILTER_ORDER, parseTagInput, type MemoryFilter } from "./memory-filter";
+import type { EventTask } from "../shared/event-tasks";
+import { EventConnectionSettings, EventTaskEditor, EventTaskList } from "./event-tasks";
 import { HubReviewDetails } from "./review-panel";
 import { useScheduleAgent } from "./schedule-agent";
 import { parseTiming, repeatOptions, toCron, type Repeat, type ScheduleTiming } from "./schedule-timing";
@@ -34,6 +36,7 @@ export function Collection({ theme, id, data, locale, tab, details, hostId }: Pr
   tab: Tab; locale: string; details: UseQueryResult<AssistantResult>; hostId?: string;
 }) {
   const [editing, setEditing] = useState<Entry | "new" | "import" | "reset-cache" | null>(null);
+  const [eventView, setEventView] = useState<{ edit: EventTask | undefined } | { connect: string }>();
   const [note, setNote] = useState("");
   const [memFilter, setMemFilter] = useState<MemoryFilter>("all");
   const [memQuery, setMemQuery] = useState("");
@@ -62,6 +65,12 @@ export function Collection({ theme, id, data, locale, tab, details, hostId }: Pr
     setNote("");
     setEditing(value);
   }
+  function closeEvent() { setEventView(undefined); data.setError(""); }
+  function connectEvent(taskId: string) { setEventView({ connect: taskId }); }
+  if (eventView && "connect" in eventView) return <EventConnectionSettings {...{ theme, id, hostId }} data={scoped}
+    taskId={eventView.connect} onClose={closeEvent} />;
+  if (eventView && "edit" in eventView) return <EventTaskEditor {...{ theme, id, hostId }} data={scoped}
+    task={eventView.edit} defaults={details.data?.bot?.agentConfig} onClose={closeEvent} onConnect={connectEvent} />;
   if (editing === "import") return <ImportSkills {...{ theme, id, data: scoped }} onClose={finish} />;
   if (editing === "reset-cache") return <ResetMemoryCache {...{ theme, id, data: scoped }} onCancel={finish} onDone={() => { finish(); setNote(t("memResetCacheDone")); }} />;
   if (editing) {
@@ -190,6 +199,8 @@ export function Collection({ theme, id, data, locale, tab, details, hostId }: Pr
       icon={tab === "memory" ? "NotebookPen" : tab === "skills" ? "Layers" : "CalendarClock"}>
       {actions}
     </ModalState>}
+    {tab === "tasks" && <EventTaskList {...{ theme, id, hostId }} data={scoped}
+      onEdit={(task) => { data.setError(""); setEventView({ edit: task }); }} onConnect={connectEvent} />}
     {tab === "tasks" && query.data?.hubEventsSupported && <HubEventTasks {...{ theme, id, hostId }} data={scoped} />}
   </View>;
 }
@@ -255,7 +266,7 @@ function HubEventTasks({ theme, id, data, hostId }: Props & { hostId?: string })
   </View>;
   const result = query.isError || query.isFetching ? undefined : query.data;
   return <View style={{ gap: 8, paddingTop: 12, borderTopWidth: 1, borderColor: theme.colors.border }}>
-    <ModalText theme={theme} strong>{t("eventTasks")}</ModalText>
+    <ModalText theme={theme} strong>{t("hubEventTasks")}</ModalText>
     <Status theme={theme} text={reviewError} />
     {bindings.data?.eventTasks?.map((binding) => <View key={binding.id} style={{ gap: 4 }}>
       <ModalText theme={theme} strong>{binding.trigger.name}</ModalText>
