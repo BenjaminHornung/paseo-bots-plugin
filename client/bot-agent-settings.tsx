@@ -1,10 +1,11 @@
-import { useState, type ReactNode } from "react";
+import { useContext, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
-import { Pressable, Switch, View } from "react-native";
+import { Platform, Pressable, Switch, View } from "react-native";
 import type { BotAgentConfig } from "../shared/bots";
 import { agentChoices, modelThinking, providerLabel, useAgentOptions, useAgentProviders } from "./agent-options";
 import type { AssistantData } from "./data";
-import { Button, ModalLoading, ModalText, row, useUiMetrics, type Theme } from "./ui";
+import { Button, ErrorDescription, ModalLoading, ModalText, ReviewControlReveal, row, useUiMetrics, type Theme } from "./ui";
+import type { agentConfigErrorField } from "./review-content";
 
 type Choice = { value: string; label: string };
 type SelectField = { key: string; label: string; value: string; choices: Choice[]; change(value: string): void; disabled?: boolean };
@@ -15,12 +16,22 @@ export function agentConfigSummary(config: BotAgentConfig | null | undefined, ho
   return config ? [providerLabel(config.provider), config.model, config.thinkingOptionId, config.modeId].filter(Boolean).join(" · ") : hostDefault;
 }
 
-export function BotAgentSettings({ theme, data, id, hostId, config, onChange, pending = data.pending }: {
+export function BotAgentSettings({ theme, data, id, hostId, config, onChange, pending = data.pending, focusRequest, issue }: {
   theme: Theme; data: AssistantData; id?: string; hostId?: string; config?: BotAgentConfig | null;
-  onChange(value: BotAgentConfig | null): void; pending?: boolean;
+  onChange(value: BotAgentConfig | null): void; pending?: boolean; focusRequest?: number;
+  issue?: { field: NonNullable<ReturnType<typeof agentConfigErrorField>>; text: string };
 }) {
   const [expanded, setExpanded] = useState(false);
   const [open, setOpen] = useState<string>();
+  const failedControl = useRef<View>(null);
+  const revealControl = useContext(ReviewControlReveal);
+  const focusedRequest = useRef(0);
+  const errorId = useId();
+  useLayoutEffect(() => {
+    if (!focusRequest) return;
+    setExpanded(true);
+    setOpen(undefined);
+  }, [focusRequest]);
   const { t } = data;
   const { target } = useUiMetrics();
   const providers = useAgentProviders(data, expanded, hostId, id);
@@ -62,8 +73,20 @@ export function BotAgentSettings({ theme, data, id, hostId, config, onChange, pe
   const hint = modes.find(({ id }) => id === config?.modeId)?.description;
   const failed = providers.isError || (Boolean(config) && (options.isError || (options.isSuccess && !controls)));
   const loading = providers.isPending || (Boolean(config) && options.isPending);
+  const failedKey = issue?.field === "options"
+    ? fields.find((field) => !("toggle" in field) && field.key.startsWith("option:"))?.key ?? "provider"
+    : issue?.field;
+  const failedField = fields.find((field): field is SelectField => !("toggle" in field) && field.key === failedKey);
+  const canFocus = failedField && !failedField.disabled;
+  useLayoutEffect(() => {
+    const control = failedControl.current;
+    if (!expanded || !issue || !focusRequest || focusRequest === focusedRequest.current || !control) return;
+    revealControl?.(control, !!canFocus);
+    if (canFocus) focusedRequest.current = focusRequest;
+  }, [expanded, focusRequest, canFocus, issue?.field, issue?.text, revealControl]);
   return <View style={{ gap: 8 }}>
-    <Pressable accessibilityRole="button" accessibilityState={{ expanded }}
+    <Pressable accessibilityRole="button" accessibilityLabel={focusRequest === undefined ? undefined : t("botAdvanced")}
+      accessibilityState={{ expanded }} aria-expanded={focusRequest === undefined ? undefined : expanded}
       onPress={() => { setExpanded(!expanded); setOpen(undefined); }}
       style={({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) => ({
         ...row, minHeight: target, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8, borderWidth: 1,
@@ -86,6 +109,9 @@ export function BotAgentSettings({ theme, data, id, hostId, config, onChange, pe
               <Switch value={field.toggle} disabled={pending} onValueChange={field.change} accessibilityLabel={field.label}
                 trackColor={{ false: theme.colors.surface2, true: theme.colors.accent }} />
             </View> : <AgentSelect {...{ field, theme }} expanded={open === field.key}
+              controlRef={failedKey === field.key ? failedControl : undefined}
+              descriptionId={failedKey === field.key ? errorId : undefined}
+              error={failedKey === field.key ? issue?.text : undefined}
               onToggle={() => setOpen(open === field.key ? undefined : field.key)} onClose={() => setOpen(undefined)} />}
           </View>)}
           {fields.length % 2 === 1 && index * 2 + 1 === fields.length && <View style={{ flex: 1 }} />}
@@ -101,12 +127,14 @@ export function BotAgentSettings({ theme, data, id, hostId, config, onChange, pe
       </View>}
       {hint && <ModalText theme={theme} muted size="caption">{hint}</ModalText>}
       <ModalText theme={theme} muted size="caption">{t("botScheduleDefaults")}</ModalText>
+      {issue && <ErrorDescription id={errorId} text={issue.text} />}
     </>}
   </View>;
 }
 
-function AgentSelect({ theme, field, expanded, onToggle, onClose }: {
+function AgentSelect({ theme, field, expanded, onToggle, onClose, controlRef, descriptionId, error }: {
   theme: Theme; field: SelectField; expanded: boolean; onToggle(): void; onClose(): void;
+  controlRef?: Ref<View>; descriptionId?: string; error?: string;
 }) {
   const { target } = useUiMetrics();
   const label = field.choices.find(({ value }) => value === field.value)?.label ?? (field.value || "—");
@@ -114,10 +142,12 @@ function AgentSelect({ theme, field, expanded, onToggle, onClose }: {
     <ModalText theme={theme} numberOfLines={1}>{text}</ModalText>
   </View>;
   return <>
-    <Pressable accessibilityRole="button" accessibilityLabel={field.label} accessibilityValue={{ text: label }}
+    <Pressable ref={controlRef} accessibilityRole="button" accessibilityLabel={field.label} accessibilityValue={{ text: label }}
+      aria-describedby={descriptionId} aria-invalid={!!error || undefined} accessibilityHint={Platform.OS !== "web" ? error : undefined}
       accessibilityState={{ expanded, disabled: field.disabled }} disabled={field.disabled} onPress={onToggle}
       style={{ ...row, minHeight: target, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, borderWidth: 1,
-        borderColor: theme.colors.border, backgroundColor: theme.colors.surface0, opacity: field.disabled ? 0.55 : 1 }}>
+        borderColor: error ? theme.colors.statusDanger : theme.colors.border,
+        backgroundColor: theme.colors.surface0, opacity: field.disabled ? 0.55 : 1 }}>
       {line(label)}
       <Icon name="ChevronsUpDown" size={13} color={theme.colors.foregroundMuted} />
     </Pressable>

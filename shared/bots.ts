@@ -3,6 +3,7 @@ import { z } from "zod";
 
 export const BOT_METADATA_KEY = "personal-assistants.bot-id";
 export const BOT_HOST_METADATA_KEY = "personal-assistants.bot-host-id";
+export const defaultBotColor = "#83CBAC";
 
 export const portraitChoices = ["bean", "square", "cushion", "bun", "diamond", "arch", "riverStone", "pudding"] as const;
 const portrait = z.enum(portraitChoices);
@@ -362,6 +363,7 @@ export const reviewRpc = defineRpc({
     replacementId: id.optional(),
     anchor: reviewRow.optional(),
     error: z.string().optional(),
+    taskIndex: z.number().int().nonnegative().optional(),
   }),
 });
 const reviewScope = z.object({ botId, agentId: id, workspaceId: id, anchorId: id, conflictId: id.optional(), revision: z.number().int().positive(), draftIds: z.array(id) });

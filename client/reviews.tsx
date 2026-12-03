@@ -6,9 +6,10 @@ import { reviewChanges, reviewRpc, type Profile, type ReviewDraft, type ReviewRo
 import { BotProfileFields } from "./bot-profile-fields";
 import type { ColorValidation } from "./color-picker";
 import { assistantErrorKey, useAssistantData } from "./data";
+import { agentConfigErrorField, changedAgentConfigError } from "./review-content";
 import { ReviewPanel, reviewLabels, reviewObjectName } from "./review-panel";
 import { messages } from "./strings";
-import { ModalText, UiMetrics, wrapRow, type Theme } from "./ui";
+import { ModalText, UiMetrics, useFloatingMessage, wrapRow, type Theme } from "./ui";
 import { observeChatViewport, reviewFocus } from "./web";
 
 type Resolve = "confirm" | "discard" | "retry";
@@ -16,6 +17,7 @@ type RowProps = PluginTimelineItemProps<ReviewRow>;
 const rowLabels = {
   pending: "reviewExpired", confirmed: "reviewConfirmed", queued: "reviewQueued", discarded: "reviewDiscarded", replaced: "reviewReplaced",
 } as const;
+const taskConfigErrors = new Set(["TASK_AGENT_UNAVAILABLE", "TASK_MODE_REQUIRED", "TASK_PROMPT_REQUIRED", "TASK_CADENCE_UNSUPPORTED"]);
 
 export function installReviews(client: PluginClientContext, cache: QueryClient) {
   let scopes: Map<string, ReviewScope> | null = null;
@@ -196,6 +198,7 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
 }) {
   const data = useAssistantData();
   const { t } = data;
+  const showError = useFloatingMessage();
   const { height } = useWindowDimensions();
   const card = useRef<View>(null);
   const [viewport, setViewport] = useState<number>();
@@ -205,6 +208,9 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
   const showDetails = useRef(false);
   const [draft, setDraft] = useState<ReviewDraft>();
   const [edited, setEdited] = useState<Profile>();
+  const [profileExpanded, setProfileExpanded] = useState(false);
+  const [agentFocusRequest, requestAgentFocus] = useState(0);
+  const [taskIssue, setTaskIssue] = useState<{ index?: number; reason: ReturnType<typeof assistantErrorKey> }>();
   const [selectedTasks, setSelectedTasks] = useState<number[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -236,21 +242,45 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
   async function resolve(op: Resolve, taskIndex?: number) {
     if (!active || loading || loadFailed || error === "reviewExpired") return;
     if (op === "confirm" && profile && !profile.name.trim()) {
+      setProfileExpanded(true);
       requestNameFocus((count) => count + 1);
       return;
     }
-    if (op === "confirm" && colorValidation.current?.validate() === false) return;
+    if (op === "confirm" && colorValidation.current?.validate() === false) {
+      setProfileExpanded(true);
+      return;
+    }
     const { botId, agentId } = scope;
     await submit(async () => {
       setPending(op);
       setRetryingTask(taskIndex);
       setError("");
+      setTaskIssue(undefined);
       try {
         const result = await client.rpc(reviewRpc, op === "retry" ? { botId, agentId, op, id, taskIndex: taskIndex! }
           : op === "confirm" ? { botId, agentId, op, id, selectedTasks, profile } : { botId, agentId, op, id });
         if (result.error) {
           if (result.error === "REVIEW_NOT_FOUND") setAttempt((count) => count + 1);
-          else setError(assistantErrorKey(result.error));
+          else {
+            const reason = assistantErrorKey(result.error);
+            if (op === "confirm" && profile) {
+              if (result.taskIndex !== undefined && selectedTasks.includes(result.taskIndex)) {
+                setTaskIssue({ index: result.taskIndex, reason });
+                const name = active.kind === "bot.create" ? active.tasks?.[result.taskIndex]?.name : undefined;
+                showError(`${name ?? t("reviewUnnamedSchedule")} · ${t(reason)} ${t("reviewTaskItemRecovery")}`);
+                return false;
+              }
+              if (agentConfigErrorField(reason)) {
+                setProfileExpanded(true);
+                requestAgentFocus((count) => count + 1);
+                showError(t(reason));
+              } else if (taskConfigErrors.has(result.error)) {
+                setTaskIssue({ reason });
+                return false;
+              }
+            }
+            setError(reason);
+          }
           return false;
         }
         const next = result.drafts.find((item) => item.id === id);
@@ -274,6 +304,12 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
   const state = error === "reviewExpired" ? "reviewExpired"
     : active?.kind === "bot.create" && active.created ? "reviewBotCreated" : "reviewPending";
   const nameError = nameFocusRequest > 0 && profile && !profile.name.trim() ? t("reviewNameRequired") : undefined;
+  const agentField = profile ? agentConfigErrorField(error) : undefined;
+  const agentIssue = agentField && error && error !== "reviewExpired" ? { field: agentField, text: t(error) } : undefined;
+  const errorText = loadFailed ? t("failed") : !agentIssue && error && error !== "reviewExpired" ? t(error) : "";
+  const identity = <ModalText theme={theme} strong numberOfLines={2}>{name || t("reviewOpen")}</ModalText>;
+  const status = <ModalText theme={theme} muted size="caption">{t(state)}</ModalText>;
+  const action = title && <ModalText theme={theme} muted size="caption">{title}</ModalText>;
   return <View ref={card} testID="paseo-bots-review-card" onLayout={({ nativeEvent }) => {
     setWidth(nativeEvent.layout.width);
     if (showDetails.current) {
@@ -284,26 +320,37 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
     maxHeight, borderWidth: 1, borderColor: theme.colors.border, borderRadius: 8, backgroundColor: theme.colors.surface1,
   }}>
     <View testID="paseo-bots-review-header" style={{ gap: 4, padding: 12 }} accessibilityLiveRegion="polite">
-      <ModalText theme={theme} strong numberOfLines={2}>{name || t("reviewOpen")}</ModalText>
-      <View style={{ ...wrapRow, justifyContent: "space-between" }}>
-        {title && <ModalText theme={theme} muted size="caption">{title}</ModalText>}
-        <ModalText theme={theme} muted size="caption">{t(state)}</ModalText>
-      </View>
+      {active?.kind === "bot.create" ? <View style={{ ...wrapRow, justifyContent: "space-between", alignItems: "flex-start" }}>
+        <View style={{ flex: 1, minWidth: 0, gap: 4 }}>{identity}{status}</View>
+        {action}
+      </View> : <>
+        {identity}
+        <View style={{ ...wrapRow, justifyContent: "space-between" }}>{action}{status}</View>
+      </>}
     </View>
-    <ReviewPanel draft={active} {...{ theme, t, pending, selectedTasks, retryingTask, nameFocusRequest }}
+    <ReviewPanel draft={active} {...{ theme, t, pending, selectedTasks, retryingTask, profileExpanded, taskIssue }}
+      onProfileToggle={() => setProfileExpanded(!profileExpanded)}
       memoryEnabled={profile?.memoryEnabled ?? true}
       onMemoryEnabledChange={(memoryEnabled) => {
         if (profile) setEdited((current) => ({ ...(current ?? profile), memoryEnabled }));
       }}
       compact={width !== undefined && width < 440} onExpand={() => { showDetails.current = true; }}
       loading={loading && !active} disabled={locked || loading || loadFailed || error === "reviewExpired"}
-      changed={scope.conflictId === id || row?.conflict} error={loadFailed ? t("failed") : error && error !== "reviewExpired" ? t(error) : ""}
-      profileFields={profile && <BotProfileFields {...{ theme, data, profile, nameError, nameFocusRequest, colorValidation }} hostId={host.id}
-        hostField={<ModalText theme={theme}>{host.label || host.id}</ModalText>}
-        pending={locked || loading} onChange={(fields) => setEdited((current) => ({ ...(current ?? profile), ...fields }))} />}
+      changed={scope.conflictId === id || row?.conflict}
+      error={errorText}
+      profileFields={profile && <BotProfileFields {...{ theme, data, profile, nameError, nameFocusRequest, colorValidation, agentFocusRequest, agentIssue }} hostId={host.id}
+        hostField={<ModalText theme={theme}>{host.label?.trim() || host.id || t("reviewHostUnselected")}</ModalText>}
+        pending={locked || loading} onChange={(fields) => {
+          setEdited((current) => ({ ...(current ?? profile), ...fields }));
+          if ("agentConfig" in fields) {
+            setError((current) => changedAgentConfigError(current, profile.agentConfig, fields.agentConfig) ? "" : current);
+          }
+        }} />}
       onResolve={(op) => void resolve(op)}
-      onTaskSelection={(index, selected) => setSelectedTasks((current) =>
-        selected ? [...new Set([...current, index])] : current.filter((item) => item !== index))}
+      onTaskSelection={(index, selected) => {
+        if (!selected) setTaskIssue((current) => current?.index === index ? undefined : current);
+        setSelectedTasks((current) => selected ? [...new Set([...current, index])] : current.filter((item) => item !== index));
+      }}
       onRetryTask={(index) => void resolve("retry", index)}
       onRetry={loadFailed ? () => setAttempt((count) => count + 1) : undefined} />
   </View>;

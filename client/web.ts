@@ -6,6 +6,15 @@ export function focusFirstControl(container: unknown) {
   node?.querySelector('button:not(:disabled), [role="button"][tabindex="0"], [role="checkbox"][tabindex="0"]')?.focus();
 }
 
+export function describeInvalidControl(control: unknown, descriptionId?: string) {
+  if (Platform.OS !== "web" || !control) return;
+  const node = control as { setAttribute(name: string, value: string): void; removeAttribute(name: string): void };
+  for (const [attribute, value] of [["aria-describedby", descriptionId], ["aria-invalid", descriptionId && "true"]] as const) {
+    if (value) node.setAttribute(attribute, value);
+    else node.removeAttribute(attribute);
+  }
+}
+
 const settingsKey = "@paseo:app-settings";
 type WebTypographyStorage = {
   localStorage?: { getItem(key: string): string | null };

@@ -19,6 +19,7 @@ import { applyTaskChange, editTask, expiredBotScheduleRegistration, finishedSche
   TaskRunFailedError, updateTaskPermissions } from "./server/schedules";
 import { appendScheduleReport, createScheduleReportStore, readScheduleReportText, restoreScheduleTimeline, type ScheduleReport } from "./server/schedule-reports";
 import { createReviews, reviewName, type ReviewInput } from "./server/reviews";
+import { BotCreationTaskError } from "./server/bot-creation";
 import { createReviewTimeline } from "./server/review-timeline";
 import { createSerialQueue } from "./server/serial-queue";
 import { approvalSettings } from "./shared/approval-settings";
@@ -45,7 +46,7 @@ const readableErrors = new Set([
   "SKILL_NOT_FOUND", "INVALID_SKILL_NAME", "INVALID_SKILL_SOURCE", "NO_SKILLS_FOUND", "AMBIGUOUS_SKILL_SOURCE",
   "INVALID_SKILL_RESOURCE", "TOO_MANY_SKILLS", "TASK_NOT_FOUND", "TASK_OPERATION_FAILED",
   "TASK_CADENCE_UNSUPPORTED", "TASK_PROMPT_REQUIRED", "TASK_AGENT_UNAVAILABLE", "TASK_MODE_REQUIRED", "SCHEDULE_HOST_UNAVAILABLE", "BOT_AGENT_UNAVAILABLE", "ASSISTANT_BUSY",
-  "BOT_MODEL_UNAVAILABLE", "BOT_THINKING_UNAVAILABLE", "BOT_MODE_UNAVAILABLE", "BOT_OPTIONS_UNAVAILABLE",
+  "BOT_PROVIDER_UNAVAILABLE", "BOT_MODEL_UNAVAILABLE", "BOT_THINKING_UNAVAILABLE", "BOT_MODE_UNAVAILABLE", "BOT_OPTIONS_UNAVAILABLE",
   "BOT_DELEGATION_NOT_FOUND", "BOT_DELEGATION_TARGET_NOT_FOUND", "BOT_DELEGATION_AMBIGUOUS_TARGET",
   "BOT_DELEGATION_SELF", "BOT_DELEGATION_CYCLE", "BOT_DELEGATION_START_FAILED",
   "REVIEW_NOT_FOUND", "REVIEW_NO_CHANGES", "APPROVAL_SETTINGS_INVALID",
@@ -728,6 +729,7 @@ export default function contribute(server: PluginServerContext) {
         { agentId, id: result.replacement.id, replace: input.id, conflict: true });
       return { drafts, replacementId: result.replacement?.id, anchor };
     } catch (error) {
+      if (error instanceof BotCreationTaskError) return { drafts: [], error: error.message, taskIndex: error.taskIndex };
       return { drafts: [], error: errorCode(error) };
     }
   }));

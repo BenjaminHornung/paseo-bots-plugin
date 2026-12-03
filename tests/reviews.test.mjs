@@ -20,7 +20,7 @@ test("Bot proposals write only the revision the user approved and are consumed o
   const draft = await reviews.propose("primary", "agent-one", {
     kind: "bot.create", profile: { name: "Release desk" },
   });
-  assert.deepEqual(draft.after, { name: "Release desk", role: "", portrait: "bean", color: "#89D3AE" });
+  assert.deepEqual(draft.after, { name: "Release desk", role: "", portrait: "bean", color: "#83CBAC" });
   assert.equal((await store.list()).length, 1);
   const newer = await reviews.propose("primary", "agent-one", {
     kind: "bot.create", profile: { name: "Launch desk" }, replace: draft.id,
@@ -104,6 +104,32 @@ test("retiring a chat clears only its pending drafts", async (t) => {
   assert.deepEqual(reviews.list("primary", "agent-one"), []);
   await assert.rejects(reviews.resolve("primary", "agent-one", old.id, "confirm"), /REVIEW_NOT_FOUND/);
   assert.deepEqual(reviews.list("primary", "agent-two"), [current]);
+});
+
+test("creation revalidation identifies the failing task by draft index and leaves the draft pending", async (t) => {
+  const { store, reviews } = await fixture(t);
+  const registered = [];
+  let confirming = false;
+  const draft = await reviews.propose("primary", "agent-one", {
+    kind: "bot.create", profile: { name: "Indexed desk" },
+    tasks: ["Unselected", "Available", "Unavailable"].map((name) => ({
+      name, prompt: "Read notes.", cron: "0 9 * * *", timezone: "Asia/Shanghai",
+      agent: { provider: "codex", modeId: "default" },
+    })),
+    async validateTask(task) {
+      if (confirming && task.name === "Unavailable") throw new Error("TASK_AGENT_UNAVAILABLE");
+    },
+    async createTask(_bot, task) { registered.push(task.name); },
+  });
+  confirming = true;
+  await assert.rejects(reviews.resolve("primary", "agent-one", draft.id, "confirm", [1, 2]), {
+    message: "TASK_AGENT_UNAVAILABLE", taskIndex: 2,
+  });
+  assert.deepEqual(await store.list().then((bots) => bots.map(({ id }) => id)), ["primary"]);
+  assert.deepEqual(reviews.list("primary", "agent-one"), [draft]);
+  assert.deepEqual(registered, []);
+  await reviews.resolve("primary", "agent-one", draft.id, "confirm", [1]);
+  assert.deepEqual(registered, ["Available"]);
 });
 
 test("one creation review saves private Skills and retries only the selected failed task", async (t) => {

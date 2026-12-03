@@ -3,12 +3,12 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation, type PluginHostSummary } from "@getpaseo/plugin/client";
 import { Pressable, View } from "react-native";
 import { useAssistantData, type AssistantData } from "./data";
-import { BotProfileFields, defaultBotColor } from "./bot-profile-fields";
+import { BotProfileFields } from "./bot-profile-fields";
 import type { ColorValidation } from "./color-picker";
 import { Collection } from "./collection";
 import { messages } from "./strings";
 import { ActionBar, Button, ConfirmDelete, ModalLoading, ModalState, ModalText, Status, wrapRow, useUiMetrics, type Theme } from "./ui";
-import type { Bot, Profile } from "../shared/bots";
+import { defaultBotColor, type Bot, type Profile } from "../shared/bots";
 
 const tabs = ["role", "memory", "skills", "tasks"] as const;
 type HostOptions = {
@@ -124,6 +124,7 @@ function ProfileEditor({ theme, data, bot, hostId, hosts, currentHostId, current
   </>;
   return <View style={{ gap: 12 }}>
     <BotProfileFields {...{ theme, data, hostField, nameFocusRequest, colorValidation }} id={bot?.id} hostId={selectedHostId}
+      swatchSurface={theme.colors.surface0}
       nameError={nameFocusRequest > 0 && !profile.name.trim() ? t("nameRequired") : undefined}
       profile={profile.agentConfig === undefined ? { ...profile, agentConfig: bot?.agentConfig } : profile}
       onChange={(fields) => setProfile((current) => ({ ...current, ...fields }))} />

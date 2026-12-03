@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+test("changing a model or permission does not clear a provider error", async () => {
+  const { changedAgentConfigError } = await import("../client/review-content.ts");
+  const previous = { provider: "codex", model: "old", modeId: "ask" };
+  assert.equal(changedAgentConfigError("botProviderUnavailable", previous, { ...previous, model: "new" }), false);
+  assert.equal(changedAgentConfigError("botProviderUnavailable", previous, { ...previous, modeId: "auto" }), false);
+  assert.equal(changedAgentConfigError("botProviderUnavailable", previous, { provider: "claude" }), true);
+  assert.equal(changedAgentConfigError("botProviderUnavailable", previous, null), true);
+  assert.equal(changedAgentConfigError("botModelUnavailable", previous, { ...previous, model: "new" }), true);
+  assert.equal(changedAgentConfigError("botModeUnavailable", previous, { ...previous, model: "new" }), false);
+});
+
 test("edits show signed line changes and omit unchanged sections", async () => {
   const { skillDiff } = await import("../client/review-content.ts");
   assert.deepEqual(skillDiff(

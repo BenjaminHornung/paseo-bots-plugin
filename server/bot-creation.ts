@@ -50,6 +50,15 @@ function taskError(error: unknown) {
   ].includes(error.message) ? error.message : "TASK_OPERATION_FAILED";
 }
 
+export class BotCreationTaskError extends Error {
+  readonly taskIndex: number;
+
+  constructor(taskIndex: number, cause: unknown) {
+    super(taskError(cause), { cause });
+    this.taskIndex = taskIndex;
+  }
+}
+
 export async function prepareBotCreation(store: ReturnType<typeof createStore>, input: BotCreation,
   readPackage: (() => Package) | undefined, release: () => Promise<void>,
 ) {
@@ -100,13 +109,24 @@ export async function prepareBotCreation(store: ReturnType<typeof createStore>, 
         indexes.some((index) => tasks[index]?.state !== (retry ? "failed" : "unselected"))) throw new Error("REVIEW_NOT_FOUND");
       const selected = indexes.map((index) => {
         const task = tasks[index];
-        if (!retry && task.error) throw new Error(task.error);
-        return { index, change: taskChange(task) };
+        if (retry) return { index, change: taskChange(task) };
+        try {
+          if (task.error) throw new Error(task.error);
+          return { index, change: taskChange(task) };
+        } catch (error) {
+          throw new BotCreationTaskError(index, error);
+        }
       });
       if (selected.length && !input.createTask) throw new Error("TASK_OPERATION_FAILED");
       if (!created) {
         const source = readPackage?.();
-        for (const { change } of selected) await input.validateTask?.(change);
+        for (const { index, change } of selected) {
+          try {
+            await input.validateTask?.(change);
+          } catch (error) {
+            throw new BotCreationTaskError(index, error);
+          }
+        }
         created = await store.create(profile, {
           signal: source?.signal,
           prepare: drafts.length ? async (workspace) => {

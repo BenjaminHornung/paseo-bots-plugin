@@ -1,4 +1,35 @@
 import { diffLines } from "diff";
+import type { BotAgentConfig } from "../shared/bots";
+
+const agentErrorFields = {
+  botAgentUnavailable: "provider",
+  botProviderUnavailable: "provider",
+  botModelUnavailable: "model",
+  botThinkingUnavailable: "thinking",
+  botModeUnavailable: "mode",
+  botOptionsUnavailable: "options",
+} as const;
+
+export type AgentConfigError = keyof typeof agentErrorFields;
+
+export function agentConfigErrorField(error: string) {
+  return Object.hasOwn(agentErrorFields, error) ? agentErrorFields[error as AgentConfigError] : undefined;
+}
+
+export function changedAgentConfigError(error: string, before: BotAgentConfig | null | undefined,
+  after: BotAgentConfig | null | undefined) {
+  const field = agentConfigErrorField(error);
+  if (!field) return false;
+  if (before?.provider !== after?.provider) return true;
+  switch (field) {
+    case "provider": return false;
+    case "model": return before?.model !== after?.model;
+    case "thinking": return before?.model !== after?.model || before?.thinkingOptionId !== after?.thinkingOptionId;
+    case "mode": return before?.modeId !== after?.modeId;
+    case "options": return before?.model !== after?.model || before?.thinkingOptionId !== after?.thinkingOptionId ||
+      before?.modeId !== after?.modeId || JSON.stringify(before?.options) !== JSON.stringify(after?.options);
+  }
+}
 
 type DiffRow = {
   kind: "context" | "add" | "remove";

@@ -99,8 +99,9 @@ export async function validateTaskAgent(providers: ProviderCatalog, candidate: T
 
 export async function resolveBotConfig(providers: BotCatalog, cwd: string, saved: BotAgentConfig) {
   const catalog = await providers.listAvailable();
-  if (catalog.error || !catalog.providers.some((item) => item.available && item.provider === saved.provider)) {
-    throw new Error("BOT_AGENT_UNAVAILABLE");
+  if (catalog.error) throw new Error("BOT_AGENT_UNAVAILABLE");
+  if (!catalog.providers.some((item) => item.available && item.provider === saved.provider)) {
+    throw new Error("BOT_PROVIDER_UNAVAILABLE");
   }
   const model = await validateModel(providers, cwd, saved, true);
   const { modeId, thinkingOptionId, options } = saved;

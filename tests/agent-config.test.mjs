@@ -109,6 +109,7 @@ test("saved Bot config validates explicit settings and schedule defaults exclude
   });
   assert.deepEqual(scheduleAgentDefaults(saved), { provider: "codex", model: "chosen", thinkingOptionId: "high" });
   await assert.rejects(resolveBotConfig(providers, "/workspace", { ...saved, model: "removed" }), /BOT_MODEL_UNAVAILABLE/);
+  await assert.rejects(resolveBotConfig(providers, "/workspace", { ...saved, provider: "removed" }), /BOT_PROVIDER_UNAVAILABLE/);
   await assert.rejects(resolveBotConfig(providers, "/workspace", { ...saved, thinkingOptionId: "removed" }), /BOT_THINKING_UNAVAILABLE/);
 });
 

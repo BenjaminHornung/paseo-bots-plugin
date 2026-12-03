@@ -1,23 +1,35 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { Pressable, View, type TextInput } from "react-native";
-import { portraitChoices, type Profile } from "../shared/bots";
+import { defaultBotColor, portraitChoices, type Profile } from "../shared/bots";
 import { BotAgentSettings } from "./bot-agent-settings";
 import { ColorPicker, type ColorValidation } from "./color-picker";
+import { swatchOutline } from "./colors";
 import type { AssistantData } from "./data";
 import { Button, Field, ModalText, Portrait, wrapRow, useUiMetrics, type Theme } from "./ui";
 
 const colors = [
-  ["mint", "#89D3AE"], ["violet", "#ABA3E3"], ["orange", "#F0AD75"], ["blue", "#80B9E8"], ["pink", "#E9A3B3"],
+  ["powderGreen", defaultBotColor],
+  ["hyacinthPurple", "#C8ADC4"],
+  ["lightTangerine", "#FBA414"],
+  ["autumnWaveBlue", "#8ABCD1"],
+  ["hydrangeaPink", "#EC9BAD"],
+  ["ivoryYellow", "#F0D695"],
+  ["peridotGreen", "#B2CF87"],
+  ["greenVitriol", "#2C9678"],
+  ["swallowBlue", "#144A74"],
+  ["lightGray", "#DAD4CB"],
 ] as const;
 
-export const defaultBotColor = colors[0][1];
-
 export function BotProfileFields({ theme, data, profile, onChange, id, hostId, hostField, pending = data.pending,
-  nameError, nameFocusRequest, colorValidation }: {
+  swatchSurface = theme.colors.surface1,
+  nameError, nameFocusRequest, colorValidation, agentFocusRequest, agentIssue }: {
   theme: Theme; data: AssistantData; profile: Profile; onChange(fields: Partial<Profile>): void;
   id?: string; hostId?: string; hostField?: ReactNode; pending?: boolean; nameError?: string; nameFocusRequest?: number;
+  swatchSurface?: string;
   colorValidation?: Ref<ColorValidation>;
+  agentFocusRequest?: number;
+  agentIssue?: React.ComponentProps<typeof BotAgentSettings>["issue"];
 }) {
   const { t } = data;
   const { target } = useUiMetrics();
@@ -29,18 +41,22 @@ export function BotProfileFields({ theme, data, profile, onChange, id, hostId, h
   }, [nameFocusRequest]);
   const column = { flexBasis: 140, flexGrow: 1, flexShrink: 1, minWidth: 0 };
   const setColor = (color: string) => onChange({ color });
+  const agentSettings = <BotAgentSettings key={hostId} {...{ theme, data, id, hostId, pending }}
+    focusRequest={agentFocusRequest} issue={agentIssue} config={agentConfig} onChange={(agentConfig) => onChange({ agentConfig })} />;
 
   return <View style={{ gap: 12 }}>
     <View style={{ ...wrapRow, alignItems: "flex-start", gap: 12 }}>
       <View style={column}>
         <Field theme={theme} label={t("name")} placeholder={t("namePlaceholder")} value={name}
-          onChangeText={(name) => onChange({ name })} inputRef={nameInput} error={nameError} editable={!pending} maxLength={80} />
+          onChangeText={(name) => onChange({ name })} inputRef={nameInput} error={nameError}
+          errorMessage={agentFocusRequest !== undefined} editable={!pending} maxLength={80} />
       </View>
       {hostField && <View style={[column, { gap: 8 }]}>
         <ModalText theme={theme} strong size="caption">{t("host")}</ModalText>
         {hostField}
       </View>}
     </View>
+    {agentFocusRequest !== undefined && agentSettings}
     <View style={{ gap: 8 }}>
       <ModalText theme={theme} strong size="caption">{t("avatar")}</ModalText>
       <ScrollView horizontal contentContainerStyle={{ alignItems: "center", gap: 4 }}>
@@ -66,11 +82,13 @@ export function BotProfileFields({ theme, data, profile, onChange, id, hostId, h
       <View style={{ ...wrapRow, gap: 4 }}>
         {colors.map(([label, value]) => {
           const selected = color.toUpperCase() === value;
+          const outline = swatchOutline(value, swatchSurface);
           return <Pressable key={value} accessibilityRole="button" accessibilityLabel={t(label)}
-            accessibilityState={{ selected }} disabled={pending} onPress={() => { setColor(value); setCustomizing(false); }}
+            accessibilityState={{ selected }} aria-pressed={selected} disabled={pending} onPress={() => { setColor(value); setCustomizing(false); }}
             style={{ width: target, height: target, alignItems: "center", justifyContent: "center",
               borderRadius: target / 2, borderWidth: 1, borderColor: selected ? theme.colors.foregroundMuted : "transparent" }}>
-            <View style={{ width: 22, height: 22, backgroundColor: value, borderRadius: 11 }} />
+            <View style={{ width: 22, height: 22, backgroundColor: value, borderRadius: 11,
+              borderWidth: outline ? 1 : 0, borderColor: outline }} />
           </Pressable>;
         })}
         <Button {...{ theme }} label={t("customColor")} icon="Palette" iconOnly disabled={pending} onPress={() => setCustomizing(!customizing)} />
@@ -81,7 +99,6 @@ export function BotProfileFields({ theme, data, profile, onChange, id, hostId, h
     <Field {...{ theme }} label={t("instructions")} placeholder={t("instructionsPlaceholder")} value={role} onChangeText={(role) => onChange({ role })} editable={!pending} multiline maxLength={16_000} />
     <Field {...{ theme }} label={t("delegationNote")} placeholder={t("delegationNotePlaceholder")}
       value={delegationNote ?? ""} onChangeText={(delegationNote) => onChange({ delegationNote })} editable={!pending} maxLength={120} />
-    <BotAgentSettings key={hostId} {...{ theme, data, id, hostId, pending }}
-      config={agentConfig} onChange={(agentConfig) => onChange({ agentConfig })} />
+    {agentFocusRequest === undefined && agentSettings}
   </View>;
 }
