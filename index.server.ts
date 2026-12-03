@@ -1612,12 +1612,12 @@ export default function contribute(server: PluginServerContext) {
           if (!run.agentId) continue;
           const text = await readScheduleReportText(paseo.agents.ref(run.agentId).timeline).catch((error) => {
             console.warn("Could not read scheduled report", run.id, error);
-            return "";
+            return null;
           });
-          const output = text.trim() ? text : run.output;
-          if (output?.trim()) {
-            recovered.push({ id, agentId: agent.id, at, data: { name: run.name, state: "completed", text: output } });
-          }
+          if (text === null && !run.output?.trim()) continue;
+          recovered.push({ id, agentId: agent.id, at, data: { name: run.name, state: "completed",
+            text: text?.trim() ? text : run.output ?? "",
+            botId, scheduleId: run.scheduleId, startedAt: run.startedAt, runAgentId: run.agentId } });
         }
         if (recovered.length) {
           saved.push(...recovered);
@@ -1700,7 +1700,7 @@ export default function contribute(server: PluginServerContext) {
         return;
       }
       const { scheduleId } = run;
-      if (state !== "completed" && scheduleId) {
+      if (scheduleId) {
         const schedule = await withLocalDaemon(async (client) => (await client.scheduleInspect({ id: scheduleId })).schedule)
           .catch(() => null);
         if (schedule) {
@@ -1895,7 +1895,7 @@ export default function contribute(server: PluginServerContext) {
             return "";
           }).catch(() => "");
         }
-        await deliverResult(paseo, run, agent.title, "completed", text);
+        await deliverResult(paseo, run, agent.title, "completed", text, agent.id, scheduledStarts.get(agent.id));
       } finally {
         deliveringRuns.delete(run.runId);
         notify();

@@ -325,8 +325,9 @@ async function smokeBasics() {
     console.log("PASS 聊天发起 Bot 与 Skill 编辑，确认更新 Bot，放弃 Skill 后保留原内容");
   }
 
+  const scheduleToken = tag + "_SCHEDULE";
   const task = (await rpc({ op: "tasks", id: bot.id, change: { action: "save",
-    prompt: "Reply with " + tag + " only.", name: tag, cron: "27 4 * * 1", timezone: "Asia/Shanghai", agent: scheduledAgent } })).tasks[0];
+    prompt: "Reply with " + scheduleToken + " only.", name: tag, cron: "27 4 * * 1", timezone: "Asia/Shanghai", agent: scheduledAgent } })).tasks[0];
   assert.ok(task.id);
   let native = (await client.scheduleInspect({ id: task.id })).schedule;
   assert.equal(native.target.type, "new-agent");
@@ -351,8 +352,17 @@ async function smokeBasics() {
       if (run) {
         assert.notEqual(run.agentId, agent.id);
         const timeline = await client.fetchAgentTimeline(agent.id, { direction: "tail", limit: 20 });
-        if (timeline.entries.some(({ item }) => item.type === "plugin" && item.kind === "bot-schedule-result" && item.data?.text?.includes(tag))) {
-          console.log("PASS 独立 Agent 执行 Heartbeat 并将结果写回 Bot 聊天");
+        const results = timeline.entries.map(({ item }) => item).filter((item) =>
+          item.type === "plugin" && item.kind === "bot-schedule-result" && item.id === "schedule:" + run.id);
+        if (results.length) {
+          assert.equal(results.length, 1);
+          assert.equal(results[0].data.state, "completed");
+          assert.equal(results[0].data.runAgentId, run.agentId);
+          assert.equal(results[0].data.startedAt, run.startedAt);
+          assert.ok(results[0].data.text.includes(scheduleToken));
+          assert.equal(timeline.entries.filter(({ item }) => item.id !== results[0].id &&
+            JSON.stringify(item).includes(scheduleToken)).length, 0);
+          console.log("PASS 独立 Agent 执行 Heartbeat，Bot 聊天只收到一份回报，并指向真实运行");
           break;
         }
       }
