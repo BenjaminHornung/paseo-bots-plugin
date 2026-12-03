@@ -124,6 +124,7 @@ function ProfileEditor({ theme, data, bot, hostId, hosts, currentHostId, current
   </>;
   return <View style={{ gap: 12 }}>
     <BotProfileFields {...{ theme, data, hostField, nameFocusRequest, colorValidation }} id={bot?.id} hostId={selectedHostId}
+      swatchSurface={theme.colors.surface0}
       nameError={nameFocusRequest > 0 && !profile.name.trim() ? t("nameRequired") : undefined}
       profile={profile.agentConfig === undefined ? { ...profile, agentConfig: bot?.agentConfig } : profile}
       onChange={(fields) => setProfile((current) => ({ ...current, ...fields }))} />

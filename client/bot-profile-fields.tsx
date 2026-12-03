@@ -4,6 +4,7 @@ import { Pressable, View, type TextInput } from "react-native";
 import { defaultBotColor, portraitChoices, type Profile } from "../shared/bots";
 import { BotAgentSettings } from "./bot-agent-settings";
 import { ColorPicker, type ColorValidation } from "./color-picker";
+import { swatchOutline } from "./colors";
 import type { AssistantData } from "./data";
 import { Button, Field, ModalText, Portrait, wrapRow, useUiMetrics, type Theme } from "./ui";
 
@@ -21,9 +22,11 @@ const colors = [
 ] as const;
 
 export function BotProfileFields({ theme, data, profile, onChange, id, hostId, hostField, pending = data.pending,
+  swatchSurface = theme.colors.surface1,
   nameError, nameFocusRequest, colorValidation }: {
   theme: Theme; data: AssistantData; profile: Profile; onChange(fields: Partial<Profile>): void;
   id?: string; hostId?: string; hostField?: ReactNode; pending?: boolean; nameError?: string; nameFocusRequest?: number;
+  swatchSurface?: string;
   colorValidation?: Ref<ColorValidation>;
 }) {
   const { t } = data;
@@ -73,12 +76,13 @@ export function BotProfileFields({ theme, data, profile, onChange, id, hostId, h
       <View style={{ ...wrapRow, gap: 4 }}>
         {colors.map(([label, value]) => {
           const selected = color.toUpperCase() === value;
+          const outline = swatchOutline(value, swatchSurface);
           return <Pressable key={value} accessibilityRole="button" accessibilityLabel={t(label)}
             accessibilityState={{ selected }} aria-pressed={selected} disabled={pending} onPress={() => { setColor(value); setCustomizing(false); }}
             style={{ width: target, height: target, alignItems: "center", justifyContent: "center",
               borderRadius: target / 2, borderWidth: 1, borderColor: selected ? theme.colors.foregroundMuted : "transparent" }}>
             <View style={{ width: 22, height: 22, backgroundColor: value, borderRadius: 11,
-              borderWidth: label === "swallowBlue" ? 1 : 0, borderColor: theme.colors.foregroundMuted }} />
+              borderWidth: outline ? 1 : 0, borderColor: outline }} />
           </Pressable>;
         })}
         <Button {...{ theme }} label={t("customColor")} icon="Palette" iconOnly disabled={pending} onPress={() => setCustomizing(!customizing)} />

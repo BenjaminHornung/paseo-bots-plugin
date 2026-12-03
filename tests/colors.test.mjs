@@ -12,3 +12,21 @@ test("maps color picker coordinates to colors and restores the exact saved color
     assert.equal(toHex(toHsv(color)), color);
   }
 });
+
+test("outlines swatches only when their fill has less than 3:1 contrast against the surface", async () => {
+  const { swatchOutline } = await import("../client/colors.ts");
+  for (const fill of ["#83CBAC", "#F0D695", "#B2CF87", "#DAD4CB"]) {
+    assert.equal(swatchOutline(fill, "#fff"), "#767676");
+  }
+  assert.equal(swatchOutline("#144A74", "#FFFFFF"), undefined);
+  assert.equal(swatchOutline("#144A74", "#181B1A"), "#767676");
+  assert.equal(swatchOutline("#83CBAC", "#181B1A"), undefined);
+  assert.equal(swatchOutline("#949494", "#fff"), undefined);
+  assert.equal(swatchOutline("#959595", "#fff"), "#767676");
+});
+
+test("chooses a higher contrast neutral when the default outline blends into the surface", async () => {
+  const { swatchOutline } = await import("../client/colors.ts");
+  assert.equal(swatchOutline("#888888", "#808080"), "#000000");
+  assert.equal(swatchOutline("#606060", "#555555"), "#FFFFFF");
+});
