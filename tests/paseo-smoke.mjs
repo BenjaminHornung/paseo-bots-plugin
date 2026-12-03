@@ -1,12 +1,14 @@
 import { strict as assert } from "node:assert";
-import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFile, access, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { createPaseoApi } from "@getpaseo/client";
 import { createHostClient } from "@getpaseo/client/node";
+import { execCommand } from "@getpaseo/plugin/server";
 
-const { listen, home } = JSON.parse(execFileSync("paseo", ["daemon", "status", "--json"], { encoding: "utf8" }));
+const daemonStatus = async (...args) =>
+  JSON.parse((await execCommand("paseo", ["daemon", "status", ...args, "--json"])).stdout);
+const { listen, home } = await daemonStatus();
 const client = createHostClient(listen, {
   clientId: randomUUID(), clientType: "cli", reconnect: { enabled: false },
   localCredential: async () => (await readFile(join(home, "local-credential"), "utf8")).trim(),
@@ -129,7 +131,7 @@ async function smokeDelegation(paseo) {
 }
 
 async function smokeRemoteMentions(peerHome) {
-  const host = JSON.parse(execFileSync("paseo", ["daemon", "status", "--home", peerHome, "--json"], { encoding: "utf8" }));
+  const host = await daemonStatus("--home", peerHome);
   const peer = createHostClient(host.listen, {
     clientId: randomUUID(), clientType: "cli", reconnect: { enabled: false },
     localCredential: async () => (await readFile(join(peerHome, "local-credential"), "utf8")).trim(),
@@ -211,7 +213,8 @@ async function smokeBasics() {
   const workspace = await paseo.workspaces.ref(snapshot.workspaceId).refresh();
   assert.equal(workspace?.background, true);
   assert.equal(workspace?.title, "Bot");
-  assert.ok(workspace?.projectRootPath.endsWith("/plugin-data/personal-assistants/bots"));
+  assert.ok(workspace?.projectRootPath);
+  assert.equal(await realpath(workspace.projectRootPath), await realpath(join(home, "plugin-data", "personal-assistants", "bots")));
   const visibleWorkspaces = await paseo.workspaces.list({ page: { limit: 200 } });
   assert.ok(!visibleWorkspaces.entries.some((workspace) => workspace.id === snapshot.workspaceId));
 

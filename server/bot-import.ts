@@ -8,6 +8,7 @@ import { fromBufferPromise, type Entry } from "yauzl";
 import { z } from "zod";
 import { profile, skillId } from "../shared/bots.ts";
 import { readLocalSkill } from "./skills.ts";
+import { isWindowsDeviceName } from "./windows-filenames.ts";
 
 const MIB = 1024 * 1024;
 const MAX_DOWNLOAD = 32 * MIB;
@@ -97,7 +98,7 @@ function addMember(paths: Map<string, Member>, entry: Entry, limit: number) {
       (directory && entry.uncompressedSize !== 0) ||
       entry.isEncrypted() || !entry.canDecodeFileData() ||
       parts.some((part) => !part || part === "." || part === ".." || /[. ]$|[<>:"\\|?*\u0000-\u001f]/.test(part) ||
-        /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(part))) {
+        isWindowsDeviceName(part))) {
     throw new Error();
   }
   let current = "";
