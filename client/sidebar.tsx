@@ -6,21 +6,21 @@ import { AccessibilityInfo, ActivityIndicator, Animated, Easing, Platform, Press
 import { BOT_HOST_METADATA_KEY, BOT_METADATA_KEY, type Bot, type ReviewScope } from "../shared/bots";
 import { useAssistantChanges, useAssistantData, useAssistantList, type AssistantData } from "./data";
 import { AssistantSettings } from "./settings";
-import { Button, Muted, Portrait, Status, row, useUiMetrics, type Theme } from "./ui";
+import { Muted, Portrait, Status, row, useUiMetrics, type Theme } from "./ui";
 
 const BOT_COLUMN_GAP = 6;
 const MIN_BOT_TILE_WIDTH = 80;
 
 type BotTile = { key: string; bot: Bot; entering: boolean; leaving: boolean };
 
-function useBotTiles(bots: Bot[] | undefined, hostId: string, expanded: boolean) {
-  const visibleTiles = () => (expanded ? bots : bots?.slice(0, 7))?.map((bot) => ({
+function useBotTiles(bots: Bot[] | undefined, hostId: string) {
+  const visibleTiles = () => bots?.map((bot) => ({
     key: `${bot.hostId ?? hostId}:${bot.id}`, bot, entering: false, leaving: false,
   })) ?? [];
-  const [state, setState] = useState(() => ({ bots, expanded, tiles: visibleTiles() }));
-  if (bots !== state.bots || expanded !== state.expanded) {
+  const [state, setState] = useState(() => ({ bots, tiles: visibleTiles() }));
+  if (bots !== state.bots) {
     const tiles = visibleTiles();
-    if (state.bots && bots && expanded === state.expanded) {
+    if (state.bots && bots) {
       const nextKeys = new Set(tiles.map(({ key }) => key));
       const previousKeys = new Set(state.tiles.map(({ key }) => key));
       for (const tile of tiles) tile.entering = !previousKeys.has(tile.key);
@@ -28,7 +28,7 @@ function useBotTiles(bots: Bot[] | undefined, hostId: string, expanded: boolean)
         if (!nextKeys.has(tile.key)) tiles.splice(index, 0, { ...tile, leaving: true });
       });
     }
-    setState({ bots, expanded, tiles });
+    setState({ bots, tiles });
   }
   const removeTile = useCallback((key: string) => {
     setState((previous) => ({ ...previous, tiles: previous.tiles.filter((tile) => tile.key !== key || !tile.leaving) }));
@@ -190,7 +190,6 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
   const eventHelpDismiss = useRef<(() => void) | null>(null);
   const [settings, setSettings] = useState<{ id?: string; hostId?: string; title: string } | null>(null);
   const [gridWidth, setGridWidth] = useState(0);
-  const [expanded, setExpanded] = useState(false);
   const browser = globalThis as { matchMedia?: (query: string) => { matches: boolean } };
   const [reduceMotion, setReduceMotion] = useState(() => browser.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false);
   useEffect(() => {
@@ -209,7 +208,7 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
     void refetch();
   }, [hostStatuses, refetch]);
   const bots = botList.data?.bots ?? [];
-  const { tiles, removeTile } = useBotTiles(botList.data?.bots, host.id, expanded);
+  const { tiles, removeTile } = useBotTiles(botList.data?.bots, host.id);
   const reachable = new Set(botList.data?.reachableHostIds ?? [host.id]);
   const registered = new Set(botList.data?.registeredHostIds ?? [host.id]);
   const settingsBot = settings?.id ? bots.find((bot) => bot.id === settings.id && bot.hostId === settings.hostId) : undefined;
@@ -282,9 +281,6 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
           </AnimatedBotTile>;
         })}
       </View>
-      {bots.length > 7 && <View style={{ marginHorizontal: 8, alignItems: "flex-start" }}>
-        <Button theme={theme} quiet label={t(expanded ? "collapseBots" : "expandBots")} onPress={() => setExpanded(!expanded)} />
-      </View>}
     </View>
     {settings && <Modal open title={settingsBot ? [settingsBot.name, settingsHostLabel].filter(Boolean).join(" · ") : settings.title}
       icon={settingsBot ? <Portrait bot={settingsBot} size={24} /> : undefined}
