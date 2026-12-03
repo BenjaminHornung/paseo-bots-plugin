@@ -12,7 +12,7 @@ test("initializes Ally once and keeps it deleted after the store reopens", async
   const [primary] = await store.list();
   assert.equal(primary.name, "Ally");
   assert.equal(primary.portrait, "square");
-  assert.equal(primary.color, "#89D3AE");
+  assert.equal(primary.color, "#83CBAC");
   assert.equal(primary.primary, true);
   await store.update(primary.id, { name: "小爱" });
   assert.deepEqual((await createStore(root).list()).map((bot) => bot.name), ["小爱"]);

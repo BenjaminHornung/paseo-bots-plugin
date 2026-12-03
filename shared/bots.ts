@@ -3,6 +3,7 @@ import { z } from "zod";
 
 export const BOT_METADATA_KEY = "personal-assistants.bot-id";
 export const BOT_HOST_METADATA_KEY = "personal-assistants.bot-host-id";
+export const defaultBotColor = "#83CBAC";
 
 export const portraitChoices = ["bean", "square", "cushion", "bun", "diamond", "arch", "riverStone", "pudding"] as const;
 const portrait = z.enum(portraitChoices);

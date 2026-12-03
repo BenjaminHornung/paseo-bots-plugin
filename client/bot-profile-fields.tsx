@@ -1,17 +1,24 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { Pressable, View, type TextInput } from "react-native";
-import { portraitChoices, type Profile } from "../shared/bots";
+import { defaultBotColor, portraitChoices, type Profile } from "../shared/bots";
 import { BotAgentSettings } from "./bot-agent-settings";
 import { ColorPicker, type ColorValidation } from "./color-picker";
 import type { AssistantData } from "./data";
 import { Button, Field, ModalText, Portrait, wrapRow, useUiMetrics, type Theme } from "./ui";
 
 const colors = [
-  ["mint", "#89D3AE"], ["violet", "#ABA3E3"], ["orange", "#F0AD75"], ["blue", "#80B9E8"], ["pink", "#E9A3B3"],
+  ["powderGreen", defaultBotColor],
+  ["hyacinthPurple", "#C8ADC4"],
+  ["lightTangerine", "#FBA414"],
+  ["autumnWaveBlue", "#8ABCD1"],
+  ["hydrangeaPink", "#EC9BAD"],
+  ["ivoryYellow", "#F0D695"],
+  ["peridotGreen", "#B2CF87"],
+  ["greenVitriol", "#2C9678"],
+  ["swallowBlue", "#144A74"],
+  ["lightGray", "#DAD4CB"],
 ] as const;
-
-export const defaultBotColor = colors[0][1];
 
 export function BotProfileFields({ theme, data, profile, onChange, id, hostId, hostField, pending = data.pending,
   nameError, nameFocusRequest, colorValidation }: {
@@ -67,10 +74,11 @@ export function BotProfileFields({ theme, data, profile, onChange, id, hostId, h
         {colors.map(([label, value]) => {
           const selected = color.toUpperCase() === value;
           return <Pressable key={value} accessibilityRole="button" accessibilityLabel={t(label)}
-            accessibilityState={{ selected }} disabled={pending} onPress={() => { setColor(value); setCustomizing(false); }}
+            accessibilityState={{ selected }} aria-pressed={selected} disabled={pending} onPress={() => { setColor(value); setCustomizing(false); }}
             style={{ width: target, height: target, alignItems: "center", justifyContent: "center",
               borderRadius: target / 2, borderWidth: 1, borderColor: selected ? theme.colors.foregroundMuted : "transparent" }}>
-            <View style={{ width: 22, height: 22, backgroundColor: value, borderRadius: 11 }} />
+            <View style={{ width: 22, height: 22, backgroundColor: value, borderRadius: 11,
+              borderWidth: label === "swallowBlue" ? 1 : 0, borderColor: theme.colors.foregroundMuted }} />
           </Pressable>;
         })}
         <Button {...{ theme }} label={t("customColor")} icon="Palette" iconOnly disabled={pending} onPress={() => setCustomizing(!customizing)} />

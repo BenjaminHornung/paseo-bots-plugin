@@ -20,7 +20,7 @@ test("Bot proposals write only the revision the user approved and are consumed o
   const draft = await reviews.propose("primary", "agent-one", {
     kind: "bot.create", profile: { name: "Release desk" },
   });
-  assert.deepEqual(draft.after, { name: "Release desk", role: "", portrait: "bean", color: "#89D3AE" });
+  assert.deepEqual(draft.after, { name: "Release desk", role: "", portrait: "bean", color: "#83CBAC" });
   assert.equal((await store.list()).length, 1);
   const newer = await reviews.propose("primary", "agent-one", {
     kind: "bot.create", profile: { name: "Launch desk" }, replace: draft.id,

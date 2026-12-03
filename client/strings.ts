@@ -1,4 +1,5 @@
 import { defineTranslations } from "@getpaseo/plugin/client";
+import { defaultBotColor } from "../shared/bots";
 
 export const botMarkets = [
   { url: "https://openbot.run/marketplace", label: "openBotMarket", name: "openBotMarketName" },
@@ -29,7 +30,7 @@ export const messages = defineTranslations({ resources: {
     autoExtractHint: "Extract durable facts and merge conflicts after interactive replies.",
     approvalScope: "Applies to changes requested by all Bots on this host.",
     botRunning: "Running", botPendingReview: "Awaiting confirmation", botFinished: "Finished, unread", botFailed: "Failed, unread",
-    avatar: "Avatar", colors: "Color", customColor: "Custom color", colorField: "Saturation and brightness", colorHue: "Hue", colorHex: "Hex color", invalidColorHex: "Enter a six-digit hex color, such as #89D3AE.", save: "Save", cancel: "Cancel", edit: "Edit",
+    avatar: "Avatar", colors: "Color", customColor: "Custom color", colorField: "Saturation and brightness", colorHue: "Hue", colorHex: "Hex color", invalidColorHex: `Enter a six-digit hex color, such as ${defaultBotColor}.`, save: "Save", cancel: "Cancel", edit: "Edit",
     remove: "Delete", create: "Create",
     reviewCreateBot: "Create Bot", reviewEditBot: "Update Bot",
     reviewCreateSkill: "Create Skill", reviewEditSkill: "Update Skill",
@@ -135,7 +136,9 @@ export const messages = defineTranslations({ resources: {
     bean: "Bean", square: "Square",
     cushion: "Cushion", bun: "Bun", diamond: "Rounded diamond",
     arch: "Arch", riverStone: "River stone", pudding: "Pudding",
-    mint: "Mint", violet: "Violet", orange: "Orange", blue: "Blue", pink: "Pink",
+    powderGreen: "Powder green", hyacinthPurple: "Hyacinth purple", lightTangerine: "Light tangerine",
+    autumnWaveBlue: "Autumn wave blue", hydrangeaPink: "Hydrangea pink", ivoryYellow: "Ivory yellow",
+    peridotGreen: "Peridot green", greenVitriol: "Green vitriol", swallowBlue: "Swallow blue", lightGray: "Light gray",
     namePlaceholder: "e.g. Work Assistant",
     instructionsPlaceholder: "Help me plan my week and track follow-ups",
     memoryPlaceholder: "I prefer short summaries with action items",
@@ -202,7 +205,7 @@ export const messages = defineTranslations({ resources: {
     autoExtractHint: "在每轮交互对话完成后后台抽取事实并自动合并冲突。",
     approvalScope: "适用于此主机上所有助手在聊天中发起的变更。",
     botRunning: "运行中", botPendingReview: "待确认", botFinished: "已结束，未查看", botFailed: "运行失败，未查看",
-    avatar: "头像", colors: "颜色", customColor: "自定义颜色", colorField: "饱和度和亮度", colorHue: "色相", colorHex: "十六进制颜色", invalidColorHex: "请输入 6 位十六进制颜色，例如 #89D3AE。", save: "保存", cancel: "取消", edit: "编辑",
+    avatar: "头像", colors: "颜色", customColor: "自定义颜色", colorField: "饱和度和亮度", colorHue: "色相", colorHex: "十六进制颜色", invalidColorHex: `请输入 6 位十六进制颜色，例如 ${defaultBotColor}。`, save: "保存", cancel: "取消", edit: "编辑",
     remove: "删除", create: "创建",
     retry: "重试", loading: "加载中…",
     emptyMemory: "暂无记忆", emptySkills: "暂无专属 Skill", emptyTasks: "暂无定时任务",
@@ -266,7 +269,9 @@ export const messages = defineTranslations({ resources: {
     bean: "软团", square: "软方",
     cushion: "圆角软方", bun: "小馒头", diamond: "软菱",
     arch: "小拱门", riverStone: "鹅卵石", pudding: "小布丁",
-    mint: "薄荷绿", violet: "淡紫", orange: "杏橙", blue: "湖蓝", pink: "浅粉",
+    powderGreen: "粉绿", hyacinthPurple: "凤信紫", lightTangerine: "淡橘橙",
+    autumnWaveBlue: "秋波蓝", hydrangeaPink: "粉团花红", ivoryYellow: "象牙黄",
+    peridotGreen: "橄榄石绿", greenVitriol: "青矾绿", swallowBlue: "燕蓝", lightGray: "浅灰",
     namePlaceholder: "例如，工作助手",
     delegationNote: "委派说明（可选）",
     savingBot: "保存中…",

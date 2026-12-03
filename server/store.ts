@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { Bot, Profile } from "../shared/bots";
+import { defaultBotColor, type Bot, type Profile } from "../shared/bots.ts";
 import { syncMentions } from "./bot-mentions.ts";
 import { createSerialQueue } from "./serial-queue.ts";
 
@@ -11,7 +11,7 @@ export type Assistant = Omit<Bot, "running" | "waiting"> & {
   memories?: unknown[];
 };
 
-const initial: Profile = { name: "Ally", role: "", portrait: "square", color: "#89D3AE" };
+const initial: Profile = { name: "Ally", role: "", portrait: "square", color: defaultBotColor };
 type StoredPortrait = Profile["portrait"] | "sprout" | "pebble" | "capsule";
 
 function currentPortrait(portrait: StoredPortrait): Profile["portrait"] {
