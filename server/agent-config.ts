@@ -78,14 +78,15 @@ export async function selectAgentConfig(
 type BotCatalog = ProviderCatalog & Pick<PaseoProviderActions, "listControls">;
 
 async function validateModel(
-  providers: Pick<ProviderCatalog, "listModels">, cwd: string, candidate: TaskAgent, required: boolean,
+  providers: Pick<ProviderCatalog, "listModels">, cwd: string, candidate: TaskAgent, required: boolean, catalogError = "BOT_MODEL_UNAVAILABLE",
 ) {
   const { models, error } = await providers.listModels(candidate.provider, { cwd });
   const selectable = models?.filter((item) => item.isSelectable !== false) ?? [];
   const model = candidate.model
     ? selectable.find((item) => item.id === candidate.model || item.aliases?.includes(candidate.model!))
     : selectable.find((item) => item.isDefault) ?? selectable[0];
-  if (error || (!model && (required || candidate.model))) throw new Error("BOT_MODEL_UNAVAILABLE");
+  if (error) throw new Error(catalogError);
+  if (!model && (required || candidate.model)) throw new Error("BOT_MODEL_UNAVAILABLE");
   if (candidate.thinkingOptionId && !model?.thinkingOptions?.some((item) => item.id === candidate.thinkingOptionId)) {
     throw new Error("BOT_THINKING_UNAVAILABLE");
   }
@@ -97,16 +98,17 @@ export async function validateTaskAgent(providers: ProviderCatalog, candidate: T
   await validateModel(providers, cwd, candidate, false).catch(() => { throw new Error("TASK_AGENT_UNAVAILABLE"); });
 }
 
-export async function resolveBotConfig(providers: BotCatalog, cwd: string, saved: BotAgentConfig) {
+export async function resolveBotConfig(providers: BotCatalog, cwd: string, saved: BotAgentConfig, retryCatalogErrors = false) {
   const catalog = await providers.listAvailable();
   if (catalog.error) throw new Error("BOT_AGENT_UNAVAILABLE");
   if (!catalog.providers.some((item) => item.available && item.provider === saved.provider)) {
     throw new Error("BOT_PROVIDER_UNAVAILABLE");
   }
-  const model = await validateModel(providers, cwd, saved, true);
+  const model = await validateModel(providers, cwd, saved, true, retryCatalogErrors ? "BOT_AGENT_UNAVAILABLE" : undefined);
   const { modeId, thinkingOptionId, options } = saved;
   if (modeId) {
     const result = await providers.listModes?.(saved.provider, { cwd });
+    if (retryCatalogErrors && result?.error) throw new Error("BOT_AGENT_UNAVAILABLE");
     if (!result || result.error || !result.modes?.some((mode) => mode.id === modeId)) {
       throw new Error("BOT_MODE_UNAVAILABLE");
     }

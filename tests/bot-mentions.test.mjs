@@ -6,6 +6,19 @@ import { test } from "node:test";
 import { createStore } from "../server/store.ts";
 import { resolveMention } from "../server/bot-mentions.ts";
 
+test("Bot names that are Windows device names have usable mention files", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "bot-mentions-device-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const store = createStore(root);
+  const cwd = store.workspace("primary");
+  await mkdir(cwd, { recursive: true });
+  for (const name of ["NUL", "Con.notes", "LPT¹"]) {
+    const bot = await store.create({ name });
+    assert.equal(await readFile(join(cwd, `_${name}.bot`), "utf8"), bot.id + "\n");
+    assert.equal((await resolveMention(store, "primary", name)).id, bot.id);
+  }
+});
+
 test("Bot names follow profile changes and preserve user files and links", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "bot-mentions-"));
   t.after(() => rm(root, { recursive: true, force: true }));

@@ -1,4 +1,4 @@
-import { createContext, useContext, useId, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
+import { createContext, useContext, useId, useState, useSyncExternalStore, type ReactNode, type Ref, type RefObject } from "react";
 import type { PluginHostProps } from "@getpaseo/plugin/client";
 import { Icon, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { ActivityIndicator, Platform, Pressable, Text, View, type PressableStateCallbackType, type TextInput as NativeTextInput, type TextInputProps, type TextStyle } from "react-native";
@@ -12,6 +12,7 @@ export const wrapRow = { ...row, flexWrap: "wrap" as const };
 
 const uiMetrics = createContext<ReturnType<typeof getUiTypography> & { target: number; inset: number } | null>(null);
 export const ReviewControlReveal = createContext<((control: View, focus: boolean) => void) | undefined>(undefined);
+export const ModalDismiss = createContext<RefObject<(() => void) | null> | null>(null);
 
 export function UiMetrics({ compact, children }: { compact: boolean; children: ReactNode }) {
   const typography = useSyncExternalStore(subscribeToUiTypography, getUiTypography, getUiTypography);

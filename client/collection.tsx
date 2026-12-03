@@ -1,10 +1,12 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { Icon, SettingsCard, SettingsSelect, SettingsSwitch } from "@getpaseo/plugin/client/ui";
-import { Linking, Pressable, View, type TextInput } from "react-native";
+import { Linking, Platform, Pressable, View, type TextInput } from "react-native";
 import { MEMORY_CATEGORIES, scheduleAgentDefaults, skillId, type BotAgentConfig, type Memory, type MemoryCategory, type Skill, type Task } from "../shared/bots";
 import { assistantErrorKey, type AssistantData, type AssistantResult } from "./data";
 import { categoryMessageKey, countMemoryFilters, filterMemories, isMemoryExpired, MEMORY_FILTER_ORDER, parseTagInput, type MemoryFilter } from "./memory-filter";
+import type { EventTask } from "../shared/event-tasks";
+import { EventConnectionSettings, EventTaskEditor, EventTaskList } from "./event-tasks";
 import { HubReviewDetails } from "./review-panel";
 import { useScheduleAgent } from "./schedule-agent";
 import { parseTiming, repeatOptions, toCron, type Repeat, type ScheduleTiming } from "./schedule-timing";
@@ -30,10 +32,61 @@ function displayDate(value: string, locale: string, timeZone?: string) {
   }
 }
 
+const taskKinds = ["schedule", "event"] as const;
+type TaskKind = (typeof taskKinds)[number];
+
+function TaskSegments({ theme, t, kind, onChange, children }: {
+  theme: Theme; t: AssistantData["t"]; kind: TaskKind; onChange(kind: TaskKind): void; children: ReactNode;
+}) {
+  const id = useId();
+  const list = useRef<View>(null);
+  const { target } = useUiMetrics();
+  const tabId = (value: TaskKind) => id + "-" + value;
+  useEffect(() => {
+    if (Platform.OS !== "web" || !list.current) return;
+    type KeyEvent = { key: string; preventDefault(): void };
+    const node = list.current as unknown as {
+      addEventListener(type: string, listener: (event: KeyEvent) => void): void;
+      removeEventListener(type: string, listener: (event: KeyEvent) => void): void;
+      querySelector(selector: string): { focus(): void } | null;
+    };
+    function navigate(event: KeyEvent) {
+      const next = event.key === "Home" ? "schedule" : event.key === "End" ? "event"
+        : event.key === "ArrowLeft" || event.key === "ArrowRight" ? (kind === "schedule" ? "event" : "schedule") : undefined;
+      if (!next) return;
+      event.preventDefault();
+      onChange(next);
+      node.querySelector('[id="' + id + '-' + next + '"]')?.focus();
+    }
+    node.addEventListener("keydown", navigate);
+    return () => node.removeEventListener("keydown", navigate);
+  }, [id, kind, onChange]);
+
+  return <View style={{ gap: 12 }}>
+    <View ref={list} accessibilityRole="tablist" accessibilityLabel={t("taskKind")} style={{ ...wrapRow, gap: 4 }}>
+      {taskKinds.map((value) => {
+        const selected = value === kind;
+        return <Pressable key={value} nativeID={tabId(value)} accessibilityRole="tab"
+          accessibilityState={{ selected }} aria-selected={selected} aria-controls={selected ? id + "-panel" : undefined}
+          tabIndex={selected ? 0 : -1}
+          onPress={() => onChange(value)} style={({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) => ({
+            minHeight: Math.max(target, 34), paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8,
+            justifyContent: "center", backgroundColor: selected || hovered || pressed ? theme.colors.surface2 : "transparent",
+          })}>
+          <ModalText theme={theme} muted={!selected} strong={selected}>{t(value === "schedule" ? "scheduledTasks" : "eventTasks")}</ModalText>
+        </Pressable>;
+      })}
+    </View>
+    <View nativeID={id + "-panel"} role="tabpanel" aria-labelledby={tabId(kind)}>{children}</View>
+  </View>;
+}
+
 export function Collection({ theme, id, data, locale, tab, details, hostId }: Props & {
   tab: Tab; locale: string; details: UseQueryResult<AssistantResult>; hostId?: string;
 }) {
   const [editing, setEditing] = useState<Entry | "new" | "import" | "reset-cache" | null>(null);
+  const [taskKind, setTaskKind] = useState<TaskKind>("schedule");
+  const [eventView, setEventView] = useState<{ edit: EventTask | undefined } | { connect: string }>();
   const [note, setNote] = useState("");
   const [memFilter, setMemFilter] = useState<MemoryFilter>("all");
   const [memQuery, setMemQuery] = useState("");
@@ -49,7 +102,7 @@ export function Collection({ theme, id, data, locale, tab, details, hostId }: Pr
     queryKey: ["assistants", id, tab, hostId],
     queryFn: tab === "memory" ? undefined : () => scoped.call({ op: tab, id, change: { action: "list" } }),
     enabled: tab !== "memory",
-    refetchInterval: tab === "tasks" ? 8_000 : false, retry: false,
+    refetchInterval: tab === "tasks" && taskKind === "schedule" ? 8_000 : false, retry: false,
   });
   const query = tab === "memory" ? details : collection;
   const finish = () => { setEditing(null); data.setError(""); };
@@ -62,6 +115,12 @@ export function Collection({ theme, id, data, locale, tab, details, hostId }: Pr
     setNote("");
     setEditing(value);
   }
+  function closeEvent() { setEventView(undefined); data.setError(""); }
+  function connectEvent(taskId: string) { setEventView({ connect: taskId }); }
+  if (eventView && "connect" in eventView) return <EventConnectionSettings {...{ theme, id, hostId }} data={scoped}
+    taskId={eventView.connect} onClose={closeEvent} />;
+  if (eventView && "edit" in eventView) return <EventTaskEditor {...{ theme, id, hostId }} data={scoped}
+    task={eventView.edit} defaults={details.data?.bot?.agentConfig} onClose={closeEvent} onConnect={connectEvent} />;
   if (editing === "import") return <ImportSkills {...{ theme, id, data: scoped }} onClose={finish} />;
   if (editing === "reset-cache") return <ResetMemoryCache {...{ theme, id, data: scoped }} onCancel={finish} onDone={() => { finish(); setNote(t("memResetCacheDone")); }} />;
   if (editing) {
@@ -111,18 +170,31 @@ export function Collection({ theme, id, data, locale, tab, details, hostId }: Pr
   const actions = <>
     {tab === "memory" && memoryList.length > 0 && <Button theme={theme} outline icon="RotateCcw" label={t("memResetCache")} onPress={() => edit("reset-cache")} />}
     {tab === "skills" && <Button theme={theme} outline label={t("import")} onPress={() => edit("import")} />}
-    <Button theme={theme} label={t("create")} icon="Plus" primary onPress={() => edit("new")} />
+    <Button theme={theme} label={t(tab === "tasks" ? "scheduleCreate" : "create")} icon="Plus" primary onPress={() => edit("new")} />
   </>;
-  if (query.isPending) return <ModalLoading theme={theme} label={t("loading")} />;
-  if (query.isError && !query.data) return <ModalState theme={theme} text={label(query.error)} icon="CircleAlert" error>
+  function section(children: ReactNode) {
+    return tab === "tasks" ? <TaskSegments {...{ theme, t }} kind={taskKind} onChange={setTaskKind}>{children}</TaskSegments> : children;
+  }
+
+  if (tab === "tasks" && taskKind === "event") return section(<View style={{ gap: 16 }}>
+    <EventTaskList {...{ theme, id, hostId }} data={scoped}
+      onEdit={(task) => { data.setError(""); setEventView({ edit: task }); }} onConnect={connectEvent} />
+    {collection.data?.hubEventsSupported ? <HubEventTasks {...{ theme, id, hostId }} data={scoped} />
+      : collection.isError && <View style={wrapRow}>
+        <View style={{ flex: 1 }}><Status theme={theme} text={label(collection.error)} /></View>
+        <Button theme={theme} label={t("retry")} onPress={() => void collection.refetch()} />
+      </View>}
+  </View>);
+
+  if (query.isPending) return section(<ModalLoading theme={theme} label={t("loading")} />);
+  if (query.isError && !query.data) return section(<ModalState theme={theme} text={label(query.error)} icon="CircleAlert" error>
     <Button theme={theme} label={t("retry")} onPress={() => void query.refetch()} />
-  </ModalState>;
+  </ModalState>);
 
   const hasAny = tab === "memory" ? memoryList.length > 0 : entries.length > 0;
   const memoryBot = tab === "memory" ? details.data?.bot : undefined;
 
-  return <View style={{ gap: 16 }}>
-    {tab === "tasks" && <ModalText theme={theme} strong>{t("scheduledTasks")}</ModalText>}
+  return section(<View style={{ gap: 16 }}>
     {memoryBot && <SettingsCard>
       <SettingsSwitch label={t("memoryEnabled")} value={memoryBot.memoryEnabled}
         disabled={data.pending || details.isFetching} onValueChange={async (memoryEnabled) => {
@@ -190,8 +262,7 @@ export function Collection({ theme, id, data, locale, tab, details, hostId }: Pr
       icon={tab === "memory" ? "NotebookPen" : tab === "skills" ? "Layers" : "CalendarClock"}>
       {actions}
     </ModalState>}
-    {tab === "tasks" && query.data?.hubEventsSupported && <HubEventTasks {...{ theme, id, hostId }} data={scoped} />}
-  </View>;
+  </View>);
 }
 
 function HubEventTasks({ theme, id, data, hostId }: Props & { hostId?: string }) {
@@ -255,7 +326,7 @@ function HubEventTasks({ theme, id, data, hostId }: Props & { hostId?: string })
   </View>;
   const result = query.isError || query.isFetching ? undefined : query.data;
   return <View style={{ gap: 8, paddingTop: 12, borderTopWidth: 1, borderColor: theme.colors.border }}>
-    <ModalText theme={theme} strong>{t("eventTasks")}</ModalText>
+    <ModalText theme={theme} strong>{t("hubEventTasks")}</ModalText>
     <Status theme={theme} text={reviewError} />
     {bindings.data?.eventTasks?.map((binding) => <View key={binding.id} style={{ gap: 4 }}>
       <ModalText theme={theme} strong>{binding.trigger.name}</ModalText>

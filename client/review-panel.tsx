@@ -4,6 +4,7 @@ import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon, Markdown, SettingsRow, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import type { HubBindingPreview, NewBotSkill, NewBotTaskReview, Profile, ReviewDraft, SkillManagementReview, TaskChangeReview } from "../shared/bots";
 import { agentConfigSummary } from "./bot-agent-settings";
+import { EventFieldGroup, EventFieldRow, EventReadField, eventLabel, eventSourceLabel } from "./event-tasks";
 import { isUnattendedMode } from "../shared/task-permissions";
 import { assistantErrorKey } from "./data";
 import { ReviewTextDiff } from "./review-text-diff";
@@ -27,6 +28,10 @@ const taskTitles = {
 } as const;
 
 export function reviewLabels(draft: ReviewDraft) {
+  if (draft.kind === "event-task.change") return {
+    title: ({ create: "eventAdd", edit: "eventEdit", pause: "eventPause", resume: "eventResume", delete: "eventDelete" } as const)[draft.action],
+    confirm: ({ create: "reviewConfirm", edit: "reviewConfirm", pause: "pause", resume: "resume", delete: "remove" } as const)[draft.action],
+  };
   if (draft.kind === "hub.binding") return draft.action === "bind"
     ? { title: "hubReviewBind", confirm: "hubBind" } as const
     : { title: "hubReviewUnbind", confirm: "hubUnbind" } as const;
@@ -42,6 +47,7 @@ export function reviewLabels(draft: ReviewDraft) {
 }
 
 export function reviewObjectName(draft: ReviewDraft) {
+  if (draft.kind === "event-task.change") return "";
   if ("skill" in draft) return draft.skill;
   if (draft.kind === "skill.manage") return draft.skills.map(({ id }) => id).join(", ");
   if (draft.kind === "task.change") {
@@ -49,6 +55,44 @@ export function reviewObjectName(draft: ReviewDraft) {
     return task?.name ?? task?.cron ?? draft.targetId;
   }
   return draft.kind === "hub.binding" ? draft.trigger.name : draft.after.name;
+}
+
+function EventTaskReviewContent({ draft, theme, t }: {
+  draft: Extract<ReviewDraft, { kind: "event-task.change" }>; theme: Theme; t: TextFor;
+}) {
+  const [width, setWidth] = useState(0);
+  const narrow = width > 0 && width < 396;
+  const config = draft.after ?? draft.before;
+  if (!config) return null;
+  const { trigger, agent, prompt } = config;
+  const model = [agent.provider, agent.model, agent.thinkingOptionId].filter(Boolean).join(" · ");
+  return <View style={{ gap: 16 }} onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)}>
+    <EventFieldGroup {...{ theme, narrow }} testID="bot-event-review-trigger" title={t("eventTriggerGroup")}>
+      <EventFieldRow narrow={narrow}>
+        <EventReadField theme={theme} label={t("eventSource")} column={!narrow}>
+          <ModalText theme={theme}>{t(eventSourceLabel[trigger.source])}</ModalText>
+        </EventReadField>
+        <EventReadField theme={theme} label={t("eventType")} column={!narrow}>
+          <ModalText theme={theme}>{t(eventLabel[trigger.event])}</ModalText>
+        </EventReadField>
+      </EventFieldRow>
+      {trigger.source === "github" && <EventReadField theme={theme} label={t("eventRepository")}>
+        <ModalText theme={theme}>{trigger.repository}</ModalText>
+      </EventReadField>}
+    </EventFieldGroup>
+    <EventFieldGroup {...{ theme, narrow }} testID="bot-event-review-execution" title={t("eventExecutionGroup")}>
+      <EventFieldRow narrow={narrow}>
+        <EventReadField theme={theme} label={t("scheduleModel")} column={!narrow}>
+          <ModalText theme={theme}>{model}</ModalText>
+        </EventReadField>
+        <EventReadField theme={theme} label={t("reviewPermissionMode")} column={!narrow}>
+          <ModalText theme={theme}>{agent.modeId}</ModalText>
+        </EventReadField>
+      </EventFieldRow>
+      <EventReadField theme={theme} label={t("eventPrompt")}><Markdown>{prompt}</Markdown></EventReadField>
+    </EventFieldGroup>
+    <ModalText theme={theme} muted size="caption">{t(draft.action === "delete" || draft.action === "pause" ? "eventRemoveHint" : "eventAutoRunHint")}</ModalText>
+  </View>;
 }
 
 function Field({ theme, label, children, style }: { theme: Theme; label: string; children: ReactNode; style?: ViewStyle }) {
@@ -355,7 +399,7 @@ export function ReviewPanel({ draft, theme, t, error, changed, loading, disabled
   const failures = tasks?.flatMap(({ state }, index) => state === "failed" ? [index] : []) ?? [];
   const retryIndex = failures.length === 1 ? failures[0] : undefined;
   const retryTask = retryIndex === undefined ? undefined : tasks?.[retryIndex];
-  const showBody = expanded || !!creation || draft?.kind === "task.change" || draft?.kind === "hub.binding";
+  const showBody = expanded || !!creation || draft?.kind === "task.change" || draft?.kind === "hub.binding" || draft?.kind === "event-task.change";
   const task = draft?.kind === "task.change" ? draft.after ?? draft.before : undefined;
   const timing = task && [task.everyMs === undefined ? task.cron :
     t("reviewInterval", { seconds: task.everyMs / 1000 }), task.timezone].filter(Boolean).join(" · ");
@@ -371,7 +415,7 @@ export function ReviewPanel({ draft, theme, t, error, changed, loading, disabled
     flexGrow: 0, flexShrink: 1, minHeight: 0,
     ...(Platform.OS === "web" && { overscrollBehaviorY: "contain" as const }),
   };
-  const details = draft && !creation && <Button theme={theme} quiet icon={expanded ? "ChevronUp" : "ChevronDown"}
+  const details = draft && !creation && draft.kind !== "event-task.change" && <Button theme={theme} quiet icon={expanded ? "ChevronUp" : "ChevronDown"}
     label={t(expanded ? "reviewHideDetails" : "reviewShowDetails")} onPress={() => {
       if (!expanded) onExpand();
       setExpanded(!expanded);
@@ -425,6 +469,7 @@ export function ReviewPanel({ draft, theme, t, error, changed, loading, disabled
       {draft.kind === "bot.edit" && <BotChanges {...{ draft, theme, t }} />}
       {"skill" in draft && <SkillContent {...{ draft, theme, t }} />}
       {draft.kind === "skill.manage" && <SkillManagement {...{ draft, theme, t }} />}
+      {draft.kind === "event-task.change" && <EventTaskReviewContent {...{ draft, theme, t }} />}
       {draft.kind === "task.change" && <>
         <View style={{ ...row, flexWrap: "wrap", gap: 12, alignItems: "flex-start" }}>
           {!expanded && timing && <Field theme={theme} label={t("reviewCadence")}><ModalText theme={theme}>{timing}</ModalText></Field>}
@@ -434,7 +479,7 @@ export function ReviewPanel({ draft, theme, t, error, changed, loading, disabled
       </>}
     </ScrollView>}
     {(draft || error || changed || onRetry) && <View testID="paseo-bots-review-footer" style={{
-      flexShrink: 0, paddingHorizontal: 12, paddingBottom: 10, borderTopWidth: showBody && !creation ? 1 : 0, borderColor: theme.colors.border,
+      flexShrink: 0, paddingHorizontal: 12, paddingBottom: 10, borderTopWidth: showBody && !creation && draft?.kind !== "event-task.change" ? 1 : 0, borderColor: theme.colors.border,
     }}>
       {changed && <ModalText theme={theme} muted>{t("reviewRecheck")}</ModalText>}
       {creation && (error || fallbackTaskError)

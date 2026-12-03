@@ -22,6 +22,24 @@ function luminance(hex: string) {
   return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
 }
 
+export function readableMuted(muted: string, foreground: string, surface: string) {
+  const background = luminance(surface);
+  const contrast = (color: string) => {
+    const light = luminance(color);
+    return (Math.max(light, background) + 0.05) / (Math.min(light, background) + 0.05);
+  };
+  if (contrast(muted) >= 4.5) return muted;
+  const preferred = srgbChannels(muted);
+  const text = srgbChannels(foreground);
+  for (let step = 1; step < 10; step++) {
+    const color = "#" + preferred.map((value, index) =>
+      Math.round((value + (text[index] - value) * step / 10) * 255).toString(16).padStart(2, "0")).join("");
+    if (contrast(color) >= 4.5) return color;
+  }
+  if (contrast(foreground) >= 4.5 || !Number.isFinite(background)) return foreground;
+  return contrast("#000000") >= 4.5 ? "#000000" : "#ffffff";
+}
+
 export function swatchOutline(fill: string, surface: string): string | undefined {
   const background = luminance(surface);
   const contrastAgainstSurface = (color: number) =>

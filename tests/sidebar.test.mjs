@@ -276,18 +276,17 @@ test("wide desktop reveals settings on interaction and compact or touch clients 
   }
 });
 
-test("the grid collapses after seven Bots and offers expansion", () => {
+test("the grid renders every Bot without expansion controls", () => {
   const key = ["assistants", "list"];
-  const extra = Array.from({ length: 7 }, (_, index) => ({
+  const extra = Array.from({ length: 11 }, (_, index) => ({
     ...fixture, id: "bot-" + index, name: "Bot " + (index + 2),
   }));
   try {
     cache.setQueryData(key, { bots: [fixture, ...extra] });
     const markup = renderSidebar();
     assert.match(markup, /aria-label="Ally"/);
-    for (const bot of extra.slice(0, 6)) assert.ok(markup.includes(`aria-label="${bot.name}"`));
-    assert.doesNotMatch(markup, /aria-label="Bot 8"/);
-    assert.match(markup, /aria-label="expandBots"/);
+    for (const bot of extra) assert.ok(markup.includes(`aria-label="${bot.name}"`), bot.name);
+    assert.doesNotMatch(markup, /aria-label="(?:expandBots|collapseBots)"/);
   } finally {
     cache.setQueryData(key, { bots: [fixture] });
   }

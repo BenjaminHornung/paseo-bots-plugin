@@ -9,6 +9,7 @@ export type Assistant = Omit<Bot, "running" | "waiting"> & {
   history: string[];
   scheduleIds?: string[];
   memories?: unknown[];
+  latestEventReport?: string;
 };
 
 const initial: Profile = { name: "Ally", role: "", portrait: "square", color: defaultBotColor };
@@ -133,10 +134,15 @@ export function createStore(root: string, seedOnRead = true) {
       bot.scheduleIds = owned ? [...ids, scheduleId] : ids.filter((value) => value !== scheduleId);
       return true;
     }),
-    recordResult: (id: string, agentId: string, failed: boolean, permission?: true) => mutate((bots) => {
+    recordResult: (id: string, agentId: string, failed: boolean, permission?: true, event?: { id: string; at: string }) => mutate((bots) => {
       const bot = bots.find((item) => item.id === id);
       if (!bot || bot.history.includes(agentId)) return false;
-      bot.unread = { id: randomUUID(), failed, agentId, ...(permission && { permission }) };
+      if (event) {
+        const marker = event.at + ":" + event.id;
+        if (bot.latestEventReport && bot.latestEventReport >= marker) return false;
+        bot.latestEventReport = marker;
+      }
+      bot.unread = { id: event?.id ?? randomUUID(), failed, agentId, ...(permission && { permission }) };
       return true;
     }),
     markViewed: (id: string, agentId: string, resultId: string) => mutate((bots) => {

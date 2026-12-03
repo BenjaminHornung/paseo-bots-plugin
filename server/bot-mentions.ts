@@ -2,6 +2,7 @@ import { constants } from "node:fs";
 import { lstat, open, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { Assistant, createStore } from "./store";
+import { isWindowsDeviceName } from "./windows-filenames.ts";
 
 type MentionStore = Pick<ReturnType<typeof createStore>, "workspace" | "list">;
 type Mention = { file: string; botId: string };
@@ -31,9 +32,10 @@ async function owns(path: string, id: string) {
 
 function filename(name: string, id: string, suffix: number) {
   const end = `${suffix ? "-" + id : ""}${suffix > 1 ? "-" + suffix : ""}.bot`;
-  let stem = "";
-  let size = Buffer.byteLength(end);
-  for (const character of name.normalize("NFC").replace(/[\\/:*?"<>|\x00-\x1f]/g, "_")) {
+  const sanitized = name.normalize("NFC").replace(/[\\/:*?"<>|\x00-\x1f]/g, "_");
+  let stem = isWindowsDeviceName(sanitized + end) ? "_" : "";
+  let size = Buffer.byteLength(stem + end);
+  for (const character of sanitized) {
     size += Buffer.byteLength(character);
     if (size > 255) break;
     stem += character;
@@ -53,6 +55,7 @@ async function readManifest(cwd: string): Promise<Mention[]> {
   if (!Array.isArray(entries)) return [];
   return entries.filter((entry): entry is Mention => typeof entry?.file === "string" &&
     basename(entry.file) === entry.file && /\.(?:bot|md)$/.test(entry.file) &&
+    !(process.platform === "win32" && isWindowsDeviceName(entry.file)) &&
     typeof entry.botId === "string" && /^(?:primary|[0-9a-f-]{36})$/.test(entry.botId));
 }
 

@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { SettingsCard, SettingsSelect } from "@getpaseo/plugin/client/ui";
 import { View } from "react-native";
 import { agentChoices, modelThinking, providerLabel, useAgentOptions, useAgentProviders } from "./agent-options";
+import type { EventTask } from "../shared/event-tasks";
 import type { Task, TaskAgent } from "../shared/bots";
 import { isUnattendedMode } from "../shared/task-permissions";
 import type { AssistantData } from "./data";
@@ -9,7 +10,7 @@ import { ActionBar, Button, ModalText, Muted, Status, type Theme } from "./ui";
 import { focusFirstControl } from "./web";
 
 export function SchedulePermissionSettings({ task, agent, id, hostId, data, theme, onClose }: {
-  task: Task; agent: TaskAgent; id: string; hostId: string; data: AssistantData; theme: Theme; onClose(): void;
+  task: Task | EventTask; agent: TaskAgent; id: string; hostId: string; data: AssistantData; theme: Theme; onClose(): void;
 }) {
   const { t, pending, error, setError, change } = data;
   const [modeId, setModeId] = useState(agent.modeId ?? "");
@@ -20,7 +21,7 @@ export function SchedulePermissionSettings({ task, agent, id, hostId, data, them
   if (!selected) choices.unshift({ value: modeId, label: modeId || t("agentDefault") });
 
   return <View style={{ gap: 12 }}>
-    <ModalText theme={theme} strong>{task.name || t("scheduleResult")}</ModalText>
+    <ModalText theme={theme} strong>{"revision" in task ? t("eventTasks") : task.name || t("scheduleResult")}</ModalText>
     <SettingsCard>
       <SettingsSelect label={t("schedulePermissions")} value={modeId} options={choices}
         hint={selected?.description} disabled={pending || !modes.length}
@@ -37,7 +38,9 @@ export function SchedulePermissionSettings({ task, agent, id, hostId, data, them
       <Button theme={theme} outline label={t("cancel")} onPress={onClose} disabled={pending} />
       <Button theme={theme} primary label={t("save")} busy={pending} disabled={!selected || modeId === agent.modeId}
         onPress={() => void change({ op: "tasks", id, hostId,
-          change: { action: "permissions", id: task.id, provider: agent.provider, modeId } }).then((result) => { if (result) onClose(); })} />
+          change: "revision" in task ? { action: "update_event_task", id: task.id, revision: task.revision,
+            task: { trigger: task.trigger, prompt: task.prompt, agent: { ...task.agent, modeId } } }
+            : { action: "permissions", id: task.id, provider: agent.provider, modeId } }).then((result) => { if (result) onClose(); })} />
     </ActionBar>
   </View>;
 }

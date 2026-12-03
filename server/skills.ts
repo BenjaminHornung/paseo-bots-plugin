@@ -1,12 +1,11 @@
-import { execFile } from "node:child_process";
 import { cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
-import { promisify } from "node:util";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
+import { execCommand } from "@getpaseo/plugin/server";
 import { parseDocument } from "yaml";
 import type { Skill, SkillManagementChange, SkillManagementReview } from "../shared/bots";
+import { isWindowsDeviceName } from "./windows-filenames.ts";
 
-const exec = promisify(execFile);
 const validName = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const linkPart = /^[\w.-]+$/;
 type SkillLink = { repo: string; name?: string; ref?: string; path?: string };
@@ -83,18 +82,21 @@ async function withSource<T>(source: string, protectedRoot: string | undefined, 
     const checkout = root ? join(root, "repo") : undefined;
     let revision: string | undefined;
     if (link && checkout) {
-      const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1",
+      const globalConfig = join(dirname(checkout), "gitconfig");
+      await writeFile(globalConfig, "", { flag: "wx", mode: 0o600 });
+      const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: "1",
         GIT_TERMINAL_PROMPT: "0" };
-      for (const key of ["http_proxy", "https_proxy", "all_proxy", "no_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"]) {
+      for (const key of ["SystemRoot", "WINDIR", "ComSpec", "PATHEXT", "TEMP", "TMP",
+        "http_proxy", "https_proxy", "all_proxy", "no_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"]) {
         const value = process.env[key];
         if (value !== undefined) env[key] = value;
       }
-      await exec("git", ["-c", "http.followRedirects=false", "-c", "credential.helper=",
+      await execCommand("git", ["-c", "http.followRedirects=false", "-c", "credential.helper=",
         "init", "--quiet", checkout], { env, timeout: 15_000 });
-      await exec("git", ["-c", "http.followRedirects=false", "-c", "credential.helper=",
+      await execCommand("git", ["-c", "http.followRedirects=false", "-c", "credential.helper=",
         "fetch", "--quiet", "--depth=1", "--", link.repo, pinnedRevision ?? link.ref ?? "HEAD"], { cwd: checkout, env, timeout: 45_000 });
-      await exec("git", ["checkout", "--quiet", "--detach", "FETCH_HEAD"], { cwd: checkout, env, timeout: 25_000 });
-      revision = (await exec("git", ["rev-parse", "HEAD"], { cwd: checkout, env })).stdout.trim();
+      await execCommand("git", ["checkout", "--quiet", "--detach", "FETCH_HEAD"], { cwd: checkout, env, timeout: 25_000 });
+      revision = (await execCommand("git", ["rev-parse", "HEAD"], { cwd: checkout, env })).stdout.trim();
     }
     const directory = checkout ? join(checkout, link?.path ?? "") : await realpath(source);
     if (local && protectedRoot) {
@@ -133,7 +135,9 @@ export function createSkills(workspace: string, protectedRoot?: string) {
   const provenancePath = join(dirname(workspace), "skill-sources");
   const backupPath = join(dirname(workspace), "skill-versions");
   function check(id: string) {
-    if (!validName.test(id) || id.length > 64) throw new Error("INVALID_SKILL_NAME");
+    if (!validName.test(id) || id.length > 64 || (process.platform === "win32" && isWindowsDeviceName(id))) {
+      throw new Error("INVALID_SKILL_NAME");
+    }
     return id;
   }
   async function locate(id: string) {
@@ -240,7 +244,7 @@ export function createSkills(workspace: string, protectedRoot?: string) {
     try {
       for (const { path, skill, body } of picked) {
         await cp(path, join(stage, skill.id), { recursive: true, filter: async (entry) => {
-          if (entry.split("/").at(-1) === ".git") return false;
+          if (basename(entry).toLowerCase() === ".git") return false;
           const stat = await lstat(entry);
           if (!stat.isDirectory() && !stat.isFile()) throw new Error("INVALID_SKILL_RESOURCE");
           return true;

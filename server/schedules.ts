@@ -1,9 +1,9 @@
-import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { isDeepStrictEqual, promisify } from "node:util";
+import { isDeepStrictEqual } from "node:util";
 import { createHostClient } from "@getpaseo/client/node";
+import { execCommand } from "@getpaseo/plugin/server";
 import { validateCronExpression } from "@getpaseo/protocol/schedule/cron-expression";
 import type { Task, TaskAgent, TaskChange, TaskChangeReview, TaskPermissions } from "../shared/bots";
 
@@ -12,7 +12,6 @@ type Schedule = NonNullable<Awaited<ReturnType<Client["scheduleInspect"]>>["sche
 type ScheduleSummary = Awaited<ReturnType<Client["scheduleList"]>>["schedules"][number];
 type Daemon = Pick<Client, "scheduleList" | "scheduleInspect" | "scheduleCreate" | "scheduleUpdate" |
   "schedulePause" | "scheduleResume" | "scheduleRunOnce" | "scheduleDelete" | "listProviderModes">;
-const exec = promisify(execFile);
 
 export class TaskRunFailedError extends Error {
   readonly run: Schedule["runs"][number];
@@ -26,9 +25,9 @@ export class TaskRunFailedError extends Error {
 async function localEndpoint(home: string) {
   const args = ["daemon", "status", "--home", home, "--json"];
   const options = { timeout: 8_000 };
-  const { stdout } = await exec("paseo", args, options).catch((error: NodeJS.ErrnoException) => {
+  const { stdout } = await execCommand("paseo", args, options).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT" || process.platform !== "darwin") throw error;
-    return exec("/Applications/Paseo.app/Contents/Resources/bin/paseo", args, options);
+    return execCommand("/Applications/Paseo.app/Contents/Resources/bin/paseo", args, options);
   });
   const status = JSON.parse(stdout) as { listen?: unknown };
   if (typeof status.listen !== "string") throw new Error("SCHEDULE_HOST_UNAVAILABLE");
