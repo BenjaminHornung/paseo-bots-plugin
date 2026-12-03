@@ -9,6 +9,7 @@ export const botMarkets = [
 export const messages = defineTranslations({ resources: {
   en: {
     hubEventTasks: "Hub event tasks",
+    taskKind: "Task type", scheduleCreate: "Create schedule", eventCreate: "Create event task",
     eventAdd: "Add event task", eventEdit: "Edit event task", eventRemove: "Delete event task?",
     eventPause: "Pause event task", eventResume: "Resume event task", eventDelete: "Delete event task",
     eventEmpty: "No event tasks yet", eventTriggerGroup: "Trigger conditions", eventExecutionGroup: "Execution settings",
@@ -189,6 +190,7 @@ export const messages = defineTranslations({ resources: {
   },
   "zh-CN": {
     hubEventTasks: "Hub 事件任务",
+    taskKind: "任务类型", scheduleCreate: "创建定时任务", eventCreate: "创建事件任务",
     eventAdd: "添加事件任务", eventEdit: "编辑事件任务", eventRemove: "删除事件任务？",
     eventPause: "暂停事件任务", eventResume: "恢复事件任务", eventDelete: "删除事件任务",
     eventEmpty: "暂无事件任务", eventTriggerGroup: "触发条件", eventExecutionGroup: "执行配置",

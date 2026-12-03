@@ -41,12 +41,9 @@ export function EventTaskList(props: Props & { onEdit(task?: EventTask): void; o
   const { data, id, hostId, theme, onEdit, onConnect } = props;
   const { t } = data;
   const tasks = useEventTasks({ data, id, hostId });
-  const add = <Button theme={theme} outline label={t("eventAdd")} icon="Plus" onPress={() => onEdit()} />;
+  const add = <Button theme={theme} primary label={t("eventCreate")} icon="Plus" onPress={() => onEdit()} />;
   return <View style={{ gap: 12 }}>
-    <View style={{ ...wrapRow, justifyContent: "space-between", gap: 8 }}>
-      <ModalText theme={theme} strong>{t("eventTasks")}</ModalText>
-      {!!tasks.data?.length && add}
-    </View>
+    {!!tasks.data?.length && !tasks.isError && <View style={{ alignItems: "flex-end" }}>{add}</View>}
     {tasks.isPending ? <ModalLoading theme={theme} label={t("loading")} />
       : tasks.isError ? <ModalState theme={theme} icon="CircleAlert" text={data.label(tasks.error)} error>
         <Button theme={theme} label={t("retry")} onPress={() => void tasks.refetch()} />
