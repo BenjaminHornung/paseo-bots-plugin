@@ -19,10 +19,10 @@ export function ScheduledResult(props: Props) {
   const { item: { data }, theme, layout } = props;
   const { t } = useTranslation(messages);
   return <UiMetrics compact={layout.compact || layout.platform !== "web"}>
-    {data.state === "completed" && !data.eventTaskId ? <View style={{ gap: 8, paddingVertical: 8 }}>
+    {data.state === "completed" && data.hubUrl && !data.eventTaskId ? <View style={{ gap: 8, paddingVertical: 8 }}>
       <ModalText theme={theme} strong>{data.name || t("scheduleResult")}</ModalText>
       {data.text && <Markdown>{data.text}</Markdown>}
-      {data.hubUrl && <HubActivity theme={theme} url={data.hubUrl} label={t("hubRunLink")} />}
+      <HubActivity theme={theme} url={data.hubUrl} label={t("hubRunLink")} />
     </View> : <ScheduleNotice {...props} />}
   </UiMetrics>;
 }
@@ -41,7 +41,8 @@ function ScheduleNotice({ item: { data }, theme, host, openScreen }: Props) {
   const permission = data.state === "permission";
   const repairEvent = Boolean(eventTaskId && !permission && !runAgentId);
   const completed = data.state === "completed";
-  const color = completed ? theme.colors.foregroundMuted : permission ? theme.colors.statusWarning : theme.colors.statusDanger;
+  const color = completed ? (eventTaskId ? theme.colors.foregroundMuted : theme.colors.statusSuccess)
+    : permission ? theme.colors.statusWarning : theme.colors.statusDanger;
   const wide = width >= 440;
   const runs = useQuery({
     queryKey: ["schedule-run-agent", hostId, runAgentId], enabled: connected && !permission && Boolean(runAgentId), retry: false,
@@ -57,8 +58,10 @@ function ScheduleNotice({ item: { data }, theme, host, openScreen }: Props) {
   const time = startedAt && new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(startedAt));
   const action = connected && (permission || repairEvent ? botId && task?.agent : runAgentId && runs.isSuccess && runs.data);
   const reason = data.eventConfigUnavailable ? t("eventConfigUnavailable")
-    : data.eventTaskId ? "" : data.text.trim() || (permission ? t("schedulePermissionAction") : "");
-  const state = permission ? (permissionStopped ? "scheduleRunPermission" : "schedulePermissionRequested") : "scheduleRunFailed";
+    : eventTaskId || completed ? "" : data.text.trim() || (permission ? t("schedulePermissionAction") : "");
+  const markdown = completed && data.text.trim() ? data.text : "";
+  const state = completed ? "scheduleRunSucceeded"
+    : permission ? (permissionStopped ? "scheduleRunPermission" : "schedulePermissionRequested") : "scheduleRunFailed";
 
   async function open() {
     if ((permission || repairEvent) && eventTaskId) {
@@ -83,12 +86,8 @@ function ScheduleNotice({ item: { data }, theme, host, openScreen }: Props) {
     label={t(permission ? "viewSchedulePermissions" : repairEvent ? "eventViewTask" : "viewScheduleRun")}
     icon={permission || repairEvent ? "Settings2" : "ArrowUpRight"} disabled={tasks.isFetching || runs.isFetching || eventTasks.isFetching}
     onPress={() => void open()} />;
-  const status = <View style={wrapRow}>
-    {!completed && <Icon name={permission ? "CircleAlert" : "CircleX"} size={16} color={color} />}
-    <ModalText theme={theme} strong size="caption" color={color}>{t(state)}</ModalText>
-  </View>;
   const card = {
-    borderRadius: 12, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surface0, padding: 16,
+    borderRadius: 12, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surface0, padding: wide ? 16 : 12,
   };
   return <>
     {eventTaskId ? <EventNotice theme={theme} testID="bot-event-run-receipt" action={button}
@@ -101,18 +100,23 @@ function ScheduleNotice({ item: { data }, theme, host, openScreen }: Props) {
       </>}
     </EventNotice> : <View onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)} style={card}>
       <View style={{ ...wrapRow, columnGap: 12, rowGap: 4 }}>
-        <View style={{ minWidth: 0, flexShrink: 1 }}>
-          <ModalText theme={theme} strong>{data.name || t("scheduleResult")}</ModalText>
+        <View style={{ ...wrapRow, minWidth: 0, maxWidth: "100%", columnGap: 12, rowGap: 4 }}>
+          <View style={{ minWidth: 0, flexShrink: 1 }}>
+            <ModalText theme={theme} strong>{data.name || t("scheduleResult")}</ModalText>
+          </View>
+          <View style={{ ...wrapRow, gap: 4 }}>
+            <Icon name={completed ? "CircleCheck" : permission ? "CircleAlert" : "CircleX"} size={16} color={color} />
+            <ModalText theme={theme} strong size="caption" color={color}>{t(state)}</ModalText>
+          </View>
         </View>
-        {status}
-        {time && <View style={{ marginStart: wide ? "auto" : 0 }}><ModalText theme={theme} muted size="caption">{time}</ModalText></View>}
+        {time && <View style={{ marginStart: "auto" }}><ModalText theme={theme} muted size="caption">{time}</ModalText></View>}
       </View>
-      {(reason || action) && <View style={{ marginTop: 16, gap: 12, flexDirection: wide ? "row" : "column", alignItems: "flex-start" }}>
-        <View style={{ gap: 4, minWidth: 0, alignSelf: "stretch", ...(wide && { flex: 1 }) }}>
-          {reason && <ModalText theme={theme}>{reason}</ModalText>}
+      {(markdown || reason || permissionStopped || action) && <View style={{ marginTop: 12, gap: 12, flexDirection: wide ? "row" : "column" }}>
+        {(markdown || reason || permissionStopped) && <View style={{ gap: 4, minWidth: 0, ...(wide && { flex: 1 }) }}>
+          {markdown ? <Markdown>{markdown}</Markdown> : reason ? <ModalText theme={theme}>{reason}</ModalText> : null}
           {permissionStopped && <ModalText theme={theme} muted size="caption">{t("schedulePermissionsFuture")}</ModalText>}
-        </View>
-        {button && <View style={{ maxWidth: "100%" }}>{button}</View>}
+        </View>}
+        {button && <View style={{ maxWidth: "100%", alignSelf: "flex-end", marginStart: "auto" }}>{button}</View>}
       </View>}
       {data.hubUrl && <HubActivity theme={theme} url={data.hubUrl} label={t("hubRunLink")} />}
     </View>}
