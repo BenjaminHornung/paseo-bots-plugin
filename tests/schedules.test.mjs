@@ -98,6 +98,60 @@ test("creates a native independent runner with the selected permissions", async 
   assert.deepEqual(await editTask(daemon, { agentIds: [], directory, scheduleIds: [] }, { action: "list" }), []);
 });
 
+test("creates a task for a provider that exposes no permission modes", async (t) => {
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { applyTaskChange, previewTaskChange } = await import("../server/schedules.ts");
+  const directory = await mkdtemp(join(tmpdir(), "paseo-scheduled-bot-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const owner = { agentIds: [], directory, scheduleIds: [], setSchedule: async () => {} };
+  const agent = { provider: "pi" };
+  const input = { action: "save", prompt: "Summarize", cron: "0 9 * * 1", timezone: "UTC", agent };
+  const targets = [];
+  const daemon = {
+    listProviderModes: async () => ({ modes: [] }),
+    scheduleCreate: async ({ target }) => {
+      targets.push(target);
+      return { schedule: { id: "pi-task" } };
+    },
+  };
+  const { preview } = await previewTaskChange(daemon, owner, input);
+  assert.deepEqual(preview.after.agent, agent);
+  await applyTaskChange(daemon, owner, input);
+  assert.deepEqual(targets, [{ type: "new-agent", config: { provider: "pi", cwd: directory,
+    title: undefined, archiveOnFinish: true } }]);
+  assert.deepEqual(owner.scheduleIds, ["pi-task"]);
+
+  await assert.rejects(previewTaskChange(daemon, owner, { ...input, agent: { ...agent, modeId: "auto" } }),
+    /TASK_MODE_REQUIRED/);
+  for (const response of [{}, { modes: [], error: "Catalog unavailable" }]) {
+    await assert.rejects(previewTaskChange({ ...daemon, listProviderModes: async () => response }, owner, input),
+      /TASK_AGENT_UNAVAILABLE/);
+  }
+});
+
+test("clears the previous permission mode when switching to a provider with no modes", async () => {
+  const { applyTaskChange } = await import("../server/schedules.ts");
+  const directory = "/bots";
+  const owner = { agentIds: [], directory, scheduleIds: ["saved"] };
+  const schedule = { id: "saved", status: "active", target: { type: "new-agent", config: {
+    cwd: directory, provider: "codex", modeId: "auto",
+  } } };
+  const configs = [];
+  const daemon = {
+    listProviderModes: async () => ({ modes: [] }),
+    scheduleInspect: async () => ({ schedule }),
+    scheduleUpdate: async ({ newAgentConfig }) => {
+      configs.push(newAgentConfig);
+      return { schedule };
+    },
+  };
+  await applyTaskChange(daemon, owner, { action: "save", id: "saved", prompt: "Summarize", cron: "0 9 * * 1",
+    timezone: "UTC", agent: { provider: "pi" } });
+  assert.deepEqual(configs, [{ provider: "pi", model: null, modeId: null, thinkingOptionId: null }]);
+});
+
 test("requires a supported permission choice for a new task and when switching providers", async () => {
   const { applyTaskChange, previewTaskChange } = await import("../server/schedules.ts");
   const directory = "/bots";

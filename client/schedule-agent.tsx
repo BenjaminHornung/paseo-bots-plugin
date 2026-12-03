@@ -59,13 +59,15 @@ export function useScheduleAgent(initial: TaskAgent | undefined, defaults: TaskA
   const selectedMode = modes.find(({ id }) => id === modeId);
   const permissions = useRef<View>(null);
   const keepingSavedMode = initial && provider === initial.provider && choice.modeId === (initial.modeId ?? "");
+  const usesProviderDefault = options.isSuccess && modes.length === 0 && !modeId;
   const modeOptions = agentChoices(modes);
   if (!selectedMode) {
-    modeOptions.unshift({ value: modeId, label: modeId || t(keepingSavedMode ? "agentDefault" : "selectSchedulePermissions") });
+    modeOptions.unshift({ value: modeId, label: modeId || t(keepingSavedMode || usesProviderDefault ? "agentDefault" : "selectSchedulePermissions") });
   }
   const thinking = modelThinking(modelChoices, choice.model);
   const defaultOption = { value: "", label: t("agentDefault") };
-  const configuration = providers.isSuccess && options.isSuccess && (selectedMode || keepingSavedMode) && providerOptions.some((item) => item.value === provider)
+  const configuration = providers.isSuccess && options.isSuccess && (selectedMode || keepingSavedMode || usesProviderDefault) &&
+    providerOptions.some((item) => item.value === provider)
     ? { provider, model: choice.model || undefined, modeId: modeId || undefined,
       thinkingOptionId: choice.thinkingOptionId || undefined } : undefined;
   const permissionError = attempted && modes.length > 0 && !selectedMode && !keepingSavedMode;
