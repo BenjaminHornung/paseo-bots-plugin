@@ -205,6 +205,7 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
   const showDetails = useRef(false);
   const [draft, setDraft] = useState<ReviewDraft>();
   const [edited, setEdited] = useState<Profile>();
+  const [profileExpanded, setProfileExpanded] = useState(false);
   const [selectedTasks, setSelectedTasks] = useState<number[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -236,10 +237,14 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
   async function resolve(op: Resolve, taskIndex?: number) {
     if (!active || loading || loadFailed || error === "reviewExpired") return;
     if (op === "confirm" && profile && !profile.name.trim()) {
+      setProfileExpanded(true);
       requestNameFocus((count) => count + 1);
       return;
     }
-    if (op === "confirm" && colorValidation.current?.validate() === false) return;
+    if (op === "confirm" && colorValidation.current?.validate() === false) {
+      setProfileExpanded(true);
+      return;
+    }
     const { botId, agentId } = scope;
     await submit(async () => {
       setPending(op);
@@ -274,6 +279,9 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
   const state = error === "reviewExpired" ? "reviewExpired"
     : active?.kind === "bot.create" && active.created ? "reviewBotCreated" : "reviewPending";
   const nameError = nameFocusRequest > 0 && profile && !profile.name.trim() ? t("reviewNameRequired") : undefined;
+  const identity = <ModalText theme={theme} strong numberOfLines={2}>{name || t("reviewOpen")}</ModalText>;
+  const status = <ModalText theme={theme} muted size="caption">{t(state)}</ModalText>;
+  const action = title && <ModalText theme={theme} muted size="caption">{title}</ModalText>;
   return <View ref={card} testID="paseo-bots-review-card" onLayout={({ nativeEvent }) => {
     setWidth(nativeEvent.layout.width);
     if (showDetails.current) {
@@ -284,13 +292,16 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
     maxHeight, borderWidth: 1, borderColor: theme.colors.border, borderRadius: 8, backgroundColor: theme.colors.surface1,
   }}>
     <View testID="paseo-bots-review-header" style={{ gap: 4, padding: 12 }} accessibilityLiveRegion="polite">
-      <ModalText theme={theme} strong numberOfLines={2}>{name || t("reviewOpen")}</ModalText>
-      <View style={{ ...wrapRow, justifyContent: "space-between" }}>
-        {title && <ModalText theme={theme} muted size="caption">{title}</ModalText>}
-        <ModalText theme={theme} muted size="caption">{t(state)}</ModalText>
-      </View>
+      {active?.kind === "bot.create" ? <View style={{ ...wrapRow, justifyContent: "space-between", alignItems: "flex-start" }}>
+        <View style={{ flex: 1, minWidth: 0, gap: 4 }}>{identity}{status}</View>
+        {action}
+      </View> : <>
+        {identity}
+        <View style={{ ...wrapRow, justifyContent: "space-between" }}>{action}{status}</View>
+      </>}
     </View>
-    <ReviewPanel draft={active} {...{ theme, t, pending, selectedTasks, retryingTask, nameFocusRequest }}
+    <ReviewPanel draft={active} {...{ theme, t, pending, selectedTasks, retryingTask, profileExpanded }}
+      onProfileToggle={() => setProfileExpanded(!profileExpanded)}
       memoryEnabled={profile?.memoryEnabled ?? true}
       onMemoryEnabledChange={(memoryEnabled) => {
         if (profile) setEdited((current) => ({ ...(current ?? profile), memoryEnabled }));
