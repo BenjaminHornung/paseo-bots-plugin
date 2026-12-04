@@ -315,7 +315,8 @@ function CreationTask({ task, theme, t, created, selected, busy, onSelect, onRet
       <Button theme={theme} outline label={t("reviewRetryThisTask")} accessibleLabel={t("reviewRetryTask", { name })}
         disabled={busy} busy={retrying} onPress={onRetry} />
     </View>}
-    <ModalText theme={theme} muted size="caption">{t("reviewPermissionMode")} · {task.agent?.modeId ?? t("reviewTaskMissing")}</ModalText>
+    <ModalText theme={theme} muted size="caption">{t("reviewPermissionMode")} · {task.agent?.modeId ??
+      t(task.agent && !task.error ? "agentDefault" : "reviewTaskMissing")}</ModalText>
     <View style={{ alignSelf: "flex-start" }}>
       <Button theme={theme} quiet icon={expanded ? "ChevronUp" : "ChevronDown"}
         label={t(expanded ? "reviewHideTaskDetails" : "reviewShowTaskDetails")} onPress={() => setExpanded(!expanded)} />
@@ -403,7 +404,7 @@ export function ReviewPanel({ draft, theme, t, error, changed, loading, disabled
   const task = draft?.kind === "task.change" ? draft.after ?? draft.before : undefined;
   const timing = task && [task.everyMs === undefined ? task.cron :
     t("reviewInterval", { seconds: task.everyMs / 1000 }), task.timezone].filter(Boolean).join(" · ");
-  const permission = task && (task.agent?.modeId ?? t("reviewCurrentAgent"));
+  const permission = task && (task.agent?.modeId ?? t(task.agent ? "agentDefault" : "reviewCurrentAgent"));
   const taskAction = draft?.kind === "task.change" ? draft.action : undefined;
   const runsWithPermissions = taskAction && !["delete", "pause"].includes(taskAction);
   const unattended = (runsWithPermissions && isUnattendedMode(task?.agent?.modeId)) ||

@@ -132,6 +132,21 @@ test("creation revalidation identifies the failing task by draft index and leave
   assert.deepEqual(registered, ["Available"]);
 });
 
+test("a selected schedule can use a provider without a permission mode in a Bot creation review", async (t) => {
+  const { reviews } = await fixture(t);
+  const agent = { provider: "pi" };
+  const registered = [];
+  const draft = await reviews.propose("primary", "agent-one", {
+    kind: "bot.create", profile: { name: "Pi desk" },
+    tasks: [{ name: "Daily", prompt: "Read notes.", cron: "0 9 * * *", timezone: "UTC", agent }],
+    async createTask(_bot, task) { registered.push(task.agent); },
+  });
+  assert.equal(draft.tasks[0].error, undefined);
+  assert.deepEqual(registered, []);
+  await reviews.resolve("primary", "agent-one", draft.id, "confirm", [0]);
+  assert.deepEqual(registered, [agent]);
+});
+
 test("one creation review saves private Skills and retries only the selected failed task", async (t) => {
   const { store, reviews } = await fixture(t);
   const attempts = [];

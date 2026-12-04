@@ -40,7 +40,7 @@ function taskChange({ name, prompt, cron, timezone, agent }: NewBotTask): SaveTa
   } catch {
     throw new Error("TASK_CADENCE_UNSUPPORTED");
   }
-  if (!agent?.modeId) throw new Error("TASK_MODE_REQUIRED");
+  if (!agent) throw new Error("TASK_AGENT_UNAVAILABLE");
   return { action: "save", name, prompt, cron, timezone, agent };
 }
 

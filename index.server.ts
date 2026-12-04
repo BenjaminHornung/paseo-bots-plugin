@@ -21,7 +21,7 @@ import { createStore, type Assistant } from "./server/store";
 import { botImportErrors, createBotImports } from "./server/bot-import";
 import { createSkills } from "./server/skills";
 import { applyTaskChange, editTask, expiredBotScheduleRegistration, finishedScheduleRuns, localDaemon, moveTasks, prepareNewBotSchedule, previewTaskChange, removeTasks,
-  TaskRunFailedError, updateTaskPermissions } from "./server/schedules";
+  TaskRunFailedError, updateTaskPermissions, validateTaskMode } from "./server/schedules";
 import { appendScheduleReport, createScheduleReportStore, readScheduleReportText, restoreScheduleTimeline, type ScheduleReport } from "./server/schedule-reports";
 import { createReviews, reviewName, type ReviewInput } from "./server/reviews";
 import { BotCreationTaskError } from "./server/bot-creation";
@@ -1299,7 +1299,7 @@ export default function contribute(server: PluginServerContext) {
         if (!workspaceId || identity.background || identity.parentAgentId) throw new Error("AGENT_NOT_FOUND");
         return imports.stage({ botId: bot.id, agentId }, link, signal);
       }, false),
-    botTool("bot_create", `Propose one new independent Bot for user confirmation. Use memoryEnabled=false when the user explicitly requests only the current conversation context, or memoryEnabled=true when they explicitly want saved memories enabled. The user can change this in the draft. You may include private skills (id, description, body) and tasks (name, prompt, cron, timezone, agent with provider and explicit modeId). Tasks are unselected until the user selects them on the card. For marketplace imports pass importRef, the adapted role, Skill IDs with adapted bodies, and real Routine overrides by sourceIndex. Keep imported Skill metadata and resources. If task timing, time zone or execution permission is missing, ask the user and revise the same card with replace. Never turn examples into tasks, infer permissions or run tasks on creation. Report the proposal as pending. ${importDelegationGuidance}`,
+    botTool("bot_create", `Propose one new independent Bot for user confirmation. Use memoryEnabled=false when the user explicitly requests only the current conversation context, or memoryEnabled=true when they explicitly want saved memories enabled. The user can change this in the draft. You may include private skills (id, description, body) and tasks (name, prompt, cron, timezone, agent with provider). Use bot_tasks permission_modes to check whether agent.modeId is required. Tasks are unselected until the user selects them on the card. For marketplace imports pass importRef, the adapted role, Skill IDs with adapted bodies, and real Routine overrides by sourceIndex. Keep imported Skill metadata and resources. If task timing, time zone or a required execution permission is missing, ask the user and revise the same card with replace. Never turn examples into tasks, infer permissions or run tasks on creation. Report the proposal as pending. ${importDelegationGuidance}`,
       botCreate, async (bot, { replace, importRef, skills, tasks, ...profile }, paseo, agentId, workspaceId, identity) => {
         if (importRef && (identity.background || identity.parentAgentId)) throw new Error("AGENT_NOT_FOUND");
         if (importRef && !profile.delegationNote) throw new Error("BOT_IMPORT_DELEGATION_NOTE_REQUIRED");
@@ -1310,9 +1310,7 @@ export default function contribute(server: PluginServerContext) {
             const agent = change.agent!;
             const cwd = join(await dataPath, "bots");
             await validateTaskAgent(paseo.providers, agent, cwd);
-            const { modes, error } = await paseo.providers.listModes(agent.provider, { cwd });
-            if (error || !modes?.length) throw new Error("TASK_AGENT_UNAVAILABLE");
-            if (!modes.some(({ id }) => id === agent.modeId)) throw new Error("TASK_MODE_REQUIRED");
+            validateTaskMode(await paseo.providers.listModes(agent.provider, { cwd }), agent.modeId);
           },
           async createTask(created, change, index) {
             const owner = await taskOwner(await (await ready).get(created.id));
@@ -1361,7 +1359,7 @@ export default function contribute(server: PluginServerContext) {
     botTool("bot_tasks", "Manage the current Bot's schedules and event tasks. " + (hubCapable ?
       "Use list_hub_triggers to discover Hub trigger references. Binding changes require user confirmation. Manage trigger settings and delivery tests in Hub. " : "") +
       "For event tasks use list with kind event_trigger, list_event_sources, list_event_models and permission_modes. Ask for any missing trigger scope, instructions, model or permission. Event tasks run automatically on every match. Only the settings UI shows external credentials. Creating or editing an event task in chat requires confirmation. " +
-      "Use five-field Cron and the user's IANA timezone. For a new task or permission change, ask the user to choose a permission mode and pass it in agent.modeId. Use action permission_modes to list options for the chosen provider before asking the user. Creating a task or changing its permissions in chat requires confirmation. New tasks run with an independent Agent and return results to this chat. Pass replace to revise a pending draft.",
+      "Use five-field Cron and the user's IANA timezone. For a new schedule or a change of provider or permissions, use permission_modes to list the provider's choices. If the list is empty, omit agent.modeId and use the provider default. If modes are available, ask the user to choose a mode and pass it in agent.modeId. Creating a schedule or changing its provider or permissions in chat requires confirmation. New schedules run with an independent Agent and return results to this chat. Pass replace to revise a pending draft.",
       botTaskInput, async (bot, { change, replace }, paseo, agentId, workspaceId) => {
         if (change.action === "list_event_sources") return { sources: eventSources };
         if (change.action === "list_event_models") {
@@ -1411,7 +1409,7 @@ export default function contribute(server: PluginServerContext) {
           if (!provider) throw new Error("TASK_AGENT_UNAVAILABLE");
           const cwd = join(await dataPath, "bots");
           const { modes, error } = await paseo.providers.listModes(provider, { cwd });
-          if (error || !modes?.length) throw new Error("TASK_AGENT_UNAVAILABLE");
+          if (error || !modes) throw new Error("TASK_AGENT_UNAVAILABLE");
           return { provider, modes };
         }
         if (change.action !== "save" && change.action !== "run" && change.action !== "pause" &&

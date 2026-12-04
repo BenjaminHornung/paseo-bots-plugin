@@ -150,6 +150,13 @@ function validateCadence({ cron, timezone }: SaveTask) {
   }
 }
 
+export function validateTaskMode({ modes, error }: { modes?: readonly { id: string }[]; error?: string | null }, modeId?: string) {
+  if (error || !modes) throw new Error("TASK_AGENT_UNAVAILABLE");
+  if (modes.length === 0 ? modeId !== undefined : !modes.some(({ id }) => id === modeId)) {
+    throw new Error("TASK_MODE_REQUIRED");
+  }
+}
+
 async function plannedAgent(client: Daemon, owner: TaskOwner, selected?: TaskAgent, previous?: Schedule) {
   const saved = previous?.target.type === "new-agent" ? previous.target.config : undefined;
   if (!selected) return saved && selectAgent(saved);
@@ -159,9 +166,7 @@ async function plannedAgent(client: Daemon, owner: TaskOwner, selected?: TaskAge
 
   const cwd = saved?.cwd ?? owner.directory;
   if (!cwd || (!saved && (!owner.scheduleIds || !owner.setSchedule))) throw new Error("TASK_AGENT_UNAVAILABLE");
-  const { modes, error } = await client.listProviderModes(selected.provider, { cwd });
-  if (error || !modes?.length) throw new Error("TASK_AGENT_UNAVAILABLE");
-  if (!modes.some(({ id }) => id === selected.modeId)) throw new Error("TASK_MODE_REQUIRED");
+  validateTaskMode(await client.listProviderModes(selected.provider, { cwd }), selected.modeId);
   return selectAgent(selected);
 }
 
@@ -214,7 +219,7 @@ async function saveTask(client: Daemon, owner: TaskOwner, input: SaveTask, previ
     checked(await client.scheduleUpdate({
       id: previous.id, ...fields,
       newAgentConfig: config ? { provider: config.provider, model: config.model ?? null,
-        ...(config.modeId !== previousConfig?.modeId && { modeId: config.modeId }),
+        ...(config.modeId !== previousConfig?.modeId && { modeId: config.modeId ?? null }),
         thinkingOptionId: config.thinkingOptionId ?? null } : undefined,
     }));
     return;
