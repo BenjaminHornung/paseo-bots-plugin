@@ -26,12 +26,80 @@ test("edits the same native heartbeat and rejects tasks from another assistant",
 
 test("reports failure when the daemon accepted a run request but the heartbeat failed", async () => {
   const { editTask } = await import("../server/schedules.ts");
-  const schedule = { id: "id", target: { type: "agent", agentId: "a" } };
+  const schedule = { id: "id", target: { type: "agent", agentId: "a" }, runs: [] };
   const daemon = {
     scheduleInspect: async () => ({ schedule }),
     scheduleRunOnce: async () => ({ schedule: { ...schedule, runs: [{ status: "failed", error: "Agent busy" }] }, error: null }),
   };
   await assert.rejects(editTask(daemon, { agentIds: ["a"] }, { action: "run", id: "id" }), /TASK_OPERATION_FAILED/);
+});
+
+test("confirms a new native run without waiting for its completion RPC", async () => {
+  const { editTask } = await import("../server/schedules.ts");
+  const existing = { id: "older", status: "succeeded" };
+  const current = { id: "new", status: "running", scheduledFor: "2026-12-04T01:00:00Z", startedAt: "2026-12-04T01:00:00Z" };
+  const schedule = { id: "weekly", target: { type: "agent", agentId: "a" }, name: "Weekly",
+    cadence: { type: "cron", expression: "0 9 * * 1" }, status: "active", nextRunAt: null };
+  const { promise: reply, reject } = Promise.withResolvers();
+  let started = false;
+  const daemon = {
+    scheduleInspect: async () => ({ schedule: { ...schedule, runs: started ? [existing, current] : [existing] } }),
+    scheduleRunOnce: () => { started = true; return reply; },
+    scheduleList: async () => ({ schedules: [schedule] }),
+    scheduleLogs: async () => ({ runs: [existing, current], error: null }),
+  };
+  const run = editTask(daemon, { agentIds: ["a"] }, { action: "run", id: "weekly" });
+  const tasks = await Promise.race([run, new Promise((resolve) => setImmediate(resolve, null))]);
+  assert.equal(tasks?.[0]?.id, "weekly");
+  assert.equal(tasks[0].running, true);
+
+  reject(new Error("No response to schedule/run-once after 60000ms"));
+  await new Promise((resolve) => setImmediate(resolve));
+});
+
+test("blocks repeat clicks before a start is confirmed and while the last run is active", async () => {
+  const { editTask } = await import("../server/schedules.ts");
+  const schedule = { id: "weekly", target: { type: "agent", agentId: "a" }, name: "Weekly",
+    cadence: { type: "cron", expression: "0 9 * * 1" }, status: "active", nextRunAt: null };
+  const { promise: submitted, resolve: markSubmitted } = Promise.withResolvers();
+  const { promise: completion } = Promise.withResolvers();
+  let runs = [];
+  const daemon = {
+    scheduleInspect: async () => ({ schedule: { ...schedule, runs } }),
+    scheduleRunOnce: () => { markSubmitted(); return completion; },
+    scheduleList: async () => ({ schedules: [schedule] }),
+  };
+  const start = () => editTask(daemon, { agentIds: ["a"] }, { action: "run", id: "weekly" });
+  const initial = start();
+  await submitted;
+  const duplicate = Promise.race([
+    start().then(() => "accepted", (error) => error.message),
+    new Promise((resolve) => setImmediate(resolve, "still waiting")),
+  ]);
+  assert.equal(await duplicate, "ASSISTANT_BUSY");
+
+  runs = [{ id: "new", status: "running", scheduledFor: "2026-12-04T01:00:00Z", startedAt: "2026-12-04T01:00:00Z" }];
+  await initial;
+  await assert.rejects(start(), { message: "ASSISTANT_BUSY" });
+
+  runs = [{ id: "new", status: "succeeded" }];
+  await assert.doesNotReject(editTask({
+    ...daemon, scheduleRunOnce: async () => ({ schedule: { ...schedule, runs: [...runs, { id: "next", status: "succeeded" }] } }),
+  }, { agentIds: ["a"] }, { action: "run", id: "weekly" }));
+});
+
+test("reports an already running schedule as busy for both daemon error formats", async () => {
+  const { editTask } = await import("../server/schedules.ts");
+  const schedule = { id: "weekly", target: { type: "agent", agentId: "a" }, runs: [] };
+  const detail = "Schedule weekly is already running";
+  for (const scheduleRunOnce of [
+    async () => ({ schedule: null, error: detail }),
+    async () => { throw new Error(detail + " requestType=schedule/run-once code=schedule_request_failed"); },
+  ]) {
+    const daemon = { scheduleInspect: async () => ({ schedule }), scheduleRunOnce };
+    await assert.rejects(editTask(daemon, { agentIds: ["a"] }, { action: "run", id: "weekly" }),
+      { message: "ASSISTANT_BUSY" });
+  }
 });
 
 test("lists owned schedules from one summary request", async () => {
