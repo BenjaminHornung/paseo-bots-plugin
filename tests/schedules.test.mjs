@@ -34,6 +34,44 @@ test("reports failure when the daemon accepted a run request but the heartbeat f
   await assert.rejects(editTask(daemon, { agentIds: ["a"] }, { action: "run", id: "id" }), /TASK_OPERATION_FAILED/);
 });
 
+test("returns the running task while the daemon is still waiting for it to finish", async (t) => {
+  const { editTask } = await import("../server/schedules.ts");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const schedule = { id: "weekly", target: { type: "agent", agentId: "a" }, name: "Weekly",
+    cadence: { type: "cron", expression: "0 9 * * 1" }, status: "active", nextRunAt: null };
+  const { promise: reply, reject } = Promise.withResolvers();
+  const { promise: submitted, resolve: markSubmitted } = Promise.withResolvers();
+  const daemon = {
+    scheduleInspect: async () => ({ schedule }),
+    scheduleRunOnce: () => { markSubmitted(); return reply; },
+    scheduleList: async () => ({ schedules: [schedule] }),
+    scheduleLogs: async () => ({ runs: [{ status: "running" }], error: null }),
+  };
+  const run = editTask(daemon, { agentIds: ["a"] }, { action: "run", id: "weekly" });
+  await submitted;
+  t.mock.timers.tick(10_000);
+  const tasks = await Promise.race([run, new Promise((resolve) => setImmediate(resolve, null))]);
+  assert.equal(tasks?.[0]?.id, "weekly");
+  assert.equal(tasks[0].running, true);
+
+  reject(new Error("No response to schedule/run-once after 60000ms"));
+  await new Promise((resolve) => setImmediate(resolve));
+});
+
+test("reports an already running schedule as busy for both daemon error formats", async () => {
+  const { editTask } = await import("../server/schedules.ts");
+  const schedule = { id: "weekly", target: { type: "agent", agentId: "a" } };
+  const detail = "Schedule weekly is already running";
+  for (const scheduleRunOnce of [
+    async () => ({ schedule: null, error: detail }),
+    async () => { throw new Error(detail + " requestType=schedule/run-once code=schedule_request_failed"); },
+  ]) {
+    const daemon = { scheduleInspect: async () => ({ schedule }), scheduleRunOnce };
+    await assert.rejects(editTask(daemon, { agentIds: ["a"] }, { action: "run", id: "weekly" }),
+      { message: "ASSISTANT_BUSY" });
+  }
+});
+
 test("lists owned schedules from one summary request", async () => {
   const { editTask } = await import("../server/schedules.ts");
   const schedule = { id: "own", target: { type: "agent", agentId: "a" }, name: "Weekly", prompt: "Summarize",

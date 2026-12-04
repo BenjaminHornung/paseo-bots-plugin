@@ -346,7 +346,7 @@ export function prepareNewBotSchedule(input: SaveTask) {
   };
 }
 
-export async function applyTaskChange(client: Daemon, owner: TaskOwner, input: TaskChange) {
+export async function applyTaskChange(client: Daemon, owner: TaskOwner, input: TaskChange, runWaitMs?: number) {
   if (input.action === "save") {
     await saveTask(client, owner, input, input.id ? await ownedTask(client, owner, input.id) : undefined);
     return;
@@ -357,9 +357,26 @@ export async function applyTaskChange(client: Daemon, owner: TaskOwner, input: T
     case "pause": checked(await client.schedulePause({ id })); break;
     case "resume": checked(await client.scheduleResume({ id })); break;
     case "run": {
-      const result = checked(await client.scheduleRunOnce({ id }));
-      const latest = result.schedule?.runs.at(-1);
-      if (latest?.status === "failed") throw new TaskRunFailedError(latest);
+      const run = client.scheduleRunOnce({ id }).then(checked);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        // The daemon answers at completion. Interactive callers only wait for early failures.
+        const result = runWaitMs === undefined ? await run : await Promise.race([
+          run,
+          new Promise<undefined>((resolve) => { timer = setTimeout(resolve, runWaitMs); }),
+        ]);
+        const latest = result?.schedule?.runs.at(-1);
+        if (latest?.status === "failed") throw new TaskRunFailedError(latest);
+      } catch (error) {
+        const alreadyRunning = /\bSchedule .+ is already running\b/i;
+        if (error instanceof Error && (alreadyRunning.test(error.message) ||
+            (typeof error.cause === "string" && alreadyRunning.test(error.cause)))) {
+          throw new Error("ASSISTANT_BUSY", { cause: error });
+        }
+        throw error;
+      } finally {
+        clearTimeout(timer);
+      }
       break;
     }
     case "delete":
@@ -370,7 +387,7 @@ export async function applyTaskChange(client: Daemon, owner: TaskOwner, input: T
 }
 
 export async function editTask(client: Daemon & Partial<Pick<Client, "scheduleLogs">>, owner: TaskOwner, input: TaskChange | { action: "list" }) {
-  if (input.action !== "list") await applyTaskChange(client, owner, input);
+  if (input.action !== "list") await applyTaskChange(client, owner, input, 5_000);
   const schedules = await listOwned(client, owner);
   const logs = client.scheduleLogs?.bind(client);
   if (!logs) return schedules.map(task);
