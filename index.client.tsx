@@ -9,6 +9,9 @@ import { installReviews } from "./client/reviews";
 import { ApprovalSettings } from "./client/approval-settings";
 import { REVIEW_KIND, reviewRow, scheduledResult, SCHEDULE_RESULT_KIND } from "./shared/bots";
 import { ScheduledResult } from "./client/schedule-result";
+import { BOT_DELEGATION_ATTACHMENT, botDelegationSearch, DELEGATION_STARTED_KIND, delegationStarted } from "./shared/delegation";
+import { CompactDelegationComposer, DelegationComposerItem, DelegationStarted } from "./client/delegation";
+import { delegationTimeline } from "./client/delegation-timeline";
 
 function OpenChat({ navigation, params }: PluginScreenProps) {
   // Paseo 0.17 exposes native Agent navigation to screens, but not to sidebar items.
@@ -26,7 +29,7 @@ export default function contribute(client: PluginClientContext) {
     const compact = props.layout.compact || props.layout.platform !== "web";
     const reviewScopes = reviews.useScopes() ?? undefined;
     return <QueryClientProvider client={cache}>
-      <UiMetrics compact={compact}><AssistantSidebar key={props.host.id} {...props} reviewScopes={reviewScopes} /></UiMetrics>
+      <UiMetrics compact={compact}>{compact && <CompactDelegationComposer />}<AssistantSidebar key={props.host.id} {...props} reviewScopes={reviewScopes} /></UiMetrics>
     </QueryClientProvider>;
   }
 
@@ -42,5 +45,20 @@ export default function contribute(client: PluginClientContext) {
   const removeReview = client.addTimelineRenderer({
     kind: REVIEW_KIND, version: 1, schema: reviewRow, Component: reviews.Timeline,
   });
-  return () => { reviews.dispose(); removeReview(); removeSidebar(); removeSettings(); removeNavigation(); removeResult(); disconnect(); };
+  const delegationSource = {
+    id: BOT_DELEGATION_ATTACHMENT, title: messages.message("delegationTarget"), icon: "Bot",
+    menuLabel: messages.message("delegationMenuLabel"),
+    pickerTitle: messages.message("delegationAdd"), searchPlaceholder: messages.message("delegationSearch"),
+    search: botDelegationSearch,
+  };
+  const removeDelegationSource = client.addAttachmentSource?.(delegationSource);
+  const removeDelegation = client.addComposerItem?.({ id: "bot-delegation", Component: DelegationComposerItem });
+  const removeDelegationStarted = client.addTimelineRenderer({
+    kind: DELEGATION_STARTED_KIND, version: 1, schema: delegationStarted,
+    Component: (props) => <DelegationStarted {...props} openRun={(agentId) => {
+      client.openScreen({ screenId: "open-chat", params: { agentId, serverId: props.host.id } });
+    }} />,
+  });
+  const removeDelegationTimeline = client.addTimelineTransformer?.(delegationTimeline);
+  return () => { removeDelegationTimeline?.(); removeDelegationStarted(); removeDelegation?.(); removeDelegationSource?.(); reviews.dispose(); removeReview(); removeSidebar(); removeSettings(); removeNavigation(); removeResult(); disconnect(); };
 }
