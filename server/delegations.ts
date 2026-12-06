@@ -11,7 +11,7 @@ export { DELEGATION_BOT_KEY, DELEGATION_TASK_KEY };
 const taskIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 type Address = ReturnType<PaseoApi["agents"]["ref"]>["address"];
-type Source = { source: Address; sourceBotId?: string; parentTaskId?: string };
+type Source = { source: Address; sourceBotId?: string; parentTaskId?: string; ancestorBotIds?: string[] };
 type Launch = Source & {
   botId: string;
   targetName: string;
@@ -98,29 +98,44 @@ export function createDelegations(root: string, stopped: () => boolean) {
   }
   const save = (record: Record) => writeJson(file(record.taskId), record);
 
-  async function identity(agent: AgentIdentity) {
+  async function matchingDelegation(agent: AgentIdentity) {
     const record = await read(agent.metadata?.[DELEGATION_TASK_KEY]);
-    const parentId = agent.parentAgentId ?? agent.labels?.["paseo.parent-agent-id"];
-    const parentServerId = agent.labels?.["paseo.parent-server-id"];
     if (record && record.agentId === agent.id && record.botId === agent.metadata?.[DELEGATION_BOT_KEY] &&
-      record.cwd === agent.cwd && record.workspaceId === agent.workspaceId &&
-      record.source.agentId === parentId && (!parentServerId || parentServerId === record.source.serverId) && !agent.background) return record;
+      record.cwd === agent.cwd && record.workspaceId === agent.workspaceId && !agent.background) return record;
   }
 
-  async function assertAcyclic(source: Source, target: string) {
-    if (source.sourceBotId === target) throw new Error("BOT_DELEGATION_SELF");
+  async function identity(agent: AgentIdentity) {
+    const record = await matchingDelegation(agent);
+    const parentId = agent.parentAgentId ?? agent.labels?.["paseo.parent-agent-id"];
+    const parentServerId = agent.labels?.["paseo.parent-server-id"];
+    if (record && record.source.agentId === parentId && (!parentServerId || parentServerId === record.source.serverId)) return record;
+  }
+
+  async function* ancestorBots(source: Source) {
+    yield* source.ancestorBotIds ?? [];
     let taskId = source.parentTaskId;
     let address = source.source;
     let botId = source.sourceBotId;
+    const visited = new Set<string>();
     while (taskId) {
+      if (visited.has(taskId)) throw new Error("BOT_DELEGATION_NOT_FOUND");
+      visited.add(taskId);
       const parent = await read(taskId);
       if (!parent || parent.agentId !== address.agentId || parent.source.serverId !== address.serverId || parent.botId !== botId) {
         throw new Error("BOT_DELEGATION_NOT_FOUND");
       }
-      if (parent.sourceBotId === target) throw new Error("BOT_DELEGATION_CYCLE");
+      if (parent.sourceBotId) yield parent.sourceBotId;
+      yield* parent.ancestorBotIds ?? [];
       taskId = parent.parentTaskId;
       address = parent.source;
       botId = parent.sourceBotId;
+    }
+  }
+
+  async function assertAcyclic(source: Source, target: string) {
+    if (source.sourceBotId === target) throw new Error("BOT_DELEGATION_SELF");
+    for await (const botId of ancestorBots(source)) {
+      if (botId === target) throw new Error("BOT_DELEGATION_CYCLE");
     }
   }
 
@@ -280,13 +295,13 @@ export function createDelegations(root: string, stopped: () => boolean) {
 
   return {
     identity,
+    async detached(agent: AgentIdentity) {
+      if (!agent.parentAgentId && !agent.labels?.["paseo.parent-agent-id"]) return matchingDelegation(agent);
+    },
     hasRecords: async () => (await files()).some((name) => name.endsWith(".json")),
     assertAcyclic,
+    ancestorBots,
     recover,
-    recoverOne: (paseo: PaseoApi, id: string) => serialized(async () => {
-      const record = await read(id);
-      if (record && !stopped()) await recoverRecord(paseo, record);
-    }),
     start: (paseo: PaseoApi, input: Launch) => serialized(async () => {
       const record: Record = { ...input, taskId: randomUUID(), agentId: randomUUID(), messageId: randomUUID(), phase: "creating" };
       await save(record);
