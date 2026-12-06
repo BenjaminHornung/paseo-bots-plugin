@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, realpath, rm, unlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, unlink, writeFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { test } from "node:test";
 import { createEventTasks, EVENT_RUN_KEY } from "../server/event-tasks.ts";
+import { DELEGATION_BOT_KEY, DELEGATION_TASK_KEY } from "../shared/delegation.ts";
 
 test("only the Bot's bound or pending Agent receives its prompt and tools", async (t) => {
   const home = await realpath(await mkdtemp(join(tmpdir(), "paseo-bot-scope-")));
@@ -337,6 +338,90 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
     assert.equal(launched.length, 1);
     assert.deepEqual(await readdir(launched[0].identity.cwd), []);
 
+  });
+
+  await t.test("reopening a registered Bot chat retires its detached delegation identity and refreshes its tools", async () => {
+    const { bot: target } = await rpc({ op: "create", profile: { name: "Handoff verifier" } }, { paseo });
+    const taskId = "a30a9632-b387-431e-90a4-3f778e7897f4";
+    const source = { agentId: "archived-origin", serverId: "self" };
+    const main = { id: opened.agentId, cwd, workspaceId: workspace.id, background: false, parentAgentId: null,
+      status: "idle", labels: {}, metadata: { ...metadata, [DELEGATION_TASK_KEY]: taskId, [DELEGATION_BOT_KEY]: "primary" } };
+    const historyDir = join(root, "..", "delegations");
+    await mkdir(historyDir, { recursive: true });
+    const recordFile = join(historyDir, taskId + ".json");
+    const history = JSON.stringify({ taskId, agentId: main.id, botId: "primary", source, cwd, workspaceId: workspace.id,
+      phase: "failed", result: "Delivery failed", delivery: "unreachable", deliveryError: "The originating session is archived." });
+    await writeFile(recordFile, history);
+    const agents = new Map([[main.id, main], [source.agentId, { id: source.agentId, archivedAt: "2026-12-05T00:00:00Z" }]]);
+    const targetCwd = join(root, target.id, "workspace");
+    const launched = [];
+    let refreshed;
+    let reloads = 0;
+    const targetWorkspace = {
+      id: "target-workspace",
+      agents: { create: async ({ agentId, parent, metadata }) => {
+        launched.push(parent);
+        agents.set(agentId, { id: agentId, cwd: targetCwd, workspaceId: "target-workspace", background: false,
+          parentAgentId: parent.agentId, labels: { "paseo.parent-agent-id": parent.agentId }, metadata });
+        return { id: agentId };
+      } },
+    };
+    const scoped = {
+      ...paseo,
+      workspaces: { ...paseo.workspaces,
+        create: async () => targetWorkspace,
+        ref: (id) => id === targetWorkspace.id ? targetWorkspace : paseo.workspaces.ref(id),
+      },
+      agents: { ref: (id) => ({
+        ...paseo.agents.ref(id), address: { serverId: "self" },
+        refresh: async () => ({ agent: agents.get(id) }),
+        setMetadata: async (patch) => {
+          for (const [key, value] of Object.entries(patch)) {
+            if (value === null) delete agents.get(id).metadata[key];
+            else agents.get(id).metadata[key] = value;
+          }
+        },
+        reload: async () => {
+          const agent = agents.get(id);
+          reloads++;
+          refreshed = request(id, { ...agent.metadata }, { reason: "refresh", workspaceId: agent.workspaceId, labels: agent.labels });
+          await open({ request: refreshed }, { paseo: scoped });
+          return { agent };
+        },
+      }) },
+    };
+    const sidebar = () => rpc({ op: "open", id: "primary" }, { paseo: scoped });
+    main.status = "running";
+    assert.equal((await sidebar()).error, "ASSISTANT_BUSY");
+    assert.equal(main.metadata[DELEGATION_TASK_KEY], taskId);
+    assert.equal(reloads, 0);
+    main.status = "idle";
+    assert.equal((await sidebar()).agent?.id, main.id);
+    assert.equal(reloads, 1);
+    assert.equal(main.metadata[DELEGATION_TASK_KEY], undefined);
+    assert.equal(main.metadata[DELEGATION_BOT_KEY], undefined);
+    assert.equal(await readFile(recordFile, "utf8"), history);
+    const call = (name, input, agent = main, catalog = refreshed) =>
+      catalog.tools.find((tool) => tool.name === name).execute(input, { agent, paseo: scoped });
+    assert.ok((await call("bot_list", { scope: "delegation" })).structuredContent.bots.some(({ name }) => name === target.name));
+    assert.equal((await call("bot_mem_ls", {})).isError, undefined);
+    const result = await call("bot_delegate", { target: target.name, task: "Review the demo." });
+    assert.equal(result.structuredContent.status, "started", result.text);
+    assert.deepEqual(launched, [{ agentId: main.id, serverId: "self" }]);
+    const child = agents.get(result.structuredContent.agentId);
+    const childOpen = request(child.id, child.metadata, { cwd: child.cwd, workspaceId: child.workspaceId, labels: child.labels });
+    await open({ request: childOpen }, { paseo: scoped });
+    assert.equal((await call("bot_delegate", { target: "Ally", task: "Send back." }, child, childOpen)).text, "BOT_DELEGATION_CYCLE");
+    const foreign = { ...main, id: "unregistered-detached-child", metadata: {
+      ...metadata, [DELEGATION_TASK_KEY]: taskId, [DELEGATION_BOT_KEY]: "primary",
+    } };
+    agents.set(foreign.id, foreign);
+    const foreignOpen = request(foreign.id, foreign.metadata, { workspaceId: foreign.workspaceId });
+    await open({ request: foreignOpen }, { paseo: scoped });
+    assert.deepEqual(foreignOpen.tools, []);
+    assert.equal((await call("bot_list", {}, foreign)).text, "BOT_DELEGATION_SOURCE_UNAVAILABLE");
+    assert.equal((await sidebar()).agent?.id, main.id);
+    assert.equal(reloads, 1);
   });
 
   const memoryTool = newTab.tools.find(({ name }) => name === "bot_mem_ls");

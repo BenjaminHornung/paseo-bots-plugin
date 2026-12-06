@@ -151,6 +151,7 @@ export default function contribute(server: PluginServerContext) {
   const mcpChatAdmissions = new Map<string, { botId: string; workspaceId: string; expiresAt: number }>();
   const mcpScheduleAgents = new Map<string, { botId: string; scheduleId: string; runId: string; workspaceId: string }>();
   const mcpReopenFailures = new Set<string>();
+  const repairingDelegationChats = new Set<string>();
   const openingBots = new Map<string, string>();
   const checkedWorkspaceTitles = new Set<string>();
   const botTurns = new Map<string, { botId: string; turnId: string | null }>();
@@ -171,6 +172,10 @@ export default function contribute(server: PluginServerContext) {
     labels?: Readonly<Record<string, string>>;
     metadata?: Readonly<Record<string, unknown>>;
   };
+
+  function hasDelegationMarkers(agent: AgentIdentity) {
+    return agent.metadata?.[DELEGATION_TASK_KEY] !== undefined || agent.metadata?.[DELEGATION_BOT_KEY] !== undefined;
+  }
 
   function isBotMember(store: Awaited<typeof ready>, bot: Assistant, agent: AgentIdentity) {
     if (trustedHubExecution(agent) || agent.metadata?.[unverifiedHubLaunch] === true ||
@@ -201,7 +206,7 @@ export default function contribute(server: PluginServerContext) {
       const bot = run && !run.result && bots.find(({ id }) => id === run.botId && agent.cwd === store.workspace(id));
       return bot ? { bot, writable: false } : undefined;
     }
-    if (agent.metadata?.[DELEGATION_TASK_KEY] !== undefined || agent.metadata?.[DELEGATION_BOT_KEY] !== undefined) {
+    if (hasDelegationMarkers(agent)) {
       const record = await (await delegations).identity(agent);
       const bot = record && bots.find(({ id }) => id === record.botId && agent.cwd === store.workspace(id));
       return bot ? { bot, writable: false } : undefined;
@@ -284,7 +289,7 @@ export default function contribute(server: PluginServerContext) {
       return run && !run.result ? bots.find((bot) => bot.id === run.binding.botId) : undefined;
     }
     if (agent.metadata?.[unverifiedHubLaunch] === true) return;
-    if (agent.metadata?.[DELEGATION_TASK_KEY] !== undefined || agent.metadata?.[DELEGATION_BOT_KEY] !== undefined) {
+    if (hasDelegationMarkers(agent)) {
       const delegation = await (await delegations).identity(agent);
       return delegation && bots.find((bot) => bot.id === delegation.botId && agent.cwd === store.workspace(bot.id));
     }
@@ -494,13 +499,56 @@ export default function contribute(server: PluginServerContext) {
     return agentResult(agent);
   }
 
+  async function archivedDelegation(paseo: Paseo, store: Awaited<typeof ready>, bot: Assistant, agent: ListedAgent) {
+    if (agent.archivedAt || agent.background || !isBotMember(store, bot, agent) ||
+        agent.metadata?.[EXTRACTOR_METADATA_KEY] !== undefined || agent.metadata?.[scheduleRunKey] !== undefined ||
+        agent.labels?.["paseo.schedule-id"] || agent.labels?.["paseo.schedule-run"]) return;
+    const record = await (await delegations).detached(agent);
+    if (record?.botId !== bot.id || record.source.serverId !== await currentSelfId(paseo)) return;
+    const origin = (await paseo.agents.ref(record.source.agentId).refresh())?.agent;
+    if (origin?.archivedAt) return record;
+  }
+
+  function assertChatIdle(agent: ListedAgent) {
+    if (agent.activeTurn || agent.pendingPermissions?.length || ["running", "initializing"].includes(agent.status)) {
+      throw new Error("ASSISTANT_BUSY");
+    }
+  }
+
+  async function normalizeDelegationChat(handle: ReturnType<Paseo["agents"]["ref"]>, bot: Assistant,
+    record: { taskId: string; botId: string }) {
+    repairingDelegationChats.add(handle.id);
+    try {
+      const current = (await handle.refresh())?.agent;
+      if (!current || current.archivedAt || (await (await delegations).detached(current))?.taskId !== record.taskId) {
+        throw new Error("AGENT_NOT_FOUND");
+      }
+      assertChatIdle(current);
+      await handle.setMetadata({ [BOT_METADATA_KEY]: bot.id, [DELEGATION_BOT_KEY]: null, [DELEGATION_TASK_KEY]: null });
+      try {
+        const { result } = await reloadBotChat(handle, bot.id);
+        if (!result?.agent || result.agent.status === "error") throw new Error("AGENT_NOT_FOUND");
+      } catch (error) {
+        // Keep the repair retryable if the host could not rebuild the tool catalog.
+        await handle.setMetadata({ [DELEGATION_BOT_KEY]: record.botId, [DELEGATION_TASK_KEY]: record.taskId });
+        throw error;
+      }
+    } finally {
+      repairingDelegationChats.delete(handle.id);
+    }
+  }
+
   async function open(paseo: Paseo, bot: Assistant) {
     const store = await ready;
     const { cwd, existing, state, legacy, reusable, shared } = await chatState(paseo, bot);
     const strictChat = (await store.readMcp(bot.id)).revision !== 0;
-    if (reusable && !(strictChat && bot.mcpMainUnverified)) {
+    if (reusable && state && (hasDelegationMarkers(state) || !(strictChat && bot.mcpMainUnverified))) {
       if (!bot.mcpMainUnverified && shared && bot.mcpChatWorkspaceId !== shared.id) {
         await store.bind(bot.id, reusable.id, true, shared.id);
+      }
+      if (hasDelegationMarkers(state)) {
+        const record = await archivedDelegation(paseo, store, bot, state);
+        if (record) await normalizeDelegationChat(reusable, bot, record);
       }
       return reusable;
     }
@@ -515,8 +563,16 @@ export default function contribute(server: PluginServerContext) {
       const projectRoot = join(await dataPath, "bots");
       for (const active of ordered) {
         if (!active.workspaceId || !isBotWorkspace(await paseo.workspaces.ref(active.workspaceId).refresh(), cwd, projectRoot)) continue;
-        if (active.metadata?.[BOT_METADATA_KEY] !== bot.id) {
-          await paseo.agents.ref(active.id).setMetadata({ [BOT_METADATA_KEY]: bot.id }).catch(() => undefined);
+        const handle = paseo.agents.ref(active.id);
+        let retired;
+        if (hasDelegationMarkers(active)) {
+          const current = (await handle.refresh())?.agent;
+          if (!current || current.workspaceId !== active.workspaceId) continue;
+          retired = await archivedDelegation(paseo, store, bot, current);
+          if (!retired) continue;
+          assertChatIdle(current);
+        } else if (active.metadata?.[BOT_METADATA_KEY] !== bot.id) {
+          await handle.setMetadata({ [BOT_METADATA_KEY]: bot.id }).catch(() => undefined);
         }
         if (bot.agentId && bot.agentId !== active.id) {
           const from = bot.agentId;
@@ -527,8 +583,9 @@ export default function contribute(server: PluginServerContext) {
         } else {
           await store.bind(bot.id, active.id, false);
         }
+        if (retired) await normalizeDelegationChat(handle, bot, retired);
         notify();
-        return paseo.agents.ref(active.id);
+        return handle;
       }
     }
     if (existing && legacy?.persistence && legacy.workspaceId && !legacy.archivedAt) {
@@ -1285,8 +1342,8 @@ export default function contribute(server: PluginServerContext) {
     if (input.op === "open") {
       try {
         const bot = await (await ready).get(input.id);
-        const { reusable } = await chatState(paseo, bot);
-        if (reusable) {
+        const { reusable, state } = await chatState(paseo, bot);
+        if (reusable && state && !hasDelegationMarkers(state) && !repairingDelegationChats.has(reusable.id)) {
           return openResult(paseo, bot.id, reusable);
         }
       } catch (error) {
@@ -1355,28 +1412,38 @@ export default function contribute(server: PluginServerContext) {
     if (revision && bot.agentId) return "pending";
   }
 
+  async function reloadBotChat(agent: ReturnType<Paseo["agents"]["ref"]>, botId: string) {
+    const reload: { staged?: McpSession } = {};
+    mcpReloading.set(agent.id, reload);
+    try {
+      const result = await agent.reload();
+      const session = reload.staged;
+      if (result?.agent && result.agent.status !== "error" && session?.botId === botId) {
+        session.applied = true;
+        mcpSessions.set(agent.id, session);
+      }
+      return { result, session };
+    } finally {
+      mcpReloading.delete(agent.id);
+    }
+  }
+
   async function reopenMcpChat(paseo: Paseo, bot: Assistant) {
     if (!bot.agentId || bot.mcpMainUnverified) throw new Error("MCP_CWD_UNVERIFIED");
     const agent = paseo.agents.ref(bot.agentId);
     const current = (await agent.refresh())?.agent;
     if (!current || current.archivedAt) throw new Error("AGENT_NOT_FOUND");
     if (current.activeTurn || ["running", "initializing"].includes(current.status)) throw new Error("ASSISTANT_BUSY");
-    const reload: { staged?: McpSession } = {};
-    mcpReloading.set(agent.id, reload);
     try {
-      const result = await agent.reload();
-      const session = reload.staged;
+      const { result, session } = await reloadBotChat(agent, bot.id);
       if (!result?.agent || !session ||
           result.agent.status === "error" || session.botId !== bot.id) throw new Error("MCP_REOPEN_FAILED");
-      session.applied = true;
-      mcpSessions.set(agent.id, session);
       mcpReopenFailures.delete(agent.id);
     } catch (error) {
       mcpReopenFailures.add(agent.id);
       if (error instanceof Error && error.message.includes("MCP_PROVIDER_UNSUPPORTED")) throw new Error("MCP_PROVIDER_UNSUPPORTED");
       throw new Error("MCP_REOPEN_FAILED");
     } finally {
-      mcpReloading.delete(agent.id);
       notify({ id: bot.id, area: "mcp" });
     }
   }

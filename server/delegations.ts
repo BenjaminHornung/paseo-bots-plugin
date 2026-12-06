@@ -98,13 +98,17 @@ export function createDelegations(root: string, stopped: () => boolean) {
   }
   const save = (record: Record) => writeJson(file(record.taskId), record);
 
-  async function identity(agent: AgentIdentity) {
+  async function matchingDelegation(agent: AgentIdentity) {
     const record = await read(agent.metadata?.[DELEGATION_TASK_KEY]);
+    if (record && record.agentId === agent.id && record.botId === agent.metadata?.[DELEGATION_BOT_KEY] &&
+      record.cwd === agent.cwd && record.workspaceId === agent.workspaceId && !agent.background) return record;
+  }
+
+  async function identity(agent: AgentIdentity) {
+    const record = await matchingDelegation(agent);
     const parentId = agent.parentAgentId ?? agent.labels?.["paseo.parent-agent-id"];
     const parentServerId = agent.labels?.["paseo.parent-server-id"];
-    if (record && record.agentId === agent.id && record.botId === agent.metadata?.[DELEGATION_BOT_KEY] &&
-      record.cwd === agent.cwd && record.workspaceId === agent.workspaceId &&
-      record.source.agentId === parentId && (!parentServerId || parentServerId === record.source.serverId) && !agent.background) return record;
+    if (record && record.source.agentId === parentId && (!parentServerId || parentServerId === record.source.serverId)) return record;
   }
 
   async function assertAcyclic(source: Source, target: string) {
@@ -280,6 +284,9 @@ export function createDelegations(root: string, stopped: () => boolean) {
 
   return {
     identity,
+    async detached(agent: AgentIdentity) {
+      if (!agent.parentAgentId && !agent.labels?.["paseo.parent-agent-id"]) return matchingDelegation(agent);
+    },
     hasRecords: async () => (await files()).some((name) => name.endsWith(".json")),
     assertAcyclic,
     recover,
