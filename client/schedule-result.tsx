@@ -27,7 +27,7 @@ export function ScheduledResult(props: Props) {
   </UiMetrics>;
 }
 
-function ScheduleNotice({ item: { data }, theme, host, openScreen }: Props) {
+function ScheduleNotice({ item: { data }, theme, layout, host, openScreen }: Props) {
   const { t, locale } = useTranslation(messages);
   const { inset } = useUiMetrics();
   const paseo = usePaseo();
@@ -64,6 +64,8 @@ function ScheduleNotice({ item: { data }, theme, host, openScreen }: Props) {
   const reason = data.eventConfigUnavailable ? t("eventConfigUnavailable")
     : completed ? "" : diagnostic || (permission && !(eventTaskId && permissionStopped) ? t("schedulePermissionAction") : "");
   const markdown = completed && data.text.trim() ? data.text : "";
+  const leadingDivider = /^(?:[ \t]*\r?\n)*---[ \t]*\r?\n[ \t]*\r?\n(?=[\s\S]*\S)/.exec(markdown);
+  const body = leadingDivider ? markdown.slice(leadingDivider[0].length) : markdown;
   const state = completed ? "scheduleRunSucceeded"
     : permission ? (permissionStopped ? "scheduleRunPermission" : "schedulePermissionRequested") : "scheduleRunFailed";
 
@@ -110,9 +112,12 @@ function ScheduleNotice({ item: { data }, theme, host, openScreen }: Props) {
         {time && <View style={{ marginStart: "auto" }}><ModalText theme={theme} muted size="caption">{time}</ModalText></View>}
       </View>
       {(markdown || reason || permissionStopped || action) && <View style={{ marginTop: 12, gap: 12, flexDirection: wide ? "row" : "column" }}>
+        {leadingDivider && <View role="separator"
+          style={{ position: "absolute", top: 0, start: 0, end: 0, borderTopWidth: 1, borderTopColor: theme.colors.border }} />}
         {(markdown || reason || permissionStopped) && <View testID={eventTestID && eventTestID + "-body"}
-          style={{ gap: 4, minWidth: 0, ...(wide && { flex: 1 }) }}>
-          {markdown ? <Markdown>{markdown}</Markdown> : reason ? <ModalText theme={theme}>{reason}</ModalText> : null}
+          style={{ gap: 4, minWidth: 0, ...(wide && { flex: 1 }),
+            ...(leadingDivider && { paddingTop: 1 + (layout.compact ? 12 : 16) }) }}>
+          {body ? <Markdown>{body}</Markdown> : reason ? <ModalText theme={theme}>{reason}</ModalText> : null}
           {permissionStopped && <ModalText theme={theme} muted size="caption">{t("schedulePermissionsFuture")}</ModalText>}
         </View>}
         {button && <View testID={eventTestID && eventTestID + "-action"}
