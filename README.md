@@ -2,65 +2,92 @@
 Read https://raw.githubusercontent.com/zwmmm/paseo-bots-plugin/main/docs/agent-guide.md and help me set up my Paseo Bot.
 ```
 
-Chat with your bot in the Paseo sidebar. Ask it to remember your preferences and working agreements, use its private Skills and tools, run on a schedule or when an event arrives, help with email, or take on tasks delegated from another chat.
-
 <img src="assets/icon.png" width="80" height="80" alt="Paseo Bots icon">
 
 # Paseo Bots
 
-Add personal bots to the default Paseo sidebar. Each bot has a native Agent chat, its own role and memory, private Skills, and recurring tasks.
+[![Latest GitHub release](https://img.shields.io/github/v/release/zwmmm/paseo-bots-plugin?label=release)](https://github.com/zwmmm/paseo-bots-plugin/releases/latest)
+[![Paseo Marketplace](https://img.shields.io/badge/Paseo-Marketplace-5865F2)](https://paseo.sh/plugins/zwmmm/personal-assistants)
+[![MIT license](https://img.shields.io/badge/license-MIT-64748B)](LICENSE)
 
-![Paseo Bots adds a dedicated Bot section to the Paseo sidebar, with long-term memory, private Skills, and recurring tasks.](assets/paseo-bots-promo.png)
+Add personal Bots to the Paseo sidebar. Use native Agent chats to save preferences, reuse private Skills, handle email, and set up automation. Delegate work from another chat to a Bot with the right role.
 
-## Features
+[Quick start](#quick-start) · [Email](#email) · [Automation](#automation) · [Agent guide](docs/agent-guide.md) · [Contribute](#contribute)
 
-- **Sidebar and native chat.** Select a bot to open or resume its Paseo chat. Bot sessions are grouped in the Bot section of the sidebar, where you can see running, waiting, and unread states.
-- **Profiles and hosts.** Start with Ally or create additional bots from the sidebar or in chat. Set a name, avatar, color, role instructions, and an optional delegation note. Manage bots on connected hosts where Paseo Bots is installed. Each host owns its bot data.
-- **Advanced configuration.** In a bot's Profile tab, choose a provider, model, thinking level, permission mode, and any options the provider supports on that host. New bot chats use the bot's saved configuration.
-- **Task delegation.** In an existing workspace or Bot chat, ask the Agent to hand off a task to a Bot by name, or include `@Bot Name.bot` anywhere in the message. In the composer’s **+** menu, choose **Attach delegation target** to select a local Bot as an attachment. The parent Agent decides whether to delegate and passes the task and relevant context to a native child session. The first result returns to the parent chat. Open **View run** or the native Subagents panel to inspect it.
-- **Long-term memory.** Ask a bot to remember, update, or forget information. Search and filter memories, edit their details, pin important items, and archive or restore entries in settings. Memory can be disabled per bot, and automatic extraction can be disabled for the host.
-- **Private Skills.** Save reusable workflows in chat or edit them in settings. Enable, disable, restore, or delete Skills. Import from a public GitHub repository, skills.sh, or a folder on the bot's host.
-- **Schedules.** Create, edit, pause, resume, or run a recurring task from chat or settings. New Paseo Heartbeats run a separate Agent and post results back to the bot's chat. The editor starts with the bot's model settings. Each schedule saves its own settings and permission mode. The host needs to be online when it runs.
-- **Chat review.** Confirm bot creation and profile proposals where they appear in chat. Review Skill and schedule changes according to the host's approval settings. Skill edits show a text diff. Schedule creation and permission changes requested in chat always require confirmation.
-- **Appearance and language.** The sidebar and dialogs follow Paseo's theme and support English and Simplified Chinese. On desktop, hover over a bot or focus its settings button. On touch layouts the settings button stays visible.
+## Quick start
 
-## Try it
+1. Enable plugins on your Paseo host and install **Paseo Bots** from the plugin catalog.
+2. Open **Ally** in the Bot sidebar, or create a Bot with the role you need.
+3. Paste the prompt at the top of this page into the Bot chat. If the Bot lacks setup or delegation tools, enable **Inject Paseo tools into agents** in the host's **Tools & prompts** settings.
 
-- “Create a research bot that checks release drafts for missing details.”
-- “Remember that I prefer short handoffs with open questions at the end.”
-- “Save this review workflow as a private Skill.”
-- “Every Monday at 09:00, summarize the open launch decisions and send the result here.”
+The [Agent guide](docs/agent-guide.md) covers setup, permissions, and 40 feature prompts.
+
+## Email
+
+Connect a mailbox once on your Paseo host. Bots with access can search and summarize mail, draft messages or forwards, and run tasks when matching new mail arrives.
+
+1. Open **Settings → Paseo Bots → Manage email** and connect a mailbox.
+2. To react to incoming mail, open **Bot settings → Tasks → Event tasks → Email → New mail received**. Select a mailbox and folder, then set the filter and task instructions.
+3. To preselect a sender, set **Bot settings → Role → Default mailbox**. You can also choose the sender on the review card.
+
+Try this in your Bot chat. “When an invoice arrives in the accounting inbox, summarize it and draft a forward for me to review.”
+
+Sending from chat, a schedule, or an email event requires review by default. Configure review exemptions per Bot and mailbox in **Manage email**. Marking specific messages as read is exempt by default.
+
+<details>
+<summary>Outlook.com and Microsoft 365 setup</summary>
+
+Set `PASEO_BOTS_MICROSOFT_CLIENT_ID` in the **Paseo daemon's** environment before starting it. Use the application ID of an Entra public client that supports personal and organizational Microsoft accounts with public client flows enabled. Device authorization uses the tenant's global Microsoft endpoints and requires no client secret.
+
+Sign-in uses `User.Read`, `Mail.Read`, and `offline_access`. Grant `Mail.Send` separately for sending and `Mail.ReadWrite` for marking messages as read or moving them to Trash.
+
+</details>
+
+## Bots and delegation
+
+- **Chat and profiles.** Open or resume Bot chats from the sidebar and see running, waiting, and unread states. Set a name, avatar, color, role, and delegation note. New chats use the Bot's chosen provider, model, thinking level, permission mode, and supported provider options. Each connected host stores its own Bot data.
+- **Memory.** Ask a Bot to remember, update, or forget information. Search, filter, edit, pin, archive, or restore memories in settings. Disable memory per Bot or automatic extraction for the host.
+- **Private Skills and tools.** Save repeatable workflows in chat or settings. Enable, disable, restore, or delete Skills. Import Skills from public GitHub repositories, skills.sh, or a folder on the Bot's host. Supported Codex Bot sessions can also use [private MCP servers](docs/agent-guide.md#08-private-mcp).
+- **Delegation.** Ask a workspace or Bot Agent to hand off a task by name, type `@Bot Name.bot`, or choose **Attach delegation target** in the composer's **+** menu. The parent Agent chooses whether to delegate and passes the relevant context to a native child session. The first result returns to the parent chat. Open **View run** or the native Subagents panel to inspect it.
+- **Chat review.** Confirm Bot creation and profile changes in chat. Skill changes show a text diff. The host controls review for Skill and schedule edits. New schedules and schedule permission changes requested in chat always require confirmation.
+
+Try asking a Bot to create a research assistant, remember your preferred handoff format, or save a review workflow as a private Skill.
+
+## Automation
+
+### Scheduled tasks
+
+Create, edit, pause, resume, or run tasks from chat or settings. Paseo Heartbeats start a separate Agent and post results back to the Bot's chat. The editor starts with the Bot's model settings, and each task saves its own configuration and permission mode. Keep the host online at the scheduled time.
+
+Try this in your Bot chat. “Every Monday at 09:00, summarize the open launch decisions and send the result here.”
+
+### Event tasks
+
+Open **Bot settings → Tasks → Event tasks** to react to a generic webhook, a newly opened GitHub pull request or issue, a completed Bot chat turn, or [incoming email](#email). Each match starts a separate Agent with the saved instructions, model, and permissions. The Bot's chat shows the status and links to the run or its permission settings.
+
+<details>
+<summary>Configure GitHub and webhook delivery</summary>
+
+For remote senders, forward `/bot-events/` through your HTTPS reverse proxy to the loopback address shown in **Connection settings**. The listener keeps its port across restarts. Set `PASEO_BOT_EVENTS_PUBLIC_URL` in the daemon's environment to show the public HTTPS origin in copyable URLs. Keep the daemon running to receive events. Copy the signing secret or bearer token from the task's connection settings.
+
+- **GitHub.** Add the task's Payload URL and Secret in the repository's Webhooks settings. Use `application/json` and select **Pull requests** or **Issues**. Open a test pull request or issue to verify delivery. The task receives the event type and the URL of the new item along with its saved instructions.
+- **Generic webhook.** Send a POST with `Authorization: Bearer <token>`. Set an `Idempotency-Key` and reuse it when retrying the same delivery.
+
+</details>
 
 ## Screenshots
 
-### Sidebar and chat
+![Paseo Bots in the sidebar, with a Bot chat and its settings](assets/paseo-bots-promo.png)
 
-![Paseo desktop showing the Bot sidebar and a delegated result in the originating chat](assets/screenshots/sidebar-and-chat.png)
+The sidebar and dialogs follow Paseo's theme and support English and Simplified Chinese. On desktop, hover over a Bot or focus its settings button. On touch layouts, the button stays visible.
 
-### Delegation
+[Sidebar and chat](assets/screenshots/sidebar-and-chat.png) · [Delegation](assets/screenshots/bot-delegation.png) · [Advanced configuration](assets/screenshots/bot-advanced.png) · [Profile](assets/screenshots/bot-profile.png) · [Memory](assets/screenshots/bot-memory.png) · [Skills](assets/screenshots/bot-skills.png) · [Schedules](assets/screenshots/bot-schedules.png)
 
-![A delegated Research Assistant task in Paseo's native Subagents panel](assets/screenshots/bot-delegation.png)
+## Contribute
 
-### Bot settings
+An issue labeled [`PR`](https://github.com/zwmmm/paseo-bots-plugin/labels/PR) is a feature the maintainers would like the community to implement. If you want to build it, leave a comment on the issue and link it in your pull request.
 
-![The expanded two-column advanced configuration in the Bot Profile tab](assets/screenshots/bot-advanced.png)
-
-[Profile](assets/screenshots/bot-profile.png) · [Memory](assets/screenshots/bot-memory.png) · [Skills](assets/screenshots/bot-skills.png) · [Schedules](assets/screenshots/bot-schedules.png)
-
-## Install
-
-Enable plugins on the Paseo host, then install **Paseo Bots** from the plugin catalog. Chat-based management and delegation require Paseo tools in the agent session. Enable **Inject Paseo tools into agents** under the host's **Tools & prompts** settings if needed.
-
-## Event tasks
-
-Open **Bot settings → Tasks → Event tasks**. Choose a generic Webhook, a GitHub PR or issue opening, or the end of a turn in the Bot's current chat. Each match starts a separate Agent using the saved instructions, model and permissions. The Bot's chat receives the status and a link to the run or its permission settings.
-
-For remote senders, forward `/bot-events/` on your HTTPS reverse proxy to the loopback address shown in **Connection settings**. The listener keeps its port across restarts. Set `PASEO_BOT_EVENTS_PUBLIC_URL` in the daemon's environment to show the public HTTPS origin in copyable URLs. Keep the daemon running to receive events. Copy the signing secret or Bearer token from the task's connection settings.
-
-- **GitHub** — Add the task's Payload URL and Secret in the repository's Webhooks settings. Choose `application/json` and select **Pull requests** or **Issues** for the task. Open a new PR or issue to verify delivery. Each run receives the event type and the GitHub URL of the newly opened item in addition to the task instructions.
-- **Generic Webhook** — Send a POST with `Authorization: Bearer <token>`. Send an `Idempotency-Key` and reuse it for retries of the same delivery.
-
-## Local development
+### Local development
 
 Use Node.js 22 and a Paseo host running version 0.19.1 or later. Run these commands from the repository root on that host.
 
@@ -71,14 +98,8 @@ npm test
 paseo plugin install "$PWD"
 ```
 
-The runtime ID is `personal-assistants`. Reload a local installation with `paseo plugin reload personal-assistants`.
+The runtime ID is `personal-assistants`. Reload a local installation with `paseo plugin reload personal-assistants`. See [AGENTS.md](AGENTS.md) for development and verification rules.
 
 ## License
 
 [MIT](LICENSE)
-
-### Email event tasks
-
-Connect a mailbox under **Settings → Paseo Bots → Manage email** to make it available to Bots on that host. In the Bot settings, open **Tasks → Event tasks → Email → New mail received** and select a connected mailbox and folder. Optionally choose a sending account under **Bot settings → Role → Default mailbox**. Without a default, choose the sender on the review card. The Bot drafts recipients and content from the request or task, and sending from chat, schedules, or email events requires review by default. In Email management, users can configure review exemptions per Bot and mailbox. Marking specific messages as read is exempt by default.
-
-Set `PASEO_BOTS_MICROSOFT_CLIENT_ID` in the **Paseo daemon's** environment before starting it to enable Outlook.com and Microsoft 365. Use the application ID of an Entra public client that supports personal and organizational Microsoft accounts, with public client flows enabled. The sign-in uses delegated `User.Read`, `Mail.Read`, and `offline_access` scopes. Sending requires separate consent for `Mail.Send`. Marking mail as read and moving mail to Trash require `Mail.ReadWrite` consent. Device authorization uses the tenant's global Microsoft endpoints and requires no client secret.
