@@ -1,50 +1,55 @@
-# Paseo Bots 开发约定
+# Paseo Bots development guidelines
 
-## 网络请求
+## Network requests
 
-- 开发、调试和运行时发起的出站请求必须复用启动终端的代理环境。读取继承的 `HTTPS_PROXY`、`HTTP_PROXY`、`ALL_PROXY` 及其小写形式，并遵守 `NO_PROXY` / `no_proxy`。一般的本地回环服务通过排除规则直连。
-- Bots 访问经本机检查的同机 Paseo daemon 时必须直连。仅接受回环端点、受支持的本地 Unix socket 和确认分配给本机网卡的 IP 地址。连接独立于 `NO_PROXY` / `no_proxy`，本机认证凭据不得经过代理。
-- HTTP API、WebSocket、IMAP、SMTP 以及子进程都适用。客户端若不会自动读取代理环境，必须显式传入代理配置。代理连接失败时报告错误，禁止静默回退直连，也禁止硬编码代理地址或凭据。
-- 新增或修改网络入口时，验证代理路径和 `NO_PROXY` 排除行为。
+- Outbound requests during development, debugging, and runtime must use the proxy environment inherited from the launching terminal. Read `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, and their lowercase equivalents, and honor `NO_PROXY` and `no_proxy`. Ordinary local loopback services connect directly through the exclusion rules.
+- Bots must connect directly to a Paseo daemon verified to be on the same machine. Accept only loopback endpoints, supported local Unix sockets, and IP addresses confirmed to be assigned to a local network interface. This connection is independent of `NO_PROXY` and `no_proxy`. Keep local authentication credentials out of the proxy.
+- These rules apply to HTTP APIs, WebSocket, IMAP, SMTP, and child processes. Pass proxy configuration explicitly to clients that cannot read it from the environment. Report proxy connection failures. Never fall back silently to a direct connection or hard-code proxy addresses or credentials.
+- When adding or changing a network entry point, verify the proxy path and `NO_PROXY` exclusions.
 
-## UI 基线
+## UI baseline
 
-- 设计、实现或验收界面改动前，先读 [DESIGN.md](DESIGN.md)。
-- 新增或修改公共组件时，优先复用 `client/ui.tsx` 的现有组件。需要新原语时，先查 [React Native Reusables 源码](https://github.com/founded-labs/react-native-reusables/tree/main/packages/registry/src/nativewind/components/ui)，按需复制到 `client/rnr`，保留上游提交、源文件和 MIT 许可。用 React Native `style`、Paseo 主题和 `UiMetrics` 适配，沿用现有依赖和插件构建流程。
-- 宿主负责弹窗、键盘避让、滚动、导航或通知时，优先使用 Paseo SDK 的组件与 API。插件公共组件保留现有名称、调用约定和可访问语义。
-- 改动界面前，先对照同版本 Paseo 的原生侧栏 Session、设置控件或聊天界面。沿用宿主主题色、字重和图标规格，通过 `client/ui.tsx` 的 `UiMetrics` 适配字号和触控尺寸。桌面端跟随 Paseo 的字号设定，原生移动端跟随系统文字缩放。
-- 用户可见文案统一写在 `client/strings.ts`，同步维护英语和简体中文。侧栏标题英文用 `Bot`，中文用「个人助手」。控件保留简短标签和可访问名称。
+- Read [DESIGN.md](DESIGN.md) before designing, implementing, or reviewing UI changes.
+- When adding or changing shared components, reuse the existing components in `client/ui.tsx` first. If you need a new primitive, check the [React Native Reusables source](https://github.com/founded-labs/react-native-reusables/tree/main/packages/registry/src/nativewind/components/ui), and copy it to `client/rnr` as needed. Record the upstream commit and source file and retain the MIT license. Adapt it with React Native `style`, the Paseo theme, and `UiMetrics`. Keep the existing dependencies and plugin build workflow.
+- When the host handles dialogs, keyboard avoidance, scrolling, navigation, or notifications, prefer Paseo SDK components and APIs. Preserve the names, calling conventions, and accessibility semantics of shared plugin components.
+- Before changing the UI, compare it with the native sidebar Session, settings controls, or chat in the same Paseo version. Match the host theme colors, font weights, and icon sizes. Use `UiMetrics` from `client/ui.tsx` for text and touch target sizes. On desktop, follow Paseo's font size setting. On native mobile, follow system text scaling.
+- Keep user-facing strings in `client/strings.ts` and maintain both English and Simplified Chinese. Use “Bot” for the English sidebar title and “个人助手” for Chinese. Give controls short labels and accessible names.
 
-## 侧栏与聊天
+## Sidebar and chat
 
-- 在 Paseo 默认侧栏内直接展示 Bot 列表。点击 Bot 打开该 Bot 的原生 Agent 聊天。个人助手区域独立于 Workspaces 列表，Bot 会话跳过 Workspace 的自动会话重命名。
-- 顶部分隔线放在「计划」下方，分隔线前加 8 px 外边距。区块标题和新增、设置图标参照 Workspaces 的字号、色值和边距。Bot 行高亮左右各留 8 px，头像按 30 px 渲染，头像和名称的位置对齐原生 Session 行。
-- 悬停和选中共用主题底色。选中态跟随 Paseo 当前聚焦的 Agent，移开指针后持续显示，切换会话时随焦点更新。桌面端悬停或设置按钮获焦时显示设置入口，窄屏和移动端常显。
-- 个人助手列表展示全部 Bot。数量超过一屏时，随宿主侧栏滚动。运行状态显示在头像右下角。运行结束后显示完成或失败，打开会话查看后清除未读状态。
+- Show the Bot list directly in the default Paseo sidebar. Selecting a Bot opens its native Agent chat. Keep the Bot section separate from Workspaces, and exclude Bot sessions from automatic Workspace session renaming.
+- Place the top separator below Schedules with an 8 px top margin. Match the Workspaces font size, color, and spacing for the section title and the add and settings icons. Inset the Bot row highlight by 8 px on each side, render the avatar at 30 px, and align the avatar and name with native Session rows.
+- Use the same themed background for hover and selection. The selected state follows the focused Paseo Agent, persists after the pointer leaves, and updates when focus moves between chats. On desktop, show the settings button on row hover or when it has focus. Keep it visible on narrow and mobile layouts.
+- List every Bot and let the host sidebar scroll when needed. Show the running status at the lower-right corner of the avatar. Show completion or failure after a run and clear the unread state when its chat is opened.
 
-## 设置与弹窗
+## Settings and dialogs
 
-- Bot 设置通过侧栏行上的设置入口打开，包含角色、记忆、Skills 和定时任务。会话相关操作使用原生聊天界面。记忆、专属 Skill 和定时任务同时支持在聊天中管理和在设置中手动管理。
-- 内置头像预设使用同一组 Q 版造型和统一尺寸，横向切换。默认 Ally 使用粉绿（#83CBAC）圆角方形头像。颜色单独成行，预设色与自定义颜色选择器放在同一区域。
-- 头像、颜色和表单字段的标签与控件之间留 8 px。名称、角色指令、记忆、Skill 和定时任务的空白字段提供简短的本地化示例或输入提示。占位提示使用宿主的次要文字色。
-- 各类弹窗复用 `client/ui.tsx` 的表单、按钮和底部操作区。底部操作区用 8 px 上内边距留白，取消和主操作靠右，适用时把删除入口放左侧。新建、编辑、导入和删除确认共用无分隔线的操作区。
-- 空态只显示当前状态与可用操作，操作只出现一次。加载使用紧凑区域中的单个进度指示器，失败时提供就地提示和可用的重试入口。
+- Open Bot settings from the settings button on the sidebar row. Include role, memory, Skills, and scheduled tasks. Use native chat for session actions. Support managing memory, private Skills, and scheduled tasks both in chat and manually in settings.
+- Use the same set of chibi avatar styles and consistent dimensions for all built-in presets. Let users switch presets horizontally. Ally defaults to a rounded-square mint avatar (#83CBAC). Give colors their own row, with presets and the custom picker in the same area.
+- Leave 8 px between labels and controls for avatar, color, and form fields. Provide brief localized examples or prompts for blank name, role instruction, memory, Skill, and scheduled task fields. Use the host's secondary text color for placeholders.
+- Reuse the forms, buttons, and footer from `client/ui.tsx` in dialogs. Give the footer 8 px of top padding and align Cancel and the primary action at the right. Where applicable, place Delete at the left. Use the same divider-free footer for creation, editing, importing, and deletion confirmation.
+- In an empty state, show the current state and available actions, with one instance of each action. Show one progress indicator in a compact loading area. On failure, show an inline message and offer a retry when available.
 
-## 测试与截图
+## Testing and screenshots
 
-- 每次测试插件都启动独立的 Paseo Web 服务。使用新的临时 `PASEO_HOME`、空闲的回环端口和独立的浏览器会话，关闭 relay，只在临时目录启用插件。开发测试安装当前工作树，发布测试安装候选提交或标签。确认浏览器连到该端口，且 `paseo plugin ls` 显示插件 `running` 后再测试。所有 CLI、RPC 和冒烟测试也指向该实例。
-- 自测结束后保留该 Web 实例、已安装的测试版本和用于手动验收的演示数据。交付前确认本机 URL 可访问且插件仍为 `running`，在交付消息里附上可直接打开的 URL 和验收入口。待用户明确要求停止或确认验收结束后，再停止实例和清理测试数据。
-- 使用 `paseo daemon config set --home "$test_home" pluginsEnabled true` 启用测试实例的插件。以 `PASEO_LISTEN=127.0.0.1:<port> PASEO_RELAY_ENABLED=false PASEO_WEB_UI_ENABLED=true paseo daemon run --home "$test_home"` 启动服务。若 CLI 未自带 Web 静态文件，设置 `PASEO_WEB_UI_DIST_DIR` 指向同版本 Paseo 的 Web 构建目录。为 `tests/paseo-smoke.mjs` 设置同一个 `PASEO_HOME`。
-- 涉及界面改动时，在独立 Web 实例走一遍受影响的流程。侧栏验证悬停、移开、切换 Bot 和离开聊天后的状态。弹窗验证标签间距、空态、加载和底部操作区。样式改动覆盖受影响的深浅主题、字号和窄屏布局，文案改动检查中英文。报告实际验证的平台和流程。
-- 测试留证和产品宣发都从独立 Web 实例截取完整页面。使用演示数据，检查截图中没有私人会话、主机信息或凭据。
+- Start an isolated Paseo Web service for each plugin test session. Use a fresh temporary `PASEO_HOME`, an available loopback port, and a separate browser session. Disable relay and enable the plugin only in the temporary home. Install the current worktree for development tests or the candidate commit or tag for release tests. Before testing, confirm that the browser is connected to that port and `paseo plugin ls` reports the plugin as `running`. Point all CLI, RPC, and smoke tests at that instance.
+- After testing, keep the Web instance, installed test version, and demo data available for manual review. Before delivery, confirm that the local URL opens and the plugin is still `running`. Include the URL and where to start verification in the delivery message. Stop the instance and clean up the data only after the user asks or confirms acceptance is complete.
+- Enable plugins in the isolated instance with `paseo daemon config set --home "$test_home" pluginsEnabled true`. Start it with `PASEO_LISTEN=127.0.0.1:<port> PASEO_RELAY_ENABLED=false PASEO_WEB_UI_ENABLED=true paseo daemon run --home "$test_home"`. If the CLI does not bundle Web assets, set `PASEO_WEB_UI_DIST_DIR` to the Web build directory for the same Paseo version. Set the same `PASEO_HOME` for `tests/paseo-smoke.mjs`.
+- For UI changes, walk through each affected flow in the isolated Web instance. For the sidebar, check hover, pointer exit, switching Bots, and leaving chat. For dialogs, check label spacing, empty states, loading, and footers. For styling changes, cover affected light and dark themes, font sizes, and narrow layouts. For copy changes, check both English and Simplified Chinese. Report the platforms and flows you actually verified.
+- Capture full-page screenshots from the isolated Web instance for test evidence and product publicity. Use demo data and check that the screenshots contain no private chats, host details, or credentials.
 
-## 宿主兼容性
+## Host compatibility
 
-- 独立维护 `@getpaseo/plugin`、`@getpaseo/client`、`@getpaseo/protocol` 与 `paseo-plugin.json` 中的 `requirements.paseo`。只有宿主依赖的实际兼容性才能决定最低宿主版本，升级这些包本身不能作为提高下限的依据。
-- 使用旧宿主缺失的 API、协议或行为前，优先做能力检测或兼容降级。仅在具体依赖无法兼容时提高下限，并在 PR 中注明该依赖、首次支持它的宿主版本及最老支持版本的隔离宿主冒烟验证结果。
+- Maintain `@getpaseo/plugin`, `@getpaseo/client`, `@getpaseo/protocol`, and `requirements.paseo` in `paseo-plugin.json` independently. Set the minimum host version based on actual compatibility. A dependency upgrade alone does not justify raising it.
+- Before relying on APIs, protocols, or behavior absent from older hosts, prefer capability detection or a compatible fallback. Raise the minimum only if a specific dependency cannot support older hosts. In the pull request, identify that dependency, the first host version that supports it, and the results of an isolated smoke test on the oldest supported version.
 
-## 版本发布
+## Documentation and repository language
 
-1. 确定发版后，在独立发布分支同步更新 `package.json` 和 `package-lock.json` 的版本。完成类型检查、自动测试和独立 Web 验证，向 `zwmmm/paseo-bots-plugin` 的 `main` 提 GitHub PR。所有新版本都通过 PR 合入 `main`。
-2. PR 合并后，在合入 `main` 的发布提交打 `v<版本>` 标签并创建 GitHub Release。核对远端标签、发布记录和提交一致。
-3. 向 `getpaseo/plugins` 为 `zwmmm/personal-assistants` 提市场更新 PR。该插件已有待审的更新 PR 时，更新该 PR 到最新标签与提交。核对市场 CI 后报告审核状态，等市场记录合并并指向该提交后再报告上架。
+- Write repository descriptions and documentation, pull request and issue titles and bodies, release notes, and marketplace submission descriptions in English. Maintain localized product UI strings as described in the UI baseline.
+- Update the [Agent guide](docs/agent-guide.md) in the same change as every code change. Review and update the affected feature descriptions, Agent prompts, environment and permission prerequisites, approval requirements, and verification steps. For internal-only changes, update the relevant verification instructions and keep the description of public behavior accurate. Describe the final state. Keep change history out of the guide.
+
+## Releases
+
+1. On a dedicated release branch, update the version in both `package.json` and `package-lock.json`. Run type checks, automated tests, and isolated Web verification. Open a GitHub pull request against `main` in `zwmmm/paseo-bots-plugin`. All releases land in `main` through a pull request.
+2. After the pull request merges, tag the release commit on `main` as `v<version>` and create a GitHub Release. Verify that the remote tag and release point to the same commit.
+3. Open a marketplace update pull request in `getpaseo/plugins` for `zwmmm/personal-assistants`. If the plugin already has a pending update, bring that pull request up to the latest tag and commit. Check marketplace CI before reporting review status. Report the plugin as listed once the marketplace record has merged and points to that commit.
