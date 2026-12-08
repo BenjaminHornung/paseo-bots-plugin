@@ -5,15 +5,14 @@ import { View } from "react-native";
 import type { McpChange, McpEntry, McpServer } from "../shared/private-mcp";
 import { AgentSelect } from "./bot-agent-settings";
 import { assistantErrorKey, type AssistantData } from "./data";
-import { ActionBar, Button, ConfirmDelete, Field, ModalLoading, ModalState, ModalText, Muted, Status, wrapRow, type Theme } from "./ui";
+import { ActionBar, Button, ConfirmDelete, Field, ModalLoading, ModalState, ModalText, Muted, Status, fieldPadding, wrapRow, type Theme } from "./ui";
 
 const transports = { http: "mcpHttp", stdio: "mcpStdio" } as const;
 const statusKeys = { pending: "mcpPending", applied: "mcpApplied", failed: "mcpReopenFailed", unsupported: "mcpUnsupported" } as const;
 const initial = { name: "", enabled: true, type: "http" as const, url: "", command: "", args: "" };
 const columnGap = 10;
 const groupPadding = 16;
-// AgentSelect uses 8 px padding, 1 px borders, an 8 px gap and a 13 px chevron.
-const selectChromeWidth = 2 * (8 + 1) + 8 + 13;
+const selectChromeWidth = 2 * (fieldPadding + 1) + 8 + 13;
 
 export function McpSettings({ theme, data, id, hostId, hasChat }: {
   theme: Theme; data: AssistantData; id: string; hostId?: string; hasChat: boolean;

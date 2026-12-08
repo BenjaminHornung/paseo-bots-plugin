@@ -1,3 +1,6 @@
+import { MAIL_CARD_KIND, mailCard } from "./shared/mail";
+import { setMailSettingsNavigation } from "./client/mail-settings";
+import { MailCard } from "./client/mail-card";
 import { useEffect } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { type PluginClientContext, type PluginScreenProps, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
@@ -6,7 +9,8 @@ import { connectAssistantHost } from "./client/data";
 import { messages } from "./client/strings";
 import { UiMetrics } from "./client/ui";
 import { installReviews } from "./client/reviews";
-import { ApprovalSettings } from "./client/approval-settings";
+import { resumeMailEventEditor } from "./client/event-tasks";
+import { BotPluginSettings } from "./client/approval-settings";
 import { REVIEW_KIND, reviewRow, scheduledResult, SCHEDULE_RESULT_KIND } from "./shared/bots";
 import { ScheduledResult } from "./client/schedule-result";
 import { BOT_DELEGATION_ATTACHMENT, botDelegationSearch, DELEGATION_STARTED_KIND, delegationStarted } from "./shared/delegation";
@@ -34,13 +38,41 @@ export default function contribute(client: PluginClientContext) {
   }
 
   const removeSidebar = client.addSidebarHeaderItem({ id: "assistants", title: messages.message("assistants"), Component: Sidebar });
+  let mailRequested = false;
+  let disposed = false;
+  let removeSettingsNavigation: (() => void) | undefined;
+  if (typeof client.openSettings === "function") {
+    void client.paseo.hosts.list().then(({ self }) => {
+      if (disposed) return;
+      removeSettingsNavigation = setMailSettingsNavigation(self.serverId, () => {
+        mailRequested = true;
+        client.openSettings("approvals");
+      });
+    }).catch(() => undefined);
+  }
+  function Settings(props: import("@getpaseo/plugin/client").PluginSurfaceProps) {
+    const initial = mailRequested;
+    useEffect(() => {
+      mailRequested = false;
+      return () => { if (initial) resumeMailEventEditor(props.host.id); };
+    }, [props.host.id]);
+    return <QueryClientProvider client={cache}>
+      <UiMetrics compact={props.layout.compact || props.layout.platform !== "web"}>
+        <BotPluginSettings {...props} mailInitially={initial} />
+      </UiMetrics>
+    </QueryClientProvider>;
+  }
   const removeSettings = client.addSettingsScreen({
-    id: "approvals", title: messages.message("approvals"), icon: "ClipboardCheck", Component: ApprovalSettings,
+    id: "approvals", title: messages.message("pluginSettings"), icon: "ClipboardCheck", Component: Settings,
   });
   const removeNavigation = client.addScreen({ id: "open-chat", title: messages.message("assistants"), Component: OpenChat });
   const removeResult = client.addTimelineRenderer({
     kind: SCHEDULE_RESULT_KIND, version: 1, schema: scheduledResult,
     Component: (props) => <QueryClientProvider client={cache}><ScheduledResult {...props} openScreen={client.openScreen} /></QueryClientProvider>,
+  });
+  const removeMail = client.addTimelineRenderer({
+    kind: MAIL_CARD_KIND, version: 1, schema: mailCard,
+    Component: (props) => <QueryClientProvider client={cache}><MailCard {...props} /></QueryClientProvider>,
   });
   const removeReview = client.addTimelineRenderer({
     kind: REVIEW_KIND, version: 1, schema: reviewRow, Component: reviews.Timeline,
@@ -58,5 +90,5 @@ export default function contribute(client: PluginClientContext) {
     }} />,
   });
   const removeDelegationTimeline = client.addTimelineTransformer?.(delegationTimeline);
-  return () => { removeDelegationTimeline?.(); removeDelegationStarted(); removeDelegation?.(); removeDelegationSource?.(); reviews.dispose(); removeReview(); removeSidebar(); removeSettings(); removeNavigation(); removeResult(); disconnect(); };
+  return () => { disposed = true; removeSettingsNavigation?.(); removeDelegationTimeline?.(); removeDelegationStarted(); removeDelegation?.(); removeDelegationSource?.(); reviews.dispose(); removeReview(); removeMail(); removeSidebar(); removeSettings(); removeNavigation(); removeResult(); disconnect(); };
 }

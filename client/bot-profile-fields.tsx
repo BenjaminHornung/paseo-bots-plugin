@@ -21,11 +21,11 @@ const colors = [
   ["lightGray", "#DAD4CB"],
 ] as const;
 
-export function BotProfileFields({ theme, data, profile, onChange, id, hostId, hostField, pending = data.pending,
+export function BotProfileFields({ theme, data, profile, onChange, id, hostId, hostField, roleExtra, pending = data.pending,
   swatchSurface = theme.colors.surface1,
   nameError, nameFocusRequest, colorValidation, agentFocusRequest, agentIssue }: {
   theme: Theme; data: AssistantData; profile: Profile; onChange(fields: Partial<Profile>): void;
-  id?: string; hostId?: string; hostField?: ReactNode; pending?: boolean; nameError?: string; nameFocusRequest?: number;
+  id?: string; hostId?: string; hostField?: ReactNode; roleExtra?: ReactNode; pending?: boolean; nameError?: string; nameFocusRequest?: number;
   swatchSurface?: string;
   colorValidation?: Ref<ColorValidation>;
   agentFocusRequest?: number;
@@ -42,7 +42,7 @@ export function BotProfileFields({ theme, data, profile, onChange, id, hostId, h
   const column = { flexBasis: 140, flexGrow: 1, flexShrink: 1, minWidth: 0 };
   const setColor = (color: string) => onChange({ color });
   const agentSettings = <BotAgentSettings key={hostId} {...{ theme, data, id, hostId, pending }}
-    focusRequest={agentFocusRequest} issue={agentIssue} config={agentConfig} onChange={(agentConfig) => onChange({ agentConfig })} />;
+    title={roleExtra ? t("mailRunSettings") : undefined} focusRequest={agentFocusRequest} issue={agentIssue} config={agentConfig} onChange={(agentConfig) => onChange({ agentConfig })} />;
 
   return <View style={{ gap: 12 }}>
     <View style={{ ...wrapRow, alignItems: "flex-start", gap: 12 }}>
@@ -97,6 +97,7 @@ export function BotProfileFields({ theme, data, profile, onChange, id, hostId, h
         labels={{ field: t("colorField"), hue: t("colorHue"), hex: t("colorHex"), invalidHex: t("invalidColorHex") }} />}
     </View>
     <Field {...{ theme }} label={t("instructions")} placeholder={t("instructionsPlaceholder")} value={role} onChangeText={(role) => onChange({ role })} editable={!pending} multiline maxLength={16_000} />
+    {roleExtra}
     <Field {...{ theme }} label={t("delegationNote")} placeholder={t("delegationNotePlaceholder")}
       value={delegationNote ?? ""} onChangeText={(delegationNote) => onChange({ delegationNote })} editable={!pending} maxLength={120} />
     {agentFocusRequest === undefined && agentSettings}

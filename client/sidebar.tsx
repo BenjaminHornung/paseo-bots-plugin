@@ -4,6 +4,7 @@ import { Icon, Modal } from "@getpaseo/plugin/client/ui";
 import { AccessibilityInfo, ActivityIndicator, Animated, Easing, Platform, Pressable, Text, View, useWindowDimensions } from "react-native";
 import { BOT_HOST_METADATA_KEY, BOT_METADATA_KEY, type Bot, type ReviewScope } from "../shared/bots";
 import { useAssistantChanges, useAssistantData, useAssistantList, type AssistantData } from "./data";
+import { clearSuspendedMailEvent, subscribeMailEventResume } from "./event-tasks";
 import { AssistantSettings } from "./settings";
 import { ModalDismiss, Muted, Portrait, Status, row, useUiMetrics, type Theme } from "./ui";
 
@@ -188,6 +189,11 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
   const latestOpen = useRef(0);
   const childDismiss = useRef<(() => void) | null>(null);
   const [settings, setSettings] = useState<{ id?: string; hostId?: string; title: string } | null>(null);
+  useEffect(() => subscribeMailEventResume((draft) => {
+    if (draft.hostId !== host.id) return false;
+    setSettings({ id: draft.id, hostId: draft.hostId, title: t("settings") });
+    return true;
+  }), [host.id, t]);
   const [gridWidth, setGridWidth] = useState(0);
   const browser = globalThis as { matchMedia?: (query: string) => { matches: boolean } };
   const [reduceMotion, setReduceMotion] = useState(() => browser.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false);
@@ -286,14 +292,15 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
       onOpenChange={(open) => {
         if (open) return;
         if (childDismiss.current) childDismiss.current();
-        else setSettings(null);
+        else { clearSuspendedMailEvent(settings.hostId, settings.id); setSettings(null); }
       }}>
       <Modal.Content contentContainerStyle={{ paddingHorizontal: inset, paddingVertical: 20 }}>
         <ModalDismiss.Provider value={childDismiss}>
           <AssistantSettings key={settings.id ?? "new"} id={settings.id} live={live} theme={theme}
             hostId={settings.hostId} hosts={hosts} reachableHostIds={reachable} registeredHostIds={registered}
             currentHostId={host.id} currentHostLabel={host.label}
-            onClose={() => setSettings(null)} />
+            onSuspend={() => setSettings(null)}
+            onClose={() => { clearSuspendedMailEvent(settings.hostId, settings.id); setSettings(null); }} />
         </ModalDismiss.Provider>
       </Modal.Content>
     </Modal>}

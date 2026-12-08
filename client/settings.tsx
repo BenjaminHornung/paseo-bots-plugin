@@ -1,4 +1,6 @@
-import { useRef, useState } from "react";
+import { Icon } from "@getpaseo/plugin/client/ui";
+import { MailSelect, MailSettingsLink, mailboxLabel, useMail } from "./mail-settings";
+import { useId, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation, type PluginHostSummary } from "@getpaseo/plugin/client";
 import { Pressable, View } from "react-native";
@@ -6,6 +8,7 @@ import { useAssistantData, type AssistantData } from "./data";
 import { BotProfileFields } from "./bot-profile-fields";
 import type { ColorValidation } from "./color-picker";
 import { McpSettings } from "./private-mcp";
+import { suspendedMailEvent } from "./event-tasks";
 import { Collection } from "./collection";
 import { messages } from "./strings";
 import { ActionBar, Button, ConfirmDelete, ModalLoading, ModalState, ModalText, Status, wrapRow, useUiMetrics, type Theme } from "./ui";
@@ -20,14 +23,14 @@ type HostOptions = {
   registeredHostIds?: ReadonlySet<string>;
 };
 
-export function AssistantSettings({ theme, id, live, onClose, hostId, ...hostOptions }: {
+export function AssistantSettings({ theme, id, live, onClose, onSuspend, hostId, ...hostOptions }: {
   theme: Theme; id?: string; live: boolean; onClose(): void;
-  hostId?: string;
+  hostId?: string; onSuspend?(): void;
 } & HostOptions) {
   const { locale } = useTranslation(messages);
   const data = useAssistantData(live);
   const { target } = useUiMetrics();
-  const [tab, setTab] = useState<typeof tabs[number]>("role");
+  const [tab, setTab] = useState<typeof tabs[number]>(suspendedMailEvent(hostId ?? "", id) ? "tasks" : "role");
   const { t } = data;
   const details = useQuery({ queryKey: ["assistants", id, "details", hostId], enabled: Boolean(id),
     queryFn: () => data.call({ op: "get", id: id!, hostId }), retry: false });
@@ -54,7 +57,7 @@ export function AssistantSettings({ theme, id, live, onClose, hostId, ...hostOpt
     </View>}
     {tab === "role" ? <ProfileEditor key={id ?? "new"} {...{ theme, data, onClose, hostId }} {...hostOptions} bot={details.data?.bot} />
       : id && (tab === "mcp" ? <McpSettings {...{ theme, id, data, hostId }} hasChat={Boolean(details.data?.bot?.agentId)} />
-      : <Collection key={tab} {...{ theme, id, data, locale, tab, details, hostId }} />)}
+      : <Collection key={tab} {...{ theme, id, data, locale, tab, details, hostId, onSuspend }} />)}
   </View>;
 }
 
@@ -64,7 +67,7 @@ function ProfileEditor({ theme, data, bot, hostId, hosts, currentHostId, current
 } & HostOptions) {
   const [profile, setProfile] = useState<Profile>(() => ({
     name: bot?.name ?? "", role: bot?.role ?? "", portrait: bot?.portrait ?? "bean", color: bot?.color ?? defaultBotColor,
-    delegationNote: bot?.delegationNote ?? "",
+    delegationNote: bot?.delegationNote ?? "", defaultMailboxId: bot?.defaultMailboxId,
   }));
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [nameFocusRequest, requestNameFocus] = useState(0);
@@ -88,13 +91,14 @@ function ProfileEditor({ theme, data, bot, hostId, hosts, currentHostId, current
     }
     if (colorValidation.current?.validate() === false) return;
     if (!bot && !selectedHostAvailable) return setError(t("hostUnavailable"));
-    const { name, role, agentConfig, ...fields } = profile;
+    const { name, role, agentConfig, defaultMailboxId, ...fields } = profile;
     const result = await change(bot
       ? { op: "update", id: bot.id, hostId, profile: {
         ...fields,
         agentConfig,
         ...(name !== bot.name && { name }),
         ...(role !== bot.role && { role }),
+        ...(defaultMailboxId !== bot.defaultMailboxId && { defaultMailboxId }),
       } }
       : { op: "create", profile, hostId: selectedHostId });
     if (result) onClose();
@@ -127,6 +131,8 @@ function ProfileEditor({ theme, data, bot, hostId, hosts, currentHostId, current
   return <View style={{ gap: 12 }}>
     <BotProfileFields {...{ theme, data, hostField, nameFocusRequest, colorValidation }} id={bot?.id} hostId={selectedHostId}
       swatchSurface={theme.colors.surface0}
+      roleExtra={bot && <DefaultMailboxField {...{ theme, data, hostId }} id={bot.id} value={profile.defaultMailboxId ?? ""}
+        onChange={(value) => setProfile((current) => ({ ...current, defaultMailboxId: value || null }))} />}
       nameError={nameFocusRequest > 0 && !profile.name.trim() ? t("nameRequired") : undefined}
       profile={profile.agentConfig === undefined ? { ...profile, agentConfig: bot?.agentConfig } : profile}
       onChange={(fields) => setProfile((current) => ({ ...current, ...fields }))} />
@@ -137,5 +143,59 @@ function ProfileEditor({ theme, data, bot, hostId, hosts, currentHostId, current
       <Button {...{ theme }} primary label={t(pending ? "savingBot" : bot ? "save" : "create")} onPress={() => void save()}
         busy={pending} disabled={!bot && !selectedHostAvailable} />
     </ActionBar>
+  </View>;
+}
+
+const defaultIssueText = {
+  disconnected: "mailDefaultDisconnected", reconnecting: "mailDefaultReconnecting", reauthorize: "mailDefaultReauthorize",
+  send_disabled: "mailDefaultSendDisabled",
+} as const;
+
+function DefaultMailboxField({ theme, data, id, hostId, value, onChange }: {
+  theme: Theme; data: AssistantData; id: string; hostId?: string; value: string; onChange(value: string): void;
+}) {
+  const { t, pending } = data;
+  const { target } = useUiMetrics();
+  const { query, connections } = useMail({ data, id, hostId });
+  const helpId = useId();
+  const [help, setHelp] = useState<"hover" | "pinned">();
+  const [focused, setFocused] = useState(false);
+  const expanded = !!help;
+  const senders = connections.filter(({ send, status }) => send && status === "ready");
+  const unavailable = !!value && query.isSuccess && !senders.some(({ id }) => id === value);
+  const selected = connections.find(({ id }) => id === value);
+  const issue = query.data?.defaultMailboxIssue;
+  const error = query.isError ? [t("mailDefaultListFailed"), data.label(query.error)].join(" ")
+    : unavailable ? t(issue?.id === value ? defaultIssueText[issue.reason] : "mailDefaultUnavailable") : undefined;
+  return <View style={{ gap: 4 }}>
+    <MailSelect theme={theme} label={t("mailDefault")} value={value} wrapValue onChange={onChange}
+      disabled={pending || !query.isSuccess} error={error}
+      choices={[{ value: "", label: t("mailDefaultUnset") }, ...senders.map((mailbox) => ({ value: mailbox.id, label: mailboxLabel(mailbox) }))]}
+      displayValue={unavailable || value && !query.isSuccess
+        ? selected ? mailboxLabel(selected) : t("mailAccountUnavailable")
+        : undefined}
+      fieldLabel={<View style={{ minWidth: 0, gap: 4 }}>
+        <View style={{ ...wrapRow, gap: 4 }}>
+          <ModalText theme={theme} strong size="caption">{t("mailDefault")}</ModalText>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("mailDefaultHelpLabel")} accessibilityState={{ expanded }}
+            aria-controls={helpId}
+            onHoverIn={() => setHelp((current) => current ?? "hover")}
+            onHoverOut={() => setHelp((current) => current === "hover" ? undefined : current)}
+            onFocus={() => setFocused(true)} onBlur={() => { setFocused(false); setHelp(undefined); }}
+            onPress={() => setHelp((current) => current === "pinned" ? undefined : "pinned")}
+            style={{ width: target, height: target, alignItems: "center", justifyContent: "center",
+              borderRadius: 8, borderWidth: 1, borderColor: focused ? theme.colors.accent : "transparent" }}>
+            <Icon name="Info" size={16} color={theme.colors.foregroundMuted} />
+          </Pressable>
+        </View>
+        {expanded && <View nativeID={helpId} style={{ alignSelf: "stretch", maxWidth: "100%", backgroundColor: theme.colors.surface2, borderRadius: 8, padding: 12 }}>
+          <ModalText theme={theme} muted wrap>{t("mailDefaultHelp")}</ModalText>
+        </View>}
+      </View>} />
+    {query.isError ? <View style={{ alignSelf: "flex-start" }}>
+      <Button theme={theme} quiet label={t("retry")} busy={query.isFetching} onPress={() => void query.refetch()} />
+    </View> : unavailable && <View style={{ alignSelf: "flex-start" }}>
+      <MailSettingsLink {...{ theme, t, hostId }} />
+    </View>}
   </View>;
 }

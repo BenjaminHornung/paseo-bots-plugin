@@ -1,3 +1,4 @@
+import { mailChange, mailDraftChange, mailDraftResponse, mailResponse, mailStatus } from "./mail.ts";
 import { mcpChange, mcpEntry, mcpReview, mcpStatus } from "./private-mcp.ts";
 import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
@@ -37,7 +38,7 @@ export function scheduleAgentDefaults(config?: BotAgentConfig | null, override?:
 const delegationNote = z.string().trim().max(120).refine((value) => !/[\r\n]/.test(value));
 export const profile = z.object({
   name, role: role.optional(), portrait: portrait.optional(), color: color.optional(), memoryEnabled: z.boolean().optional(),
-  delegationNote: delegationNote.optional(), agentConfig: botAgentConfig.nullable().optional(),
+  delegationNote: delegationNote.optional(), defaultMailboxId: z.uuid().nullable().optional(), agentConfig: botAgentConfig.nullable().optional(),
 });
 const profileResult = profile.extend({ role, portrait, color });
 export type Profile = z.infer<typeof profileResult>;
@@ -88,7 +89,7 @@ const bot = profileResult.extend({
 });
 export const skillId = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(64);
 const skillDraft = z.object({ id: skillId, description: z.string().trim().min(1).max(1024), body: content, replace: id.optional() });
-export const botEdit = z.object({ targetId: botId.optional(), profile: profile.omit({ memoryEnabled: true }).partial(), replace: id.optional() });
+export const botEdit = z.object({ targetId: botId.optional(), profile: profile.omit({ memoryEnabled: true, defaultMailboxId: true }).partial(), replace: id.optional() });
 const skill = z.object({
   id: skillId, description: z.string(), body: z.string(), enabled: z.boolean(),
   source: z.enum(["bot", "user", "local", "github", "skills.sh"]),
@@ -99,7 +100,7 @@ export const scheduledResult = z.object({
   name: z.string().nullable(), text: z.string(), state: z.enum(["completed", "failed", "permission"]),
   startedAt: z.iso.datetime({ offset: true }).optional(),
   permissionStopped: z.literal(true).optional(),
-  runAgentId: id.optional(), botId: botId.optional(), scheduleId: id.optional(), eventTaskId: z.uuid().optional(), eventConfigUnavailable: z.literal(true).optional(),
+  runAgentId: id.optional(), botId: botId.optional(), scheduleId: id.optional(), eventTaskId: z.uuid().optional(), mailSendStatuses: z.array(mailStatus).optional(), mailForwardExpected: z.literal(true).optional(), mailSnapshotId: z.uuid().optional(), eventConfigUnavailable: z.literal(true).optional(),
 });
 export const SCHEDULE_RESULT_KIND = "bot-schedule-result";
 const task = z.object({
@@ -219,7 +220,7 @@ const newBotTask = z.object({
   cron: z.string().trim().min(1).max(100).optional(), timezone: z.string().trim().min(1).max(100).optional(),
   agent: taskAgent.optional(),
 });
-export const botCreate = profile.extend({
+export const botCreate = profile.omit({ defaultMailboxId: true }).extend({
   memoryEnabled: z.boolean().optional().describe("Whether this Bot can use saved memories across conversations. Set false if the user explicitly asks to use only the current conversation. Omit to keep the default enabled."),
   replace: id.optional(), importRef: z.uuid().optional(),
   skills: z.array(newBotSkill).max(200).optional(), tasks: z.array(newBotTask).max(100).optional(),
@@ -269,6 +270,10 @@ export const assistantRpc = defineRpc({
     z.object({ op: z.literal("viewed"), id: botId, agentId: id, resultId: id, hostId: id.optional() }),
     z.object({ op: z.literal("memory"), id: botId, change: memoryAction, hostId: id.optional() }),
     z.object({ op: z.literal("skills"), id: botId, change: skillAction, hostId: id.optional() }),
+    z.object({ op: z.literal("mail-settings"), id: botId.optional(), hostId: id.optional(), change: mailChange }),
+    z.object({ op: z.literal("mail"), id: botId, hostId: id.optional(), change: mailChange }),
+    z.object({ op: z.literal("mail-draft"), id: botId, hostId: id.optional(), agentId: id, draftId: z.uuid(),
+      kind: z.enum(["event", "send", "manage", "operate"]), change: mailDraftChange }),
     z.object({ op: z.literal("tasks"), id: botId, change: z.discriminatedUnion("action", [...taskAction.options, taskPermissions, hubTriggerList, ...hubSettingsActions, ...eventTaskMutations,
       z.object({ action: z.literal("event_connection"), id: z.uuid() })]), hostId: id.optional() }),
   ]),
@@ -276,6 +281,7 @@ export const assistantRpc = defineRpc({
     agentOptions: agentOptions.optional(), bots: z.array(bot).optional(), bot: bot.optional(), agent: agentRef.optional(), memories: z.array(memory).optional(),
     skills: z.array(skill).optional(), tasks: z.array(task).optional(), error: z.string().optional(),
     mcpServers: z.array(mcpEntry).optional(), mcpStatus: mcpStatus.optional(),
+    mail: mailResponse.optional(), mailDraft: mailDraftResponse.optional(),
     eventTriggers: z.array(eventTriggerTask).optional(), savedEventTask: eventTriggerTask.optional(), eventConnection: eventConnection.optional(),
     hubEventsSupported: z.literal(true).optional(), eventTasks: z.array(eventTask).optional(), hubReview: hubBindingPreview.extend({ id }).optional(),
     hubTriggers: z.array(hubTrigger).optional(), hubUrl: z.url().optional(),
@@ -328,7 +334,7 @@ const reviewReceipt = z.object({
   created: z.literal(true).optional(),
   mcp: z.object({ action: mcpReview.shape.action, botName: z.string(), pendingReopen: z.boolean().optional() }).optional(),
   hubAction: z.enum(["bind", "unbind"]).optional(),
-  eventTask: z.object({ botId, taskId: z.uuid(), source: z.enum(["webhook", "github", "paseo"]), waiting: z.boolean() }).optional(),
+  eventTask: z.object({ botId, taskId: z.uuid(), source: z.enum(["webhook", "github", "paseo", "email"]), waiting: z.boolean() }).optional(),
 });
 export const reviewRow = reviewReceipt.extend({
   state: z.enum(["pending", "confirmed", "queued", "discarded", "replaced", "expired", "anchor"]),

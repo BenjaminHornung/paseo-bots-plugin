@@ -14,6 +14,7 @@ export type Assistant = Omit<Bot, "running" | "waiting"> & {
   scheduleIds?: string[];
   memories?: unknown[];
   latestEventReport?: string;
+  defaultMailboxRevision?: string;
 };
 
 type StoredAssistant = Assistant & { privateMcp?: McpConfig };
@@ -105,7 +106,15 @@ export function createStore(root: string, seedOnRead = true) {
       }
       return bot;
     }),
-    update: (id: string, profile: Partial<Profile> & { memoryEnabled?: boolean }) => mutate((bots) => publicAssistant(Object.assign(find(bots, id), profile))),
+    update: (id: string, profile: Partial<Profile> & { memoryEnabled?: boolean }) => mutate((bots) => {
+      const bot = find(bots, id);
+      const { defaultMailboxId, ...changes } = profile;
+      if (defaultMailboxId !== undefined && (bot.defaultMailboxId ?? null) !== defaultMailboxId) {
+        bot.defaultMailboxId = defaultMailboxId;
+        bot.defaultMailboxRevision = randomUUID();
+      }
+      return publicAssistant(Object.assign(bot, changes));
+    }),
     remove: (id: string) => mutate((bots) => {
       const bot = find(bots, id);
       bots.splice(bots.indexOf(bot), 1);

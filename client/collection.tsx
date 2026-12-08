@@ -6,11 +6,11 @@ import { MEMORY_CATEGORIES, scheduleAgentDefaults, skillId, type BotAgentConfig,
 import { assistantErrorKey, type AssistantData, type AssistantResult } from "./data";
 import { categoryMessageKey, countMemoryFilters, filterMemories, isMemoryExpired, MEMORY_FILTER_ORDER, parseTagInput, type MemoryFilter } from "./memory-filter";
 import type { EventTask } from "../shared/event-tasks";
-import { EventConnectionSettings, EventTaskEditor, EventTaskList } from "./event-tasks";
+import { clearSuspendedMailEvent, suspendedMailEvent, EventConnectionSettings, EventTaskEditor, EventTaskList } from "./event-tasks";
 import { HubReviewDetails } from "./review-panel";
 import { useScheduleAgent } from "./schedule-agent";
 import { parseTiming, repeatOptions, toCron, type Repeat, type ScheduleTiming } from "./schedule-timing";
-import { ActionBar, Button, ConfirmDelete, Field, Input, ModalLoading, ModalState, ModalText, Muted, Status, row, wrapRow, useUiMetrics, type Theme } from "./ui";
+import { ActionBar, Button, CollectionRow, ConfirmDelete, Disclosure, Field, Input, ModalLoading, ModalState, ModalText, Muted, Status, row, wrapRow, useUiMetrics, type Theme } from "./ui";
 import { focusFirstControl } from "./web";
 
 type Props = { theme: Theme; id: string; data: AssistantData };
@@ -81,12 +81,13 @@ function TaskSegments({ theme, t, kind, onChange, children }: {
   </View>;
 }
 
-export function Collection({ theme, id, data, locale, tab, details, hostId }: Props & {
-  tab: Tab; locale: string; details: UseQueryResult<AssistantResult>; hostId?: string;
+export function Collection({ theme, id, data, locale, tab, details, hostId, onSuspend }: Props & {
+  tab: Tab; locale: string; details: UseQueryResult<AssistantResult>; hostId?: string; onSuspend?(): void;
 }) {
   const [editing, setEditing] = useState<Entry | "new" | "import" | "reset-cache" | null>(null);
-  const [taskKind, setTaskKind] = useState<TaskKind>("schedule");
-  const [eventView, setEventView] = useState<{ edit: EventTask | undefined } | { connect: string }>();
+  const restored = tab === "tasks" ? suspendedMailEvent(hostId ?? "", id) : undefined;
+  const [taskKind, setTaskKind] = useState<TaskKind>(restored ? "event" : "schedule");
+  const [eventView, setEventView] = useState<{ edit: EventTask | undefined } | { connect: string } | undefined>(restored && { edit: restored.task });
   const [note, setNote] = useState("");
   const [memFilter, setMemFilter] = useState<MemoryFilter>("all");
   const [memQuery, setMemQuery] = useState("");
@@ -115,12 +116,12 @@ export function Collection({ theme, id, data, locale, tab, details, hostId }: Pr
     setNote("");
     setEditing(value);
   }
-  function closeEvent() { setEventView(undefined); data.setError(""); }
+  function closeEvent() { clearSuspendedMailEvent(hostId, id); setEventView(undefined); data.setError(""); }
   function connectEvent(taskId: string) { setEventView({ connect: taskId }); }
   if (eventView && "connect" in eventView) return <EventConnectionSettings {...{ theme, id, hostId }} data={scoped}
     taskId={eventView.connect} onClose={closeEvent} />;
   if (eventView && "edit" in eventView) return <EventTaskEditor {...{ theme, id, hostId }} data={scoped}
-    task={eventView.edit} defaults={details.data?.bot?.agentConfig} onClose={closeEvent} onConnect={connectEvent} />;
+    task={eventView.edit} onSuspend={onSuspend} defaults={details.data?.bot?.agentConfig} onClose={closeEvent} onConnect={connectEvent} />;
   if (editing === "import") return <ImportSkills {...{ theme, id, data: scoped }} onClose={finish} />;
   if (editing === "reset-cache") return <ResetMemoryCache {...{ theme, id, data: scoped }} onCancel={finish} onDone={() => { finish(); setNote(t("memResetCacheDone")); }} />;
   if (editing) {
@@ -238,24 +239,9 @@ export function Collection({ theme, id, data, locale, tab, details, hostId }: Pr
       {entries.length ? <View>
         {entries.map((item, index) => {
           const { title, body, pinned, meta } = describe(item);
-          return <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={t("edit") + " · " + title}
-            onPress={() => edit(item)} style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({
-              ...row, gap: 16, paddingVertical: 12, paddingHorizontal: 8,
-              borderTopWidth: index > 0 ? 1 : 0, borderTopColor: theme.colors.border,
-              backgroundColor: hovered || pressed ? theme.colors.surface1 : "transparent",
-            })}>
-            <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-              <View style={{ ...row, gap: 6 }}>
-                {pinned && <Icon name="Pin" size={13} color={theme.colors.accent} />}
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <ModalText theme={theme} strong={!item || !("archived" in item && item.archived)}>{title}</ModalText>
-                </View>
-              </View>
-              {body !== "" && <ModalText theme={theme} muted numberOfLines={2}>{body}</ModalText>}
-              <Muted theme={theme}>{meta}</Muted>
-            </View>
-            <Icon name="Pencil" size={14} color={theme.colors.foregroundMuted} />
-          </Pressable>;
+          return <CollectionRow key={item.id} {...{ theme, title, body, meta, pinned, index }}
+            strong={!item || !("archived" in item && item.archived)} editLabel={t("edit") + " · " + title}
+            onEdit={() => edit(item)} />;
         })}
       </View> : <ModalState theme={theme} text={t("memNoMatches")} icon="Search" />}
     </> : <ModalState theme={theme} text={t(tab === "memory" ? "emptyMemory" : tab === "skills" ? "emptySkills" : "emptyTasks")}
@@ -413,8 +399,6 @@ function MemoryEditor({ theme, id, data, locale, item, onClose }: Props & { loca
   const [importance, setImportance] = useState<number>(item?.importance ?? 3);
   const [pinned, setPinned] = useState<boolean>(item?.pinned ?? false);
   const [expiresAt, setExpiresAt] = useState(item?.expiresAt ?? "");
-  const [showAdvanced, setShowAdvanced] = useState(false);
-  const [showHistory, setShowHistory] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const { t, change, pending } = data;
   const { target } = useUiMetrics();
@@ -489,13 +473,7 @@ function MemoryEditor({ theme, id, data, locale, item, onClose }: Props & { loca
     <Field {...{ theme }} label={t("memL0")} placeholder={t("memL0Placeholder")} value={l0} onChangeText={setL0} maxLength={200} />
     <Field {...{ theme }} label={t("memL2")} placeholder={t("memoryPlaceholder")} value={l2} onChangeText={setL2} multiline maxLength={32_000} />
 
-    <View style={{ borderWidth: 1, borderColor: theme.colors.border, borderRadius: 10, overflow: "hidden" }}>
-      <Pressable accessibilityRole="button" onPress={() => setShowAdvanced((v) => !v)}
-        style={{ ...row, justifyContent: "space-between", paddingHorizontal: 12, paddingVertical: 10, backgroundColor: theme.colors.surface1 }}>
-        <ModalText theme={theme} size="caption" strong>{t("memAdvanced")}</ModalText>
-        <Icon name={showAdvanced ? "ChevronUp" : "ChevronDown"} size={14} color={theme.colors.foregroundMuted} />
-      </Pressable>
-      {showAdvanced && <View style={{ padding: 12, gap: 14, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
+    <Disclosure theme={theme} icon="SlidersHorizontal" title={t("memAdvanced")}>
         <Field {...{ theme }} label={t("memL1")} placeholder={t("memL1Placeholder")} value={l1} onChangeText={setL1} multiline maxLength={1200} />
         <Field {...{ theme }} label={t("memTags")} placeholder={t("memTagsPlaceholder")} value={tagsText} onChangeText={setTagsText} maxLength={200} />
         <View style={{ gap: 8 }}>
@@ -520,24 +498,17 @@ function MemoryEditor({ theme, id, data, locale, item, onClose }: Props & { loca
           <SettingsSwitch label={t("memPinned")} value={pinned} disabled={pending} onValueChange={setPinned} />
         </SettingsCard>
         <Field {...{ theme }} label={t("memExpiresAt")} placeholder={t("memExpiresPlaceholder")} value={expiresAt} onChangeText={setExpiresAt} code maxLength={64} />
-      </View>}
-    </View>
+    </Disclosure>
 
-    {item && item.history.length > 0 && <View style={{ borderWidth: 1, borderColor: theme.colors.border, borderRadius: 10, overflow: "hidden" }}>
-      <Pressable accessibilityRole="button" onPress={() => setShowHistory((v) => !v)}
-        style={{ ...row, justifyContent: "space-between", paddingHorizontal: 12, paddingVertical: 10, backgroundColor: theme.colors.surface1 }}>
-        <ModalText theme={theme} size="caption" strong>{t("memHistory", { count: item.history.length })}</ModalText>
-        <Icon name={showHistory ? "ChevronUp" : "ChevronDown"} size={14} color={theme.colors.foregroundMuted} />
-      </Pressable>
-      {showHistory && <View style={{ padding: 12, gap: 8, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
+    {item && item.history.length > 0 && <Disclosure theme={theme} icon="History" title={t("memHistoryTitle")}
+      summary={t("memHistoryCount", { count: item.history.length })}>
         {[...item.history].reverse().map((entry) => (
           <View key={entry.revision + entry.at} style={{ gap: 2 }}>
             <ModalText theme={theme} size="caption">{`v${entry.revision} · ${entry.action} (${entry.by})${entry.reason ? ` — ${entry.reason}` : ""}`}</ModalText>
             <Muted theme={theme}>{displayDate(entry.at, locale)}</Muted>
           </View>
         ))}
-      </View>}
-    </View>}
+    </Disclosure>}
 
     <EditorActions {...{ theme, data, onClose }} save={() => void save()}
       remove={item ? () => setDeleting(true) : undefined}>

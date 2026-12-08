@@ -83,6 +83,7 @@ const modules = new Map();
 function loadModule(path) {
   const file = [path, path + ".ts", path + ".tsx"].find((candidate) => ts.sys.fileExists(candidate));
   if (!file) throw new Error("Missing plugin source: " + path);
+  if (file.endsWith(".json")) return JSON.parse(readFileSync(file, "utf8"));
   if (modules.has(file)) return modules.get(file).exports;
   const module = { exports: {} };
   modules.set(file, module);
@@ -103,12 +104,13 @@ test("registers the assistant list in the default sidebar", () => {
     subscribe: () => Object.assign(() => {}, { ready: Promise.resolve() }),
   }, {
     get: (target, name) => target[name] ?? ((contribution) => {
+      if (name === "addTimelineRenderer") assert.match(contribution.kind, /^[a-z][a-z0-9-]*$/);
       registered.push([name, contribution.id ?? contribution.kind]);
     }),
   });
   contribute(client);
   assert.deepEqual(registered, [["addSidebarHeaderItem", "assistants"], ["addSettingsScreen", "approvals"],
-    ["addScreen", "open-chat"], ["addTimelineRenderer", "bot-schedule-result"], ["addTimelineRenderer", "bot-change-review"], ["addAttachmentSource", "bot-delegation"], ["addComposerItem", "bot-delegation"], ["addTimelineRenderer", "bot-delegation-started"], ["addTimelineTransformer", "bot-delegation-receipt"]]);
+    ["addScreen", "open-chat"], ["addTimelineRenderer", "bot-schedule-result"], ["addTimelineRenderer", "bot-mail-card"], ["addTimelineRenderer", "bot-change-review"], ["addAttachmentSource", "bot-delegation"], ["addComposerItem", "bot-delegation"], ["addTimelineRenderer", "bot-delegation-started"], ["addTimelineTransformer", "bot-delegation-receipt"]]);
 });
 
 function renderSidebar(options = {}, client = cache) {
@@ -462,4 +464,78 @@ test("combines host snapshots consistently when the contribution switches hosts"
   calls.set("host", async () => { throw new Error("connection closed"); });
   const partial = await fetchAssistantList(calls, configuredHosts, officeResult);
   assert.deepEqual(partial.bots.map(({ name, offline }) => [name, offline]), [["Ally", true]]);
+});
+
+test("mailbox list shows connection faults and resumes the sync summary once ready", () => {
+  const { MailManagement } = loadModule(resolve(import.meta.dirname, "../client/mail-settings"));
+  const client = new QueryClient();
+  const box = { id: "work", alias: "Work", address: "work@example.invalid",
+    provider: "custom", status: "reconnecting", send: false, folders: [], activity: "idle", syncedAt: 1770000000000 };
+  function render(status, alias = box.alias) {
+    client.setQueryData(["assistants", "", "mail-settings", "host"], { connections: [{ ...box, status, alias }] });
+    return renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(MailManagement, {
+      theme, id: "", hostId: "host", data: { t: translator, call: async () => ({}), label: () => "error" },
+    })));
+  }
+  for (const status of ["reconnecting", "reauthorize"]) {
+    const markup = render(status);
+    assert.match(markup, status === "reconnecting" ? /mailReconnecting/ : /mailReauthorize/);
+    assert.doesNotMatch(markup, /mailListening|mailPolling/);
+  }
+  const listening = render("ready");
+  assert.match(listening, /mailListening/);
+  assert.doesNotMatch(listening, /mailConnected|mailCustom/);
+  assert.equal((render("ready", "").match(/>work@example.invalid</g) ?? []).length, 1);
+});
+
+test("mail review renders an editable suggestion and hides confirmation on an invalidated draft", () => {
+  const { MailCard } = loadModule(resolve(import.meta.dirname, "../client/mail-card"));
+  const client = new QueryClient();
+  function render(status) {
+    client.setQueryData(["mail-card", "primary", "host", "agent", "draft"], {
+      delivery: { status, subject: "Fixture report", bodyText: "Synthetic content", revision: "version",
+        recipients: ["team@example.invalid"], suggestedSenderId: "billing",
+        errorCode: status === "invalidated" ? "MAIL_DEFAULT_CHANGED" : undefined },
+      senders: [{ id: "billing", alias: "Billing", address: "billing@example.invalid" }],
+    });
+    return renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(MailCard, {
+      layout: layouts, theme, host: { id: "host" }, agentId: "agent", item: { data: { id: "draft", botId: "primary", kind: "send" } },
+    })));
+  }
+  const pending = render("awaiting_confirmation");
+  assert.match(pending, /Billing · billing@example.invalid/);
+  assert.match(pending, /aria-label="mailUseSender"/);
+  assert.doesNotMatch(pending, /aria-label="mailConfirmSend"/);
+  const stale = render("invalidated");
+  assert.match(stale, /mailDefaultChanged/);
+  assert.doesNotMatch(stale, /mailUseSender|mailConfirmSend|mailSendDenied/);
+});
+
+test("default mailbox field offers recovery for disabled sending and retries list errors", async () => {
+  const { AssistantSettings } = loadModule(resolve(import.meta.dirname, "../client/settings"));
+  const { setMailSettingsNavigation } = loadModule(resolve(import.meta.dirname, "../client/mail-settings"));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const mail = ["assistants", fixture.id, "mail", "host"];
+  client.setQueryData(["assistants", fixture.id, "details", "host"], { bot: { ...fixture, defaultMailboxId: "work" } });
+  client.setQueryData(mail, { connections: [], defaultMailboxIssue: { id: "work", reason: "send_disabled" } });
+  const render = () => renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(AssistantSettings, {
+    theme, id: fixture.id, hostId: "host", currentHostId: "host", currentHostLabel: "Host", hosts: hostSummaries,
+    live: false, onClose() {},
+  })));
+  let opened = false;
+  const unregister = setMailSettingsNavigation("host", () => { opened = true; });
+  try {
+    const denied = render();
+    assert.match(denied, /mailDefaultSendDisabled/);
+    assert.match(denied, /aria-label="mailOpenSettings"/);
+    pressHandlers.get("mailOpenSettings")();
+    assert.equal(opened, true);
+    await assert.rejects(client.fetchQuery({ queryKey: mail, queryFn: async () => { throw new Error("MAIL_CONNECTION_FAILED"); } }));
+    const failure = render();
+    assert.match(failure, /mailDefaultListFailed mailConnectionFailed/);
+    assert.match(failure, /aria-label="retry"/);
+    assert.doesNotMatch(failure, /mailDefaultSendDisabled/);
+  } finally {
+    unregister();
+  }
 });

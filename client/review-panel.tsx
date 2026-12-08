@@ -11,7 +11,7 @@ import { isUnattendedMode } from "../shared/task-permissions";
 import { assistantErrorKey } from "./data";
 import { ReviewDiffCard, ReviewTextDiff } from "./review-text-diff";
 import { messages } from "./strings";
-import { ActionBar, Button, ErrorDescription, Message, ModalLoading, ModalText, Portrait, ReviewControlReveal, Status, row, wrapRow, useUiMetrics, type Theme } from "./ui";
+import { ActionBar, Disclosure, Button, ErrorDescription, Message, ModalLoading, ModalText, Portrait, ReviewControlReveal, Status, row, wrapRow, useUiMetrics, type Theme } from "./ui";
 import { describeInvalidControl, reviewFocus } from "./web";
 
 type TextFor = ReturnType<typeof useTranslation<typeof messages.resources.en>>["t"];
@@ -327,40 +327,10 @@ function TaskChangeContent({ draft, theme, t }: { draft: TaskChangeReview; theme
 }
 
 function CreationSkill({ skill, theme, t }: { skill: NewBotSkill; theme: Theme; t: TextFor }) {
-  const [expanded, setExpanded] = useState(false);
-  return <Field theme={theme} label={skill.id}>
+  return <Disclosure theme={theme} icon="FileText" title={skill.id}>
     {!!skill.description && <ModalText theme={theme}>{skill.description}</ModalText>}
-    <View style={{ alignSelf: "flex-start" }}>
-      <Button theme={theme} quiet label={t(expanded ? "reviewHideSkill" : "reviewShowSkill")} onPress={() => setExpanded(!expanded)} />
-    </View>
-    {expanded && <ModalText theme={theme}>{skill.body}</ModalText>}
-  </Field>;
-}
-
-function CreationGroup({ theme, label, summary, expanded, onToggle, children, buttonRef }: {
-  theme: Theme; label: string; summary: string; expanded: boolean; onToggle(): void; children: ReactNode;
-  buttonRef?: Ref<View>;
-}) {
-  const bodyId = useId();
-  const { target } = useUiMetrics();
-  return <View style={{ paddingHorizontal: 12, borderRadius: 8, backgroundColor: theme.colors.surface2 }}>
-    <Pressable ref={buttonRef} accessibilityRole="button" accessibilityLabel={`${label} · ${summary}`}
-      accessibilityState={{ expanded }} aria-expanded={expanded} aria-controls={bodyId} onPress={onToggle}
-      style={{ ...row, minHeight: Math.max(44, target), paddingVertical: 4 }}>
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <ModalText theme={theme} strong>{label}</ModalText>
-      </View>
-      <View style={{ flexShrink: 1, minWidth: 0 }}>
-        <ModalText theme={theme} muted size="caption">{summary}</ModalText>
-      </View>
-      <View aria-hidden>
-        <Icon name={expanded ? "ChevronUp" : "ChevronDown"} size={15} color={theme.colors.foregroundMuted} />
-      </View>
-    </Pressable>
-    <View nativeID={bodyId} style={{ display: expanded ? "flex" : "none", paddingBottom: 12, gap: 12 }}>
-      {children}
-    </View>
-  </View>;
+    <ModalText theme={theme}>{skill.body}</ModalText>
+  </Disclosure>;
 }
 
 function CreationTask({ task, theme, t, created, selected, busy, onSelect, onRetry, retrying, issue, issueTarget, issueSwitch }: {
@@ -368,7 +338,6 @@ function CreationTask({ task, theme, t, created, selected, busy, onSelect, onRet
   onSelect(value: boolean): void; onRetry?(): void; retrying?: boolean;
   issue?: string; issueTarget?: Ref<View>; issueSwitch?: (control: Switch | null) => void;
 }) {
-  const [expanded, setExpanded] = useState(false);
   const errorId = useId();
   const name = task.name ?? t("reviewUnnamedSchedule");
   const enableLabel = t("reviewEnableNewTask", { name });
@@ -408,11 +377,7 @@ function CreationTask({ task, theme, t, created, selected, busy, onSelect, onRet
     </View>}
     <ModalText theme={theme} muted size="caption">{t("reviewPermissionMode")} · {task.agent?.modeId ??
       t(task.agent && !task.error ? "agentDefault" : "reviewTaskMissing")}</ModalText>
-    <View style={{ alignSelf: "flex-start" }}>
-      <Button theme={theme} quiet icon={expanded ? "ChevronUp" : "ChevronDown"}
-        label={t(expanded ? "reviewHideTaskDetails" : "reviewShowTaskDetails")} onPress={() => setExpanded(!expanded)} />
-    </View>
-    {expanded && <>
+    <Disclosure theme={theme} icon="ListChecks" title={t("reviewDetails")}>
       <Field theme={theme} label={t("taskPrompt")}>
         <ModalText theme={theme}>{task.prompt ?? t("reviewTaskMissing")}</ModalText>
       </Field>
@@ -421,7 +386,7 @@ function CreationTask({ task, theme, t, created, selected, busy, onSelect, onRet
           <ModalText theme={theme}>{value ?? t("reviewTaskMissing")}</ModalText>
         </Field>)}
       </View>
-    </>}
+    </Disclosure>
   </View>;
 }
 
@@ -491,7 +456,7 @@ export function ReviewPanel({ draft, theme, t, error, changed, loading, disabled
   const failures = tasks?.flatMap(({ state }, index) => state === "failed" ? [index] : []) ?? [];
   const retryIndex = failures.length === 1 ? failures[0] : undefined;
   const retryTask = retryIndex === undefined ? undefined : tasks?.[retryIndex];
-  const showBody = expanded || !!creation || draft?.kind === "task.change" || draft?.kind === "hub.binding" || draft?.kind === "event-task.change";
+  const showBody = !!draft;
   const task = draft?.kind === "task.change" ? draft.after ?? draft.before : undefined;
   const timing = task && [task.everyMs === undefined ? task.cron :
     t("reviewInterval", { seconds: task.everyMs / 1000 }), task.timezone].filter(Boolean).join(" · ");
@@ -505,11 +470,10 @@ export function ReviewPanel({ draft, theme, t, error, changed, loading, disabled
     flexGrow: 0, flexShrink: 1, minHeight: 0,
     ...(Platform.OS === "web" && { overscrollBehaviorY: "contain" as const }),
   };
-  const details = draft && !creation && draft.kind !== "event-task.change" && <Button theme={theme} quiet icon={expanded ? "ChevronUp" : "ChevronDown"}
-    label={t(expanded ? "reviewHideDetails" : "reviewShowDetails")} onPress={() => {
-      if (!expanded) onExpand();
-      setExpanded(!expanded);
-    }} />;
+  const toggleDetails = () => {
+    if (!expanded) onExpand();
+    setExpanded(!expanded);
+  };
   const discard = draft && <Button theme={theme} label={t(created ? "reviewFinishTaskReview" : "reviewDiscard")} outline
     disabled={disabled} busy={pending === "discard"} onPress={() => onResolve("discard")} />;
   const confirm = labels && !created && <Button theme={theme} label={t(labels.confirm)} primary danger={labels.confirm === "remove"}
@@ -532,43 +496,52 @@ export function ReviewPanel({ draft, theme, t, error, changed, loading, disabled
     {loading && <View style={{ paddingHorizontal: 12 }}><ModalLoading theme={theme} label={t("loading")} /></View>}
     {draft && showBody && <ScrollView ref={body} testID="paseo-bots-review-body" nestedScrollEnabled keyboardShouldPersistTaps="handled"
       style={bodyStyle}
-      contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: creation ? 16 : 8, gap: creation ? 8 : 16 }}>
+      contentContainerStyle={{ padding: 16, gap: creation ? 8 : 16 }}>
       {creation && <View ref={creationContent} collapsable={false} style={{ gap: 8 }}>
-        {!created && <CreationGroup theme={theme} label={t("reviewBotSettings")}
+        {!created && <Disclosure theme={theme} icon="Settings2" title={t("reviewBotSettings")}
           summary={t(memoryEnabled ? "reviewMemoryEnabled" : "reviewMemoryDisabled")}
           expanded={profileExpanded} onToggle={() => { if (!profileExpanded) onExpand(); onProfileToggle(); }}>
           <SettingsSwitch label={t("memoryEnabled")} value={memoryEnabled}
             disabled={disabled} onValueChange={onMemoryEnabledChange} />
           <ReviewControlReveal.Provider value={revealControl}>{profileFields}</ReviewControlReveal.Provider>
-        </CreationGroup>}
-        {!created && !!skills?.length && <CreationGroup theme={theme} label={t("reviewPrivateSkills")}
+        </Disclosure>}
+        {!created && !!skills?.length && <Disclosure theme={theme} icon="BookOpen" title={t("reviewPrivateSkills")}
           summary={t("reviewSkillCount", { count: skills.length })} expanded={skillsExpanded}
           onToggle={() => { if (!skillsExpanded) onExpand(); setSkillsExpanded(!skillsExpanded); }}>
           {skills.map((skill) => <CreationSkill key={skill.id} {...{ skill, theme, t }} />)}
-        </CreationGroup>}
+        </Disclosure>}
         {!!tasks?.length && (created
           ? <Field theme={theme} label={t("scheduledTasks")}>{taskDetails}</Field>
-          : <CreationGroup theme={theme} label={t("scheduledTasks")} expanded={tasksExpanded}
+          : <Disclosure theme={theme} icon="CalendarClock" title={t("scheduledTasks")} expanded={tasksExpanded}
             buttonRef={taskButton}
             summary={t("reviewSelectedTaskCount", { selected: selectedTasks.length, total: tasks.length })}
             onToggle={() => setTasksExpanded(!tasksExpanded)}>
             {taskDetails}
-          </CreationGroup>)}
+          </Disclosure>)}
       </View>}
-      {draft.kind === "hub.binding" && <HubReviewDetails {...{ draft, theme, t }} showPrompt={expanded} />}
-      {draft.kind === "skill.create" && <SkillContent {...{ draft, theme, t }} />}
-      {draft.kind === "skill.manage" && <SkillManagement {...{ draft, theme, t }} />}
+      {draft.kind === "hub.binding" && <HubReviewDetails {...{ draft, theme, t }} showPrompt={false} />}
+      {(draft.kind === "skill.create" || draft.kind === "skill.manage" || draft.kind === "hub.binding" && draft.trigger.prompt) &&
+        <Disclosure theme={theme} icon={draft.kind === "hub.binding" ? "Zap" : "FileText"} title={t("reviewDetails")}
+          expanded={expanded} onToggle={toggleDetails}>
+          {draft.kind === "skill.create" && <SkillContent {...{ draft, theme, t }} />}
+          {draft.kind === "skill.manage" && <SkillManagement {...{ draft, theme, t }} />}
+          {draft.kind === "hub.binding" && draft.trigger.prompt && <Field theme={theme} label={t("taskPrompt")}>
+            <Markdown>{draft.trigger.prompt}</Markdown>
+          </Field>}
+        </Disclosure>}
       {draft.kind === "event-task.change" && <EventTaskReviewContent {...{ draft, theme, t }} />}
       {draft.kind === "task.change" && <>
         <View style={{ ...row, flexWrap: "wrap", gap: 12, alignItems: "flex-start" }}>
           {!expanded && timing && <Field theme={theme} label={t("reviewCadence")}><ModalText theme={theme}>{timing}</ModalText></Field>}
           <Field theme={theme} label={t("reviewPermissionMode")}><ModalText theme={theme}>{permission}</ModalText></Field>
         </View>
-        {expanded && <TaskChangeContent {...{ draft, theme, t }} />}
+        <Disclosure theme={theme} icon="ListChecks" title={t("reviewDetails")} expanded={expanded} onToggle={toggleDetails}>
+          <TaskChangeContent {...{ draft, theme, t }} />
+        </Disclosure>
       </>}
     </ScrollView>}
     {(draft || error || changed || onRetry) && <View testID="paseo-bots-review-footer" style={{
-      flexShrink: 0, paddingHorizontal: 12, paddingBottom: 10, borderTopWidth: showBody && !creation && draft?.kind !== "event-task.change" ? 1 : 0, borderColor: theme.colors.border,
+      flexShrink: 0, paddingHorizontal: 16, paddingBottom: 16,
     }}>
       {changed && <ModalText theme={theme} muted>{t("reviewRecheck")}</ModalText>}
       {creation && (error || fallbackTaskError)
@@ -579,7 +552,6 @@ export function ReviewPanel({ draft, theme, t, error, changed, loading, disabled
         // The host’s jump-to-bottom button floats in the center of the chat.
         <View style={{ flexDirection: "row", gap: 56, paddingTop: 8, alignItems: "flex-end" }}>
           <View style={{ flex: 1, minWidth: 0, alignItems: "flex-start", gap: 6 }}>
-            {details}
             {discard}
           </View>
           <View style={{ flex: 1, minWidth: 0, alignItems: "flex-end", gap: 6 }}>
@@ -588,7 +560,7 @@ export function ReviewPanel({ draft, theme, t, error, changed, loading, disabled
             {reload}
           </View>
         </View>
-      ) : <ActionBar leading={details}>{discard}{confirm}{retry}{reload}</ActionBar>}
+      ) : <ActionBar>{discard}{confirm}{retry}{reload}</ActionBar>}
     </View>}
   </>;
 }

@@ -4,7 +4,7 @@ import { Platform, Pressable, ScrollView, Switch, View } from "react-native";
 import type { BotAgentConfig } from "../shared/bots";
 import { agentChoices, modelThinking, providerLabel, useAgentOptions, useAgentProviders } from "./agent-options";
 import type { AssistantData } from "./data";
-import { Button, ErrorDescription, ModalLoading, ModalText, ReviewControlReveal, row, useUiMetrics, type Theme } from "./ui";
+import { Button, Disclosure, ErrorDescription, ModalLoading, ModalText, ReviewControlReveal, row, useFieldStyle, useUiMetrics, type Theme } from "./ui";
 import type { agentConfigErrorField } from "./review-content";
 import { SelectPopup } from "./select-popup";
 
@@ -19,9 +19,9 @@ export function agentConfigSummary(config: BotAgentConfig | null | undefined, ho
   return config ? [providerLabel(config.provider), config.model, config.thinkingOptionId, config.modeId].filter(Boolean).join(" · ") : hostDefault;
 }
 
-export function BotAgentSettings({ theme, data, id, hostId, config, onChange, pending = data.pending, focusRequest, issue }: {
+export function BotAgentSettings({ theme, data, id, hostId, config, onChange, pending = data.pending, focusRequest, issue, title }: {
   theme: Theme; data: AssistantData; id?: string; hostId?: string; config?: BotAgentConfig | null;
-  onChange(value: BotAgentConfig | null): void; pending?: boolean; focusRequest?: number;
+  onChange(value: BotAgentConfig | null): void; pending?: boolean; focusRequest?: number; title?: string;
   issue?: { field: NonNullable<ReturnType<typeof agentConfigErrorField>>; text: string };
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -87,22 +87,9 @@ export function BotAgentSettings({ theme, data, id, hostId, config, onChange, pe
     revealControl?.(control, !!canFocus);
     if (canFocus) focusedRequest.current = focusRequest;
   }, [expanded, focusRequest, canFocus, issue?.field, issue?.text, revealControl]);
-  return <View style={{ gap: 8 }}>
-    <Pressable accessibilityRole="button" accessibilityLabel={focusRequest === undefined ? undefined : t("botAdvanced")}
-      accessibilityState={{ expanded }} aria-expanded={focusRequest === undefined ? undefined : expanded}
-      onPress={() => { setExpanded(!expanded); setOpen(undefined); }}
-      style={({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) => ({
-        ...row, minHeight: target, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8, borderWidth: 1,
-        borderColor: theme.colors.border, backgroundColor: pressed || hovered ? theme.colors.surface1 : theme.colors.surface0,
-      })}>
-      <Icon name="SlidersHorizontal" size={15} color={theme.colors.foregroundMuted} />
-      <ModalText theme={theme} strong>{t("botAdvanced")}</ModalText>
-      <View style={{ flex: 1, minWidth: 0, alignItems: "flex-end" }}>
-        <ModalText theme={theme} muted size="caption" numberOfLines={1}>{agentConfigSummary(config, t("hostDefault"))}</ModalText>
-      </View>
-      <Icon name={expanded ? "ChevronUp" : "ChevronDown"} size={15} color={theme.colors.foregroundMuted} />
-    </Pressable>
-    {expanded && <>
+  return <Disclosure theme={theme} icon="SlidersHorizontal" title={title ?? t("botAdvanced")}
+    summary={agentConfigSummary(config, t("hostDefault"))} expanded={expanded}
+    onToggle={() => { setExpanded(!expanded); setOpen(undefined); }}>
       <View style={{ gap: 10 }}>
         {Array.from({ length: Math.ceil(fields.length / 2) }, (_, index) => <View key={index}
           style={{ flexDirection: "row", alignItems: "flex-start", gap: 10 }}>
@@ -131,16 +118,17 @@ export function BotAgentSettings({ theme, data, id, hostId, config, onChange, pe
       {hint && <ModalText theme={theme} muted size="caption">{hint}</ModalText>}
       <ModalText theme={theme} muted size="caption">{t("botScheduleDefaults")}</ModalText>
       {issue && <ErrorDescription id={errorId} text={issue.text} />}
-    </>}
-  </View>;
+  </Disclosure>;
 }
 
-export function AgentSelect<Value extends string>({ theme, field, expanded, onToggle, onClose, controlRef, descriptionId, error, fillHeight }: {
+export function AgentSelect<Value extends string>({ theme, field, expanded, onToggle, onClose, controlRef, descriptionId, error, fillHeight, wrapValue, displayValue, placeholder }: {
   theme: Theme; field: SelectField<Value>; expanded: boolean; onToggle(): void; onClose(): void;
-  controlRef?: Ref<View>; descriptionId?: string; error?: string; fillHeight?: boolean;
+  controlRef?: Ref<View>; descriptionId?: string; error?: string; fillHeight?: boolean; wrapValue?: boolean; displayValue?: string; placeholder?: string;
 }) {
   const { target } = useUiMetrics();
   const anchor = useRef<View>(null);
+  const [focused, setFocused] = useState(false);
+  const { frame } = useFieldStyle(theme, focused || expanded, !!error);
   const setAnchor = useCallback((node: View | null) => {
     anchor.current = node;
     if (typeof controlRef === "function") return controlRef(node);
@@ -152,9 +140,11 @@ export function AgentSelect<Value extends string>({ theme, field, expanded, onTo
   useLayoutEffect(() => {
     if (expanded && field.disabled) onClose();
   }, [expanded, field.disabled, onClose]);
-  const label = field.choices.find(({ value }) => value === field.value)?.label ?? (field.value || "—");
-  const line = (text: string): ReactNode => <View style={{ flex: 1, minWidth: 0 }}>
-    <ModalText theme={theme} numberOfLines={1}>{text}</ModalText>
+  const selectedLabel = displayValue ?? field.choices.find(({ value }) => value === field.value)?.label;
+  const showingPlaceholder = selectedLabel === undefined && !field.value && !!placeholder;
+  const label = selectedLabel ?? (field.value || placeholder || "—");
+  const line = (text: string, wrap = false, muted = false): ReactNode => <View style={{ flex: 1, minWidth: 0 }}>
+    <ModalText theme={theme} numberOfLines={wrap ? undefined : 1} wrap={wrap} muted={muted}>{text}</ModalText>
   </View>;
   const options = field.choices.map((item) => <Pressable key={item.value} role={web ? "option" : "button"} tabIndex={web ? -1 : undefined}
     accessibilityLabel={item.label} aria-selected={web ? field.value === item.value : undefined}
@@ -169,7 +159,7 @@ export function AgentSelect<Value extends string>({ theme, field, expanded, onTo
       backgroundColor: hovered || pressed || focused ? theme.colors.surface1 : "transparent",
       outlineOffset: web ? -2 : undefined,
     })}>
-    {line(item.label)}
+    {line(item.label, wrapValue)}
     {field.value === item.value && <Icon name="Check" size={13} color={theme.colors.accent} />}
   </Pressable>);
   return <>
@@ -177,10 +167,9 @@ export function AgentSelect<Value extends string>({ theme, field, expanded, onTo
       aria-describedby={descriptionId} aria-invalid={!!error || undefined} accessibilityHint={Platform.OS !== "web" ? error : undefined}
       aria-haspopup={web ? "listbox" : undefined} aria-controls={web && visible ? popupId : undefined}
       accessibilityState={{ expanded: visible, disabled: field.disabled }} disabled={field.disabled} onPress={onToggle}
-      style={{ ...row, flexGrow: fillHeight ? 1 : undefined, minHeight: target, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, borderWidth: 1,
-        borderColor: error ? theme.colors.statusDanger : theme.colors.border,
-        backgroundColor: theme.colors.surface0, opacity: field.disabled ? 0.55 : 1 }}>
-      {line(label)}
+      onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+      style={{ ...row, ...frame, flexGrow: fillHeight ? 1 : undefined, opacity: field.disabled ? 0.55 : 1 }}>
+      {line(label, wrapValue, showingPlaceholder)}
       <Icon name="ChevronsUpDown" size={13} color={theme.colors.foregroundMuted} />
     </Pressable>
     {visible && <SelectPopup anchor={anchor} id={popupId} label={field.label} theme={theme} onClose={onClose}
