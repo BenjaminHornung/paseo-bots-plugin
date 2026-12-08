@@ -200,6 +200,7 @@ export const mailboxManagementReview = z.object({
   microsoftConfigured: z.boolean(),
 });
 
+export const HOST_MAIL_SCOPE = "host-mailbox";
 export const MAIL_CARD_KIND = "bot-mail-card";
 export const mailCard = z.discriminatedUnion("kind", [
   z.object({ id: z.uuid(), kind: z.literal("connect"), address: address.optional() }),

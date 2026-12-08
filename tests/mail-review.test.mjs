@@ -10,6 +10,7 @@ import { createMailConnections } from "../server/mail-connections.ts";
 import { createEventTasks, EVENT_RUN_KEY } from "../server/event-tasks.ts";
 import { createStore } from "../server/store.ts";
 import { mailConnectionTimeline } from "../client/mail-timeline.ts";
+import { HOST_MAIL_SCOPE } from "../shared/mail.ts";
 
 test("chat, schedule and event sends require review unless the host configured the matching exemption", async (t) => {
   const home = await realpath(await mkdtemp(join(tmpdir(), "paseo-mail-review-")));
@@ -19,7 +20,7 @@ test("chat, schedule and event sends require review unless the host configured t
   const chatId = randomUUID(), chatSpace = randomUUID();
   const scheduleId = randomUUID(), runId = randomUUID(), scheduleSpace = randomUUID(), scheduleAgent = randomUUID();
   const sender = randomUUID(), other = randomUUID();
-  const sent = [], cards = [];
+  const sent = [], cards = [], moved = [];
   let runningAgent = null;
   const scheduler = {
     getLastServerInfoMessage: () => ({ serverId: "fixture" }),
@@ -50,17 +51,25 @@ test("chat, schedule and event sends require review unless the host configured t
     id, address, alias: id === sender ? "Work" : "Billing", provider: "outlook", status: "ready",
     generation: "initial", sendGeneration: "initial", folders: [folder],
     grants: [{ botId, folder: folder.id, capabilities }],
-    secret: { tenant: "consumers", identity: id, token: { access: id, send: true, expires: Date.now() + 300_000 } },
+    secret: { tenant: "consumers", identity: id, token: { access: id, write: true, send: true, expires: Date.now() + 300_000 } },
   });
   const connections = [connection(sender, "work@example.invalid", ["send"]), connection(other, "billing@example.invalid", ["event"])];
   await mkdir(join(root, "mail"), { recursive: true });
   await writeFile(join(root, "mail", "connections.json"), JSON.stringify(connections));
+  const message = { id: "message", subject: "Demo inbox message", isRead: false, parentFolderId: "inbox",
+    body: { content: "Demo message body", contentType: "text" } };
   t.mock.method(globalThis, "fetch", async (url, init) => {
     assert.equal(url.origin, "https://graph.microsoft.com");
     if (url.pathname === "/v1.0/me/sendMail") {
       assert.equal(init.method, "POST");
       sent.push({ token: init.headers.Authorization, message: JSON.parse(init.body).message });
       return new Response(null, { status: 202 });
+    }
+    if (url.pathname === "/v1.0/me/mailFolders/inbox/messages") return Response.json({ value: [message] });
+    if (url.pathname.endsWith("/messages/message")) return Response.json(message);
+    if (url.pathname.endsWith("/messages/message/move")) {
+      moved.push(JSON.parse(init.body).destinationId);
+      return Response.json({ ...message, parentFolderId: "deleteditems" });
     }
     return Response.json({ value: [], "@odata.deltaLink": url.href });
   });
@@ -97,7 +106,7 @@ test("chat, schedule and event sends require review unless the host configured t
       refetch: async () => ({ entries: [], hasOlder: false }),
     },
   }) } };
-  const call = (input) => handlers.get("assistants")({ ...input, id: botId }, { paseo });
+  const call = (input) => handlers.get("assistants")({ id: botId, ...input }, { paseo });
   const review = (operationId, change) => call({ op: "mail-draft", agentId: chatId, kind: "send", draftId: operationId, change });
   const preview = async (operationId) => (await review(operationId, { action: "list" })).mailDraft;
   const agentRequest = (agentId, cwd, workspaceId, extra = {}) => ({
@@ -114,6 +123,17 @@ test("chat, schedule and event sends require review unless the host configured t
     draft: { subject: "Fixture report", bodyText: "Synthetic content" } };
   const workspaceChat = agentRequest(randomUUID(), home, randomUUID(), { background: false });
   await hooks.get("agent.open.before")({ request: workspaceChat }, { paseo });
+  const mailboxTools = ["mail_mark_read", "mail_read", "mail_read_current", "mail_search", "mail_send", "mail_trash", "mailbox_manage"];
+  for (const session of [workspaceChat, agentRequest(randomUUID(), store.workspace(botId), chatSpace),
+    agentRequest(randomUUID(), home, randomUUID(), { background: true, labels: { "paseo.parent-agent-id": workspaceChat.agentId } })]) {
+    if (session !== workspaceChat) await hooks.get("agent.open.before")({ request: session }, { paseo });
+    assert.deepEqual(session.tools.map(({ name }) => name).filter((name) => name.startsWith("mail")).sort(), mailboxTools);
+    const list = await session.tools.find(({ name }) => name === "mailbox_manage").execute({ action: "list" },
+      { agent: { ...session, id: session.agentId }, paseo });
+    assert.equal(JSON.parse(list.text).connections.length, 2);
+  }
+  const workspaceMail = (name, input) => workspaceChat.tools.find((item) => item.name === name)
+    .execute(input, { agent: { ...workspaceChat, id: workspaceChat.agentId }, paseo });
   const manage = workspaceChat.tools.find(({ name }) => name === "mailbox_manage");
   assert.ok(manage);
   const manageFrom = (request, agent = workspaceChat) => manage.execute(request, { agent: { ...agent, id: agent.agentId }, paseo });
@@ -129,9 +149,33 @@ test("chat, schedule and event sends require review unless the host configured t
   assert.equal(mailConnectionTimeline.transform({ item, phase: "streaming" }), undefined);
   assert.equal(mailConnectionTimeline.transform({ item: { ...item, status: "failed" }, phase: "complete" }), undefined);
   assert.equal(cards.length, 0);
-  assert.equal((await manageFrom({ action: "remove", connectionId: sender })).text, "MAIL_PERMISSION_DENIED");
-  assert.equal((await manageFrom({ action: "connect", address }, { ...workspaceChat, background: true })).text, "MAIL_PERMISSION_DENIED");
+  const removal = await manageFrom({ action: "remove", connectionId: sender });
+  assert.equal(removal.isError, undefined, removal.text);
+  assert.equal(JSON.parse(removal.text).status, "awaiting_confirmation");
+  assert.equal((await manageFrom({ action: "connect", address }, { ...workspaceChat, background: true })).structuredContent.status, "awaiting_confirmation");
   assert.equal((await call({ op: "mail-settings", change: { action: "list" } })).mail.connections.length, 2);
+  const workspaceReview = (kind, draftId, change) => call({ op: "mail-draft", id: HOST_MAIL_SCOPE, agentId: workspaceChat.agentId,
+    kind, draftId, change });
+  const removalId = JSON.parse(removal.text).draftId;
+  assert.equal((await workspaceReview("manage", removalId, { action: "list" })).mailDraft.management.status, "pending");
+  assert.equal((await workspaceReview("manage", removalId, { action: "cancel" })).error, undefined);
+
+  const search = await workspaceMail("mail_search", { connectionId: sender });
+  const [{ reference }] = JSON.parse(search.text).messages;
+  assert.equal(JSON.parse((await workspaceMail("mail_read", { reference })).text).bodyText, "Demo message body");
+  const trash = JSON.parse((await workspaceMail("mail_trash", { reference })).text);
+  assert.equal(trash.status, "pending");
+  assert.deepEqual(moved, []);
+  assert.equal((await workspaceReview("operate", trash.draftId, { action: "confirm_operation" })).mailDraft.operation.status, "processing");
+  for (let attempt = 0; attempt < 50 && !moved.length; attempt++) await delay(20);
+  assert.deepEqual(moved, ["deleteditems"]);
+
+  const workspaceSend = (await workspaceMail("mail_send", { ...request, connectionId: sender })).structuredContent;
+  assert.equal(workspaceSend.status, "awaiting_confirmation");
+  assert.ok(cards.some(({ id, item }) => id === workspaceChat.agentId && item.id === workspaceSend.operationId));
+  const workspaceDelivery = (await workspaceReview("send", workspaceSend.operationId, { action: "list" })).mailDraft.delivery;
+  assert.equal(workspaceDelivery.suggestedSenderId, sender);
+  assert.equal((await workspaceReview("send", workspaceSend.operationId, { action: "cancel" })).mailDraft.delivery.status, "cancelled");
 
   const chat = await sendTool(agentRequest(chatId, store.workspace(botId), chatSpace, { background: false }));
   const noDefault = (await chat({ ...request, connectionId: sender })).structuredContent;
@@ -162,7 +206,7 @@ test("chat, schedule and event sends require review unless the host configured t
 
   const scheduled = await sendTool(agentRequest(scheduleAgent, bots, scheduleSpace, { reason: "create", background: true,
     labels: { "paseo.schedule-id": scheduleId, "paseo.schedule-run": runId } }));
-  assert.equal((await scheduled(request)).text, "MAIL_SEND_NOT_AUTHORIZED");
+  assert.equal((await scheduled(request)).structuredContent.status, "awaiting_confirmation");
   runningAgent = scheduleAgent;
   drafts.push((await scheduled(request)).structuredContent);
 
@@ -194,7 +238,7 @@ test("chat, schedule and event sends require review unless the host configured t
   assert.deepEqual((await preview(forward.operationId)).delivery.recipients, ["legacy@example.invalid"]);
   assert.equal((await preview(forward.operationId)).delivery.subject, "Fwd: Incoming fixture");
   assert.equal((await call({ op: "mail-draft", agentId: scheduleAgent, draftId: drafts[1].operationId, kind: "send",
-    change: { action: "confirm_send", revision: "forged" } })).error, "AGENT_NOT_FOUND");
+    change: { action: "confirm_send", revision: "forged" } })).error, "MAIL_DRAFT_NOT_FOUND");
 
   // Let the real background sender poll before giving it any confirmation.
   await delay(2200);
