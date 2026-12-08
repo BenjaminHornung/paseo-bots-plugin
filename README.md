@@ -1,7 +1,3 @@
-```text
-Read https://raw.githubusercontent.com/zwmmm/paseo-bots-plugin/main/docs/agent-guide.md and help me set up my Paseo Bot.
-```
-
 <img src="assets/icon.png" width="80" height="80" alt="Paseo Bots icon">
 
 # Paseo Bots
@@ -12,15 +8,27 @@ Read https://raw.githubusercontent.com/zwmmm/paseo-bots-plugin/main/docs/agent-g
 
 Add personal Bots to the Paseo sidebar. Use native Agent chats to save preferences, reuse private Skills, handle email, and set up automation. Delegate work from another chat to a Bot with the right role.
 
-[Quick start](#quick-start) · [Email](#email) · [Automation](#automation) · [Agent guide](docs/agent-guide.md) · [Contribute](#contribute)
+[Install and set up](#install-and-set-up) · [Quick start](#quick-start) · [Email](#email) · [Automation](#automation) · [Agent guide](docs/agent-guide.md) · [Contribute](#contribute)
+
+## Install and set up
+
+Enable plugins on your Paseo host. Install **Paseo Bots** from the [Paseo Plugin Marketplace](https://paseo.sh/plugins/zwmmm/personal-assistants) or run this command to install directly from GitHub.
+
+```sh
+paseo plugin install git:zwmmm/paseo-bots-plugin
+```
+
+After installation, open **Ally**, the default Bot, in the Paseo sidebar. Paste this prompt into Ally's chat so it can read the guide and help you set up your Bot.
+
+```text
+Read https://raw.githubusercontent.com/zwmmm/paseo-bots-plugin/main/docs/agent-guide.md and help me set up my Paseo Bot.
+```
 
 ## Quick start
 
-1. Enable plugins on your Paseo host and install **Paseo Bots** from the plugin catalog.
-2. Open **Ally** in the Bot sidebar, or create a Bot with the role you need.
-3. Paste the prompt at the top of this page into the Bot chat. If the Bot lacks setup or delegation tools, enable **Inject Paseo tools into agents** in the host's **Tools & prompts** settings.
+Try one task with Ally, such as summarizing an inbox or preparing a weekly report. Create a separate Bot from the sidebar if you want to give it a dedicated role.
 
-The [Agent guide](docs/agent-guide.md) covers setup, permissions, and 40 feature prompts.
+If Ally lacks tools for chat-based setup or delegation, enable **Inject Paseo tools into agents** in the host's **Tools & prompts** settings. The [Agent guide](docs/agent-guide.md) covers setup, permissions, and 40 feature prompts.
 
 ## Email
 
