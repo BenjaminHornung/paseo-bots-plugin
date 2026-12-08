@@ -35,8 +35,7 @@ const graphMessageUrl = (folder: string, id: string) => messagesUrl(folder) + "/
 const escapeOdata = (text: string) => "'" + text.replaceAll("'", "''") + "'";
 const summary = ({ from, subject, receivedAt }: Pick<MailSnapshot, "from" | "subject" | "receivedAt">) => ({ from, subject, receivedAt });
 
-export function createMailOperations(root: string, connections: MailConnections, pool: ReturnType<typeof createMailPool>, signal: AbortSignal,
-  activeChat: (botId: string, agentId: string) => Promise<boolean> = async () => true) {
+export function createMailOperations(root: string, connections: MailConnections, pool: ReturnType<typeof createMailPool>, signal: AbortSignal) {
   const exclusive = createKeyedSerialQueue<string>();
   const directory = join(root, "mail", "operations");
   const folderFile = (id: string) => join(directory, id + ".json");
@@ -123,7 +122,7 @@ export function createMailOperations(root: string, connections: MailConnections,
       if (options.length > 1) return { choices: options.map(({ connection, folder }) => ({
         connectionId: connection.id, mailbox: connection.alias || mask(connection.address), folder: folder.name, folderId: folder.id,
       })) } as const;
-      return fail("MAIL_PERMISSION_DENIED");
+      return fail(scoped.length ? "MAIL_FOLDER_NOT_FOUND" : "MAIL_CONNECTION_NOT_FOUND");
     }
     return options[0];
   }
@@ -321,8 +320,7 @@ export function createMailOperations(root: string, connections: MailConnections,
     return value;
   }
   async function checkOperation(value: Operation) {
-    const { botId, agentId, connectionId, folderId, action, authorization } = value;
-    if (!await activeChat(botId, agentId)) return fail("MAIL_PERMISSION_DENIED");
+    const { botId, connectionId, folderId, action, authorization } = value;
     const connection = await checked(botId, connectionId, folderId, action);
     if (value.exemptionRevision && (!value.reviewAction || value.exemptionRevision !== connection.generation ||
         !mailReviewExempt(connection, botId, value.reviewAction))) return fail("MAIL_EXEMPTION_CHANGED");

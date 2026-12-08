@@ -1,4 +1,4 @@
-import { mailChange, mailDraftChange, mailDraftResponse, mailResponse, mailStatus } from "./mail.ts";
+import { HOST_MAIL_SCOPE, mailChange, mailDraftChange, mailDraftResponse, mailResponse, mailStatus } from "./mail.ts";
 import { mcpChange, mcpEntry, mcpReview, mcpStatus } from "./private-mcp.ts";
 import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
@@ -272,7 +272,7 @@ export const assistantRpc = defineRpc({
     z.object({ op: z.literal("skills"), id: botId, change: skillAction, hostId: id.optional() }),
     z.object({ op: z.literal("mail-settings"), id: botId.optional(), hostId: id.optional(), change: mailChange }),
     z.object({ op: z.literal("mail"), id: botId, hostId: id.optional(), change: mailChange }),
-    z.object({ op: z.literal("mail-draft"), id: botId, hostId: id.optional(), agentId: id, draftId: z.uuid(),
+    z.object({ op: z.literal("mail-draft"), id: z.union([botId, z.literal(HOST_MAIL_SCOPE)]), hostId: id.optional(), agentId: id, draftId: z.uuid(),
       kind: z.enum(["event", "send", "manage", "operate"]), change: mailDraftChange }),
     z.object({ op: z.literal("tasks"), id: botId, change: z.discriminatedUnion("action", [...taskAction.options, taskPermissions, hubTriggerList, ...hubSettingsActions, ...eventTaskMutations,
       z.object({ action: z.literal("event_connection"), id: z.uuid() })]), hostId: id.optional() }),

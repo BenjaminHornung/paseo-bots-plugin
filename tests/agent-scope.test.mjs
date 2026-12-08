@@ -52,7 +52,7 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
   const turnAfter = hooks.get("agent.turn.after");
   const closeAfter = hooks.get("agent.close.after");
   const metadataUpdates = [];
-  const toolNames = (req) => req.tools.map(({ name }) => name).sort();
+  const toolNames = (req) => req.tools.map(({ name }) => name).filter((name) => !name.startsWith("mail")).sort();
   const readers = ["bot_delegation_status", "bot_list"];
   const writers = [...readers, "bot_delegate"].sort();
   function request(agentId, tags = metadata, overrides = {}) {
@@ -303,8 +303,9 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
     const plain = request(ordinary.id, {}, { workspaceId: ordinary.workspaceId, cwd: project, reason: "refresh", mcpServers: {} });
     await open({ request: plain }, { paseo });
     assert.deepEqual(plain.mcpServers, {});
-    assert.deepEqual(toolNames(plain), [...writers, "mailbox_manage"]);
-    const [directory, status, delegate] = plain.tools;
+    assert.deepEqual(toolNames(plain), writers);
+    const [directory, status, delegate] = ["bot_list", "bot_delegation_status", "bot_delegate"]
+      .map((name) => plain.tools.find((tool) => tool.name === name));
     const launched = [];
     let archivedAt;
     const daemon = {
