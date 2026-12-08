@@ -16,6 +16,7 @@ import { ScheduledResult } from "./client/schedule-result";
 import { BOT_DELEGATION_ATTACHMENT, botDelegationSearch, DELEGATION_STARTED_KIND, delegationStarted } from "./shared/delegation";
 import { CompactDelegationComposer, DelegationComposerItem, DelegationStarted } from "./client/delegation";
 import { delegationTimeline } from "./client/delegation-timeline";
+import { registerBotShortcuts } from "./client/bot-shortcuts";
 
 function OpenChat({ navigation, params }: PluginScreenProps) {
   // Paseo 0.17 exposes native Agent navigation to screens, but not to sidebar items.
@@ -29,11 +30,13 @@ function OpenChat({ navigation, params }: PluginScreenProps) {
 export default function contribute(client: PluginClientContext) {
   const { cache, disconnect } = connectAssistantHost(client);
   const reviews = installReviews(client, cache);
+  const removeShortcuts = registerBotShortcuts(client);
   function Sidebar(props: PluginSidebarItemProps) {
     const compact = props.layout.compact || props.layout.platform !== "web";
     const reviewScopes = reviews.useScopes() ?? undefined;
     return <QueryClientProvider client={cache}>
-      <UiMetrics compact={compact}>{compact && <CompactDelegationComposer />}<AssistantSidebar key={props.host.id} {...props} reviewScopes={reviewScopes} /></UiMetrics>
+      <UiMetrics compact={compact}>{compact && <CompactDelegationComposer />}<AssistantSidebar key={props.host.id} {...props}
+        reviewScopes={reviewScopes} shortcutsEnabled={Boolean(removeShortcuts)} /></UiMetrics>
     </QueryClientProvider>;
   }
 
@@ -90,5 +93,5 @@ export default function contribute(client: PluginClientContext) {
     }} />,
   });
   const removeDelegationTimeline = client.addTimelineTransformer?.(delegationTimeline);
-  return () => { disposed = true; removeSettingsNavigation?.(); removeDelegationTimeline?.(); removeDelegationStarted(); removeDelegation?.(); removeDelegationSource?.(); reviews.dispose(); removeReview(); removeMail(); removeSidebar(); removeSettings(); removeNavigation(); removeResult(); disconnect(); };
+  return () => { disposed = true; removeSettingsNavigation?.(); removeShortcuts?.(); removeDelegationTimeline?.(); removeDelegationStarted(); removeDelegation?.(); removeDelegationSource?.(); reviews.dispose(); removeReview(); removeMail(); removeSidebar(); removeSettings(); removeNavigation(); removeResult(); disconnect(); };
 }

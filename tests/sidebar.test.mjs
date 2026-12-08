@@ -19,6 +19,7 @@ let updateBot;
 const opened = { kind: "agent", id: "agent", hostId: "host", key: '["host","agent"]' };
 const pressHandlers = new Map();
 const pressStyles = new Map();
+const shortcutHandlers = new Map();
 const requests = [];
 const fixture = { id: "primary", name: "Ally", portrait: "riverStone", color: "#80B9E8", hostId: "host", hostLabel: "Host" };
 const hostSummaries = [{ serverId: "host", label: "Host", status: "online" }];
@@ -44,13 +45,20 @@ const stubs = {
     useRpc: () => async (request) => {
       requests.push(request);
       if (request.op === "update" && updateBot) return updateBot(request);
-      return request.op === "open" ? { agent: opened } : { bots: [fixture] };
+      if (request.op === "open") {
+        const hostId = request.hostId ?? opened.hostId;
+        return { agent: { ...opened, hostId, key: JSON.stringify([hostId, opened.id]) } };
+      }
+      return { bots: [fixture] };
     },
     useAgent: (ref, select) => (typeof ref === "string" ? ref : ref.id) === opened.id && agentStatus ? select({
       status: agentStatus, attentionReason: agentAttentionReason, requiresAttention: agentAttentionReason !== null,
     }) : null,
     useComposers: () => focusedComposers,
     useHosts: () => hostSummaries,
+    useActionHandler: (action, handler, { enabled }) => {
+      if (enabled) shortcutHandlers.set(action, handler);
+    },
     useSubscription: (_, __, listener) => {
       onAssistantChange = listener;
       return { status: "live" };
@@ -103,7 +111,7 @@ test("registers the assistant list in the default sidebar", () => {
     paseo: { hosts: { list: async () => ({ self: { serverId: "registration-test" }, hosts: [] }) } },
     subscribe: () => Object.assign(() => {}, { ready: Promise.resolve() }),
   }, {
-    get: (target, name) => target[name] ?? ((contribution) => {
+    get: (target, name) => name === "addAction" || name === "addKeybinding" ? undefined : target[name] ?? ((contribution) => {
       if (name === "addTimelineRenderer") assert.match(contribution.kind, /^[a-z][a-z0-9-]*$/);
       registered.push([name, contribution.id ?? contribution.kind]);
     }),
@@ -111,6 +119,33 @@ test("registers the assistant list in the default sidebar", () => {
   contribute(client);
   assert.deepEqual(registered, [["addSidebarHeaderItem", "assistants"], ["addSettingsScreen", "approvals"],
     ["addScreen", "open-chat"], ["addTimelineRenderer", "bot-schedule-result"], ["addTimelineRenderer", "bot-mail-card"], ["addTimelineRenderer", "bot-change-review"], ["addAttachmentSource", "bot-delegation"], ["addComposerItem", "bot-delegation"], ["addTimelineRenderer", "bot-delegation-started"], ["addTimelineTransformer", "bot-delegation-receipt"]]);
+});
+
+test("registers and disposes native shortcut actions and editable bindings", () => {
+  const contribute = loadModule(resolve(import.meta.dirname, "../index.client")).default;
+  const actions = new Set();
+  const bindings = new Map();
+  const dispose = contribute(new Proxy({
+    paseo: { hosts: { list: async () => ({ self: { serverId: "shortcut-test" }, hosts: [] }) } },
+    subscribe: () => Object.assign(() => {}, { ready: Promise.resolve() }),
+    addAction({ id, context, run }) {
+      assert.equal(context, "global");
+      assert.equal(run, undefined);
+      actions.add(id);
+      return () => actions.delete(id);
+    },
+    addKeybinding({ action, combo }) {
+      assert.ok(actions.has(action));
+      bindings.set(combo, action);
+      return () => bindings.delete(combo);
+    },
+  }, { get: (target, name) => target[name] ?? (() => () => {}) }));
+  assert.deepEqual([...bindings.keys()], ["Alt+K", "Alt+J", "Alt+B 1", "Alt+B 2", "Alt+B 3",
+    "Alt+B 4", "Alt+B 5", "Alt+B 6", "Alt+B 7", "Alt+B 8", "Alt+B 9"]);
+  assert.equal(new Set(bindings.values()).size, 11);
+  dispose();
+  assert.equal(bindings.size, 0);
+  assert.equal(actions.size, 0);
 });
 
 function renderSidebar(options = {}, client = cache) {
@@ -246,6 +281,64 @@ test("a Bot row requests native chat navigation by agent reference", async () =>
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(requests.slice(previousRequests), [{ op: "open", id: fixture.id, hostId: "host" }, { op: "list", knownHostIds: ["host"] }]);
   assert.deepEqual(events, [{ screenId: "open-chat", params: { agentId: "agent", serverId: "host" } }]);
+});
+
+test("Bot shortcuts use sidebar positions, the focused host, and the row's open path", async () => {
+  const key = ["assistants", "list"];
+  const remote = { ...fixture, name: "Remote Ally", hostId: "remote" };
+  const disconnected = { ...fixture, id: "disconnected", name: "Disconnected", hostId: "disconnected" };
+  const cached = { ...fixture, id: "cached", name: "Cached", offline: true };
+  const calls = [];
+  hostSummaries.push({ serverId: "remote", label: "Remote", status: "online" },
+    { serverId: "disconnected", label: "Disconnected", status: "offline" });
+  async function press(action) {
+    shortcutHandlers.clear();
+    renderSidebar({ shortcutsEnabled: true, openScreen: (input) => calls.push(input) });
+    const before = requests.length;
+    const handler = shortcutHandlers.get(action);
+    assert.ok(handler, action);
+    handler({ action });
+    await new Promise((resolve) => setImmediate(resolve));
+    return requests.slice(before).filter(({ op }) => op === "open").map(({ hostId, id }) => [hostId, id]);
+  }
+  try {
+    cache.setQueryData(key, { bots: [fixture, disconnected, cached, remote].map((bot) => ({ ...bot, agentId: opened.id })) });
+    assert.deepEqual(await press("bot.previous"), [["remote", "primary"]]);
+    assert.deepEqual(await press("bot.next"), [["host", "primary"]]);
+    focusedComposers = [{ agent: { metadata: {
+      "personal-assistants.bot-id": fixture.id, "personal-assistants.bot-host-id": "host",
+    } } }];
+    assert.deepEqual(await press("bot.next"), [["remote", "primary"]]);
+    focusedComposers[0].agent.metadata["personal-assistants.bot-host-id"] = "remote";
+    assert.deepEqual(await press("bot.next"), [["host", "primary"]]);
+    assert.deepEqual(await press("bot.previous"), [["host", "primary"]]);
+    assert.deepEqual(await press("bot.position.2"), []);
+    assert.deepEqual(await press("bot.position.3"), []);
+    assert.deepEqual(await press("bot.position.9"), []);
+    assert.deepEqual(await press("bot.position.4"), [["remote", "primary"]]);
+    assert.equal(calls.length, 6);
+    assert.deepEqual(calls.at(-1), { screenId: "open-chat", params: { agentId: "agent", serverId: "remote" } });
+    cache.setQueryData(key, { bots: [{ ...remote, agentId: opened.id }] });
+    shortcutHandlers.clear();
+    renderSidebar({ shortcutsEnabled: true });
+    assert.equal(shortcutHandlers.has("bot.next"), false);
+    assert.equal(shortcutHandlers.has("bot.previous"), false);
+    assert.equal(shortcutHandlers.has("bot.position.1"), true);
+    shortcutHandlers.clear();
+    sidebarSettings = { value: { title: "Settings" } };
+    renderSidebar({ shortcutsEnabled: true });
+    assert.equal(shortcutHandlers.size, 0);
+    sidebarSettings = undefined;
+    cache.setQueryData(key, { bots: [cached, disconnected] });
+    renderSidebar({ shortcutsEnabled: true });
+    assert.equal(shortcutHandlers.size, 0);
+  } finally {
+    sidebarSettings = undefined;
+    focusedComposers = [];
+    hostSummaries.splice(-2);
+    shortcutHandlers.clear();
+    cache.setQueryData(key, { bots: [fixture] });
+  }
 });
 
 
