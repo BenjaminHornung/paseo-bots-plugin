@@ -250,6 +250,27 @@ export function MailConnectForm({ theme, data, mail, initialAddress = "", existi
   </View>;
 }
 
+export function NewMailboxForm({ theme, data, id, hostId, mail, initialAddress, onDone, onCancel }: Props & {
+  mail: Pick<MailSettingsData, "run" | "query">; initialAddress?: string;
+  onDone(connection: MailConnection): void; onCancel(): void;
+}) {
+  const { t } = data;
+  const [connected, setConnected] = useState<MailConnection>();
+  const [send, setSend] = useState(false);
+  if (connected && !send) return <FormCard theme={theme} icon="Send" title={t("mailOfferSending")}>
+    <MailRow theme={theme} label={t("mailConnected")}>{mailboxLabel(connected)}</MailRow>
+    <ActionBar>
+      <Button theme={theme} outline label={t("mailSendLater")} onPress={() => onDone(connected)} />
+      <Button theme={theme} primary label={t("mailSendAuth")} onPress={() => setSend(true)} />
+    </ActionBar>
+  </FormCard>;
+  return <FormCard theme={theme} icon={send ? "Send" : "Mail"} title={t(send ? "mailSendAuth" : "mailConnect")}>
+    <MailConnectForm key={send ? "send" : "receive"} {...{ theme, data, id, hostId, mail, send, initialAddress }} existing={connected}
+      onConnected={(connection) => { if (send || connection.send) onDone(connection); else setConnected(connection); }}
+      onCancel={() => { if (connected) onDone(connected); else onCancel(); }} />
+  </FormCard>;
+}
+
 export function MailSettingsLink({ theme, t, hostId, beforeOpen }: { theme: Theme; t: TextFor; hostId?: string; beforeOpen?(): void }) {
   const open = hostId ? settingsByHost.get(hostId) : settingsByHost.values().next().value;
   return open
@@ -464,9 +485,11 @@ export function MailManagement(props: Props & { onClose?(): void }) {
   </FormCard>;
   if (removing) return <ConfirmDelete theme={theme} data={operationData} title={t("mailRemoveTitle")} description={[t("mailRemoveHint"), ...mailImpact(removing, bots, usage)].join("\n")}
     onCancel={() => setRemoving(undefined)} onDelete={() => void apply({ action: "remove", id: removing.id, revision: removing.revision }).then((done) => { if (done) setRemoving(undefined); })} />;
+  if (selected === true) return <NewMailboxForm {...{ theme, data, id, hostId, mail }}
+    onDone={() => setSelected(undefined)} onCancel={() => setSelected(undefined)} />;
   if (selected) return <FormCard theme={theme} icon={send ? "Send" : "Mail"}
-    title={t(send ? "mailSendAuth" : write ? "mailWriteAuth" : selected === true ? "mailConnect" : "mailReconnect")}>
-    <MailConnectForm {...{ theme, data, id, hostId, mail, send, write }} existing={selected === true ? undefined : selected}
+    title={t(send ? "mailSendAuth" : write ? "mailWriteAuth" : "mailReconnect")}>
+    <MailConnectForm {...{ theme, data, id, hostId, mail, send, write }} existing={selected}
       onConnected={() => setSelected(undefined)} onCancel={() => setSelected(undefined)} />
   </FormCard>;
   return <View style={{ gap: 16 }}>
@@ -495,6 +518,7 @@ export function MailManagement(props: Props & { onClose?(): void }) {
           <View aria-hidden style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: healthColor }} />
           <ModalText theme={theme} size="caption" color={healthColor}>{health}</ModalText>
         </View>
+        <Muted theme={theme}>{t(connection.send ? "mailSendingEnabled" : "mailSendingDisabled")}</Muted>
         {!!detail && <View style={{ flexShrink: 1, minWidth: 0 }}><ModalText theme={theme} size="caption" muted wrap>{detail}</ModalText></View>}
       </View>;
       return <View key={mailboxId}>

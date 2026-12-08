@@ -10,18 +10,42 @@ import { useAssistantData, type AssistantData } from "./data";
 import { agentChoices, providerLabel, useEventAgentOptions } from "./agent-options";
 import { EventNotice, EventTaskEditor, useEventTasks } from "./event-tasks";
 import { filterDescription, MailboxFields, mailboxLabel, MailFilterEditor, MailPreview, MailRow, MailSelect,
-  MailConnectForm, mailImpact, mailDeliveryLabel, useMail, useMailFilterEditor, useMailPreview } from "./mail-settings";
+  MailConnectForm, NewMailboxForm, mailImpact, mailDeliveryLabel, useMail, useMailFilterEditor, useMailPreview } from "./mail-settings";
 import { ActionBar, Button, Disclosure, Field, FormCard, Muted, Message, ModalDismiss, ModalLoading, ModalText, UiMetrics, useUiMetrics, wrapRow, type Theme } from "./ui";
 
 type CardProps = PluginTimelineItemProps<z.infer<typeof mailCard>>;
 
-export function MailCard(props: CardProps) {
-  return <UiMetrics compact={props.layout.compact || props.layout.platform !== "web"}>
-    <CardContent {...props} />
+export function MailCard({ theme, host, agentId, layout, item: { data: card } }: CardProps) {
+  return <UiMetrics compact={layout.compact || layout.platform !== "web"}>
+    {card.kind === "connect" ? <ConnectCard {...{ theme, host }} card={card} />
+      : <CardContent {...{ theme, host, agentId, card }} />}
   </UiMetrics>;
 }
 
-function CardContent({ theme, host, agentId, item: { data: card } }: CardProps) {
+function ConnectCard({ theme, host, card }: Pick<CardProps, "theme" | "host"> & {
+  card: Extract<z.infer<typeof mailCard>, { kind: "connect" }>;
+}) {
+  const data = useAssistantData();
+  const { t } = data;
+  const mail = useMail({ data, id: "", hostId: host.id }, true, true);
+  const cache = useQueryClient();
+  const resultKey = ["mail-connection-card", host.id, card.id];
+  const [result, setResult] = useState(() => cache.getQueryData<MailConnection | null>(resultKey));
+  function finish(connection: MailConnection | null) {
+    cache.setQueryData(resultKey, connection);
+    setResult(connection);
+  }
+  if (result === null) return <EventNotice theme={theme} testID="mail-connect-cancelled" icon="CircleX" title={t("mailDraftCancelled")} />;
+  if (result) return <EventNotice theme={theme} testID="mail-connect-complete" icon="MailCheck" title={t("mailConnected")}>
+    <MailRow theme={theme} label={t(result.send ? "mailSendingEnabled" : "mailSendingDisabled")}>{mailboxLabel(result)}</MailRow>
+  </EventNotice>;
+  return <NewMailboxForm {...{ theme, data, mail }} id="" hostId={host.id} initialAddress={card.address}
+    onDone={finish} onCancel={() => finish(null)} />;
+}
+
+function CardContent({ theme, host, agentId, card }: Pick<CardProps, "theme" | "host" | "agentId"> & {
+  card: Exclude<z.infer<typeof mailCard>, { kind: "connect" }>;
+}) {
   const data = useAssistantData();
   const { t, call } = data;
   const [error, setError] = useState("");
