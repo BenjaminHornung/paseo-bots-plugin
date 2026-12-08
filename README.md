@@ -1,4 +1,6 @@
+```text
 Read https://raw.githubusercontent.com/zwmmm/paseo-bots-plugin/main/docs/agent-guide.md and help me set up my Paseo Bot.
+```
 
 Chat with your bot in the Paseo sidebar. Ask it to remember your preferences and working agreements, use its private Skills and tools, run on a schedule or when an event arrives, help with email, or take on tasks delegated from another chat.
 
