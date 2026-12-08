@@ -168,9 +168,9 @@ function DefaultMailboxField({ theme, data, id, hostId, value, onChange }: {
   const error = query.isError ? [t("mailDefaultListFailed"), data.label(query.error)].join(" ")
     : unavailable ? t(issue?.id === value ? defaultIssueText[issue.reason] : "mailDefaultUnavailable") : undefined;
   return <View style={{ gap: 4 }}>
-    <MailSelect theme={theme} label={t("mailDefault")} value={value} wrapValue onChange={onChange}
+    <MailSelect theme={theme} label={t("mailDefault")} value={value} onChange={onChange} placeholder={t("mailDefaultUnset")}
       disabled={pending || !query.isSuccess} error={error}
-      choices={[{ value: "", label: t("mailDefaultUnset") }, ...senders.map((mailbox) => ({ value: mailbox.id, label: mailboxLabel(mailbox) }))]}
+      choices={senders.map((mailbox) => ({ value: mailbox.id, label: mailboxLabel(mailbox) }))}
       displayValue={unavailable || value && !query.isSuccess
         ? selected ? mailboxLabel(selected) : t("mailAccountUnavailable")
         : undefined}
@@ -192,6 +192,9 @@ function DefaultMailboxField({ theme, data, id, hostId, value, onChange }: {
           <ModalText theme={theme} muted wrap>{t("mailDefaultHelp")}</ModalText>
         </View>}
       </View>} />
+    {!!value && query.isSuccess && <View style={{ alignSelf: "flex-start" }}>
+      <Button theme={theme} quiet label={t("mailDefaultClear")} disabled={pending} onPress={() => onChange("")} />
+    </View>}
     {query.isError ? <View style={{ alignSelf: "flex-start" }}>
       <Button theme={theme} quiet label={t("retry")} busy={query.isFetching} onPress={() => void query.refetch()} />
     </View> : unavailable && <View style={{ alignSelf: "flex-start" }}>

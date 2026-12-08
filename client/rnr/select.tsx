@@ -32,6 +32,7 @@ function SelectItem({ label, selected, onSelect, children, minHeight, activeColo
   const web = Platform.OS === "web";
   return <Pressable role={web ? "option" : "button"} tabIndex={web ? -1 : undefined}
     accessibilityLabel={label} aria-selected={web ? selected : undefined} accessibilityState={{ selected }}
+    ref={web ? (node) => (node as unknown as HTMLElement | null)?.setAttribute("title", label) : undefined}
     onPress={onSelect}
     style={({ hovered, pressed, focused }: { hovered?: boolean; pressed: boolean; focused?: boolean }) => ({
       ...row, minHeight, paddingStart: 8, paddingEnd: 32,
@@ -48,55 +49,58 @@ function SelectItem({ label, selected, onSelect, children, minHeight, activeColo
 export type SelectProps<Value extends string> = {
   theme: Theme; label: string; value: Value; choices: readonly { value: Value; label: string }[];
   onChange(value: Value): void; disabled?: boolean; expanded: boolean; onToggle(): void; onClose(): void;
-  controlRef?: Ref<View>; descriptionId?: string; error?: string; fillHeight?: boolean; wrapValue?: boolean;
+  controlRef?: Ref<View>; descriptionId?: string; error?: string; fillHeight?: boolean;
   displayValue?: string; placeholder?: string;
 };
 
 export function Select<Value extends string>({ theme, label, value, choices, onChange, disabled, expanded, onToggle, onClose,
-  controlRef, descriptionId, error, fillHeight, wrapValue, displayValue, placeholder,
+  controlRef, descriptionId, error, fillHeight, displayValue, placeholder,
 }: SelectProps<Value>) {
   const { target } = useUiMetrics();
   const anchor = useRef<View>(null);
   const [focused, setFocused] = useState(false);
-  const { frame } = useFieldStyle(theme, focused || expanded, !!error);
+  const options = placeholder === undefined ? choices : choices.filter(({ value }) => value !== "");
+  const inactive = disabled || options.length === 0;
+  const visible = expanded && !inactive;
+  const web = Platform.OS === "web";
+  const selectedLabel = displayValue ?? options.find((choice) => choice.value === value)?.label;
+  const showingPlaceholder = selectedLabel === undefined && !value;
+  const valueLabel = selectedLabel ?? (value || placeholder || "—");
+  const { frame } = useFieldStyle(theme, focused || visible, !!error);
   const setAnchor = useCallback((node: View | null) => {
     anchor.current = node;
+    if (web && node) (node as unknown as HTMLElement).setAttribute("title", valueLabel);
     if (typeof controlRef === "function") return controlRef(node);
     if (controlRef) controlRef.current = node;
-  }, [controlRef]);
+  }, [controlRef, valueLabel, web]);
   const popupId = useId();
-  const visible = expanded && !disabled;
-  const web = Platform.OS === "web";
   useLayoutEffect(() => {
-    if (expanded && disabled) onClose();
-  }, [expanded, disabled, onClose]);
-  const selectedLabel = displayValue ?? choices.find((choice) => choice.value === value)?.label;
-  const showingPlaceholder = selectedLabel === undefined && !value && !!placeholder;
-  const valueLabel = selectedLabel ?? (value || placeholder || "—");
-  const line = (text: string, wrap = false, muted = false): ReactNode => <SelectValue>
-    <ModalText theme={theme} numberOfLines={wrap ? undefined : 1} wrap={wrap} muted={muted}>{text}</ModalText>
+    if (expanded && inactive) onClose();
+  }, [expanded, inactive, onClose]);
+  const line = (text: string, muted = false): ReactNode => <SelectValue>
+    <ModalText theme={theme} numberOfLines={1} muted={muted}>{text}</ModalText>
   </SelectValue>;
   return <>
     <SelectTrigger ref={setAnchor} accessibilityLabel={label} accessibilityValue={{ text: valueLabel }}
       iconColor={theme.colors.foregroundMuted}
       aria-describedby={descriptionId} aria-invalid={!!error || undefined} accessibilityHint={!web ? error : undefined}
-      aria-haspopup={web ? "listbox" : undefined} aria-controls={web && visible ? popupId : undefined}
-      accessibilityState={{ expanded: visible, disabled }} disabled={disabled} onPress={onToggle}
+      aria-haspopup={web && options.length ? "listbox" : undefined} aria-controls={web && visible ? popupId : undefined}
+      accessibilityState={{ expanded: visible, disabled: inactive }} disabled={inactive} onPress={onToggle}
       onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
-      style={{ ...frame, flexGrow: fillHeight ? 1 : undefined, opacity: disabled ? 0.55 : 1 }}>
-      {line(valueLabel, wrapValue, showingPlaceholder)}
+      style={{ ...frame, flexGrow: fillHeight ? 1 : undefined, opacity: inactive ? 0.55 : 1 }}>
+      {line(valueLabel, showingPlaceholder)}
     </SelectTrigger>
     {visible && <SelectPopup anchor={anchor} id={popupId} label={label} theme={theme} onClose={onClose}
-      desiredHeight={Math.min(180, choices.length * target + 2)}>
+      desiredHeight={Math.min(180, options.length * target + 2)}>
       <SelectViewport>
-        {choices.map((item) => <SelectItem key={item.value} label={item.label} selected={value === item.value}
+        {options.map((item) => <SelectItem key={item.value} label={item.label} selected={value === item.value}
           minHeight={target} activeColor={theme.colors.surface1} indicatorColor={theme.colors.accent}
           onSelect={() => {
             if (web) (anchor.current as unknown as HTMLElement)?.focus({ preventScroll: true });
             if (item.value !== value) onChange(item.value);
             onClose();
           }}>
-          {line(item.label, wrapValue)}
+          {line(item.label)}
         </SelectItem>)}
       </SelectViewport>
     </SelectPopup>}

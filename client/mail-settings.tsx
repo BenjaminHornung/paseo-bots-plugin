@@ -59,15 +59,15 @@ export function MailRow({ theme, label, children }: { theme: Theme; label: strin
     <View style={{ flexShrink: 1, minWidth: 0 }}><ModalText theme={theme} strong wrap>{children}</ModalText></View>
   </View>;
 }
-export function MailSelect<Value extends string>({ theme, label, value, choices, onChange, disabled, inline, error, wrapValue, fieldLabel, displayValue, placeholder }: {
+export function MailSelect<Value extends string>({ theme, label, value, choices, onChange, disabled, inline, error, fieldLabel, displayValue, placeholder }: {
   theme: Theme; label: string; value: Value; choices: readonly { value: Value; label: string }[];
-  onChange(value: Value): void; disabled?: boolean; inline?: boolean; error?: string; wrapValue?: boolean; fieldLabel?: ReactNode; displayValue?: string; placeholder?: string;
+  onChange(value: Value): void; disabled?: boolean; inline?: boolean; error?: string; fieldLabel?: ReactNode; displayValue?: string; placeholder?: string;
 }) {
   const [expanded, setExpanded] = useState(false);
   const errorId = useId();
   return <View style={{ ...(inline && { flexGrow: 1, flexBasis: 135 }), minWidth: 0, gap: 8 }}>
     {fieldLabel ?? <ModalText theme={theme} strong size="caption">{label}</ModalText>}
-    <Select {...{ theme, label, value, choices, disabled, onChange, wrapValue, displayValue, placeholder, expanded }}
+    <Select {...{ theme, label, value, choices, disabled, onChange, displayValue, placeholder, expanded }}
       error={error} descriptionId={error ? errorId : undefined}
       onToggle={() => setExpanded(!expanded)} onClose={() => setExpanded(false)} />
     {error && <ErrorDescription id={errorId} text={error} />}
@@ -290,15 +290,14 @@ export function MailboxFields({ data, theme, mail, value, folder, onChange, init
   </View>;
   return <View style={{ gap: 8 }}>
     {(available.length > 0 || value) && <View style={{ ...wrapRow, gap: 10, alignItems: "stretch" }}>
-      <MailSelect theme={theme} inline wrapValue label={t("mailSource")} value={value} disabled={locked}
-        choices={[{ value: "", label: t("mailChoose") },
-          ...(value && !connection ? [{ value, label: selected ? mailboxLabel(selected) : t("mailAccountUnavailable") }] : []),
-          ...available.map((item) => ({ value: item.id, label: mailboxLabel(item) }))]}
+      <MailSelect theme={theme} inline label={t("mailSource")} value={value} disabled={locked}
+        placeholder={t("mailChoose")} displayValue={value && !connection ? selected ? mailboxLabel(selected) : t("mailAccountUnavailable") : undefined}
+        choices={available.map((item) => ({ value: item.id, label: mailboxLabel(item) }))}
         onChange={(id) => { const next = available.find((connection) => connection.id === id); onChange(id, next ? preferredFolder(next) : ""); }} />
       <MailSelect theme={theme} inline label={t("mailFolder")} value={folder} disabled={!connection || locked}
-        choices={[{ value: "", label: t("mailFolderHint") },
-          ...(folder && !connection?.folders.some(({ id }) => id === folder) ? [{ value: folder, label: t("mailFolderUnavailable") }] : []),
-          ...connection?.folders.map(({ id, name }) => ({ value: id, label: name })) ?? []]}
+        placeholder={t("mailFolderHint")}
+        displayValue={folder && !connection?.folders.some(({ id }) => id === folder) ? t("mailFolderUnavailable") : undefined}
+        choices={connection?.folders.map(({ id, name }) => ({ value: id, label: name })) ?? []}
         onChange={(folder) => onChange(value, folder)} />
     </View>}
     {emptyReason && <>
@@ -505,9 +504,9 @@ export function MailManagement(props: Props & { onClose?(): void }) {
         {open && <View style={{ gap: 8, marginBottom: 12 }}>
           <MailConnectionEditor {...{ theme, data, connection, bots, usage, busy, apply }}>
             {!!connection.mergeCandidates?.length && <MailSelect theme={theme} label={t("mailMerge")}
-              value="" disabled={busy} choices={[{ value: "", label: t("mailChoose") }, ...mail.connections
+              value="" disabled={busy} placeholder={t("mailChoose")} choices={mail.connections
                 .filter(({ id }) => connection.mergeCandidates?.includes(id))
-                .map(({ id, alias, address: emailAddress }) => ({ value: id, label: (alias || emailAddress) + " · " + id.slice(0, 8) }))]}
+                .map(({ id, alias, address: emailAddress }) => ({ value: id, label: (alias || emailAddress) + " · " + id.slice(0, 8) }))}
               onChange={(id) => { const target = mail.connections.find((item) => item.id === id); if (target) setMerging({ source: connection, target }); }} />}
             <ActionBar leading={<Button theme={theme} primary danger label={t("mailRemove")} disabled={busy}
               onPress={() => setRemoving(connection)} />}>
