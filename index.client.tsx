@@ -1,6 +1,7 @@
 import { MAIL_CARD_KIND, mailCard } from "./shared/mail";
 import { setMailSettingsNavigation } from "./client/mail-settings";
 import { MailCard } from "./client/mail-card";
+import { mailConnectionTimeline } from "./client/mail-timeline";
 import { useEffect } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { type PluginClientContext, type PluginScreenProps, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
@@ -93,5 +94,6 @@ export default function contribute(client: PluginClientContext) {
     }} />,
   });
   const removeDelegationTimeline = client.addTimelineTransformer?.(delegationTimeline);
-  return () => { disposed = true; removeSettingsNavigation?.(); removeShortcuts?.(); removeDelegationTimeline?.(); removeDelegationStarted(); removeDelegation?.(); removeDelegationSource?.(); reviews.dispose(); removeReview(); removeMail(); removeSidebar(); removeSettings(); removeNavigation(); removeResult(); disconnect(); };
+  const removeMailTimeline = client.addTimelineTransformer?.(mailConnectionTimeline);
+  return () => { disposed = true; removeSettingsNavigation?.(); removeShortcuts?.(); removeMailTimeline?.(); removeDelegationTimeline?.(); removeDelegationStarted(); removeDelegation?.(); removeDelegationSource?.(); reviews.dispose(); removeReview(); removeMail(); removeSidebar(); removeSettings(); removeNavigation(); removeResult(); disconnect(); };
 }

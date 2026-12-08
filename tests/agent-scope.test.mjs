@@ -303,7 +303,7 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
     const plain = request(ordinary.id, {}, { workspaceId: ordinary.workspaceId, cwd: project, reason: "refresh", mcpServers: {} });
     await open({ request: plain }, { paseo });
     assert.deepEqual(plain.mcpServers, {});
-    assert.deepEqual(toolNames(plain), writers);
+    assert.deepEqual(toolNames(plain), [...writers, "mailbox_manage"]);
     const [directory, status, delegate] = plain.tools;
     const launched = [];
     let archivedAt;

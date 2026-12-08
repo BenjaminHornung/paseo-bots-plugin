@@ -9,6 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createMailConnections } from "../server/mail-connections.ts";
 import { createEventTasks, EVENT_RUN_KEY } from "../server/event-tasks.ts";
 import { createStore } from "../server/store.ts";
+import { mailConnectionTimeline } from "../client/mail-timeline.ts";
 
 test("chat, schedule and event sends require review unless the host configured the matching exemption", async (t) => {
   const home = await realpath(await mkdtemp(join(tmpdir(), "paseo-mail-review-")));
@@ -111,6 +112,27 @@ test("chat, schedule and event sends require review unless the host configured t
 
   const request = { recipients: ["team@example.invalid", "lead@example.invalid"],
     draft: { subject: "Fixture report", bodyText: "Synthetic content" } };
+  const workspaceChat = agentRequest(randomUUID(), home, randomUUID(), { background: false });
+  await hooks.get("agent.open.before")({ request: workspaceChat }, { paseo });
+  const manage = workspaceChat.tools.find(({ name }) => name === "mailbox_manage");
+  assert.ok(manage);
+  const manageFrom = (request, agent = workspaceChat) => manage.execute(request, { agent: { ...agent, id: agent.agentId }, paseo });
+  const address = "new@example.invalid";
+  const result = await manageFrom({ action: "connect", address });
+  const proposed = result.structuredContent;
+  assert.equal(proposed.status, "awaiting_confirmation");
+  const item = { type: "tool_call", callId: "connect", status: "completed", name: "paseo.mailbox_manage",
+    detail: { type: "unknown", input: { action: "connect", address }, output: { structuredContent: proposed } } };
+  assert.deepEqual(mailConnectionTimeline.transform({ item, phase: "complete" }), { items: [{
+    type: "plugin", kind: "bot-mail-card", version: 1, data: { kind: "connect", id: proposed.draftId, address },
+  }] });
+  assert.equal(mailConnectionTimeline.transform({ item, phase: "streaming" }), undefined);
+  assert.equal(mailConnectionTimeline.transform({ item: { ...item, status: "failed" }, phase: "complete" }), undefined);
+  assert.equal(cards.length, 0);
+  assert.equal((await manageFrom({ action: "remove", connectionId: sender })).text, "MAIL_PERMISSION_DENIED");
+  assert.equal((await manageFrom({ action: "connect", address }, { ...workspaceChat, background: true })).text, "MAIL_PERMISSION_DENIED");
+  assert.equal((await call({ op: "mail-settings", change: { action: "list" } })).mail.connections.length, 2);
+
   const chat = await sendTool(agentRequest(chatId, store.workspace(botId), chatSpace, { background: false }));
   const noDefault = (await chat({ ...request, connectionId: sender })).structuredContent;
   assert.equal(noDefault.needsSender, true);

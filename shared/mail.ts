@@ -201,7 +201,10 @@ export const mailboxManagementReview = z.object({
 });
 
 export const MAIL_CARD_KIND = "bot-mail-card";
-export const mailCard = z.object({ botId: z.string(), id: z.uuid(), kind: z.enum(["event", "send", "manage", "operate"]) });
+export const mailCard = z.discriminatedUnion("kind", [
+  z.object({ id: z.uuid(), kind: z.literal("connect"), address: address.optional() }),
+  z.object({ botId: z.string(), id: z.uuid(), kind: z.enum(["event", "send", "manage", "operate"]) }),
+]);
 export const mailDraft = mailDraftInput.extend({
   agent: z.object({ provider: z.string(), model: z.string(), modeId: z.string(), thinkingOptionId: z.string().optional() }).optional(),
   taskId: z.uuid().optional(), activeLabel: z.string().optional(), cancelled: z.boolean().optional(),
