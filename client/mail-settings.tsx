@@ -2,8 +2,9 @@ import mailProviderIcons from "./mail-provider-icons.json";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { z } from "zod";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { openExternalUrl } from "@getpaseo/plugin/client";
 import { copyText, Icon } from "@getpaseo/plugin/client/ui";
-import { Image, Linking, Pressable, View } from "react-native";
+import { Image, Linking, Platform, Pressable, View } from "react-native";
 import { address, endpoint, mailFilters, mailOperators, mailPresets, mailProvider, mailRule, microsoft, providerForAddress,
   defaultMailExemptions, mailReviewAction, type MailReviewAction, type mailResponse, type MailChange, type MailConnection, type MailDevice, type MailFilters, type MailProvider, type MailRule, type MailStatus, type MailTrigger } from "../shared/mail";
 import { AgentSelect } from "./bot-agent-settings";
@@ -110,8 +111,11 @@ export function MailConnectForm({ theme, data, mail, initialAddress = "", existi
     void refresh();
   }
   async function link(url: string) {
-    try { await Linking.openURL(url); }
-    catch (error) { setError(data.label(error)); }
+    try {
+      if (typeof openExternalUrl === "function") await openExternalUrl(url);
+      else if (Platform.OS === "web") window.open(url, "_blank", "noopener,noreferrer");
+      else await Linking.openURL(url);
+    } catch (error) { setError(data.label(error)); }
   }
   async function start() {
     setError("");
