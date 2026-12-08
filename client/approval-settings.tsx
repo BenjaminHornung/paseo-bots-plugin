@@ -1,34 +1,85 @@
 import { useSettings, useTranslation, type PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { SettingsAction, SettingsCard, SettingsRow, SettingsSection, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import { approvalSettings } from "../shared/approval-settings";
+import { globalContextLimit, globalContextSettings } from "../shared/global-context";
+import type { z } from "zod";
 import { messages } from "./strings";
 import { useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useAssistantData } from "./data";
 import { MailManagement } from "./mail-settings";
-import { ModalText, wrapRow, useUiMetrics, ModalLoading } from "./ui";
+import { ActionBar, Button, Field, ModalText, Muted, Status, wrapRow, useUiMetrics, ModalLoading } from "./ui";
 
-export function ApprovalSettings({ theme }: PluginSurfaceProps) {
+type GeneralValues = z.output<typeof approvalSettings.schema>;
+
+const approvalToggles = [
+  { key: "approveSkillChanges" },
+  { key: "approveTaskChanges", hint: "approveTaskChangesHint" },
+  { key: "approveMcpChanges", hint: "approveMcpChangesHint" },
+  { key: "autoExtractMemories", hint: "autoExtractHint" },
+] as const;
+
+function GeneralSettings({ theme, layout }: PluginSurfaceProps) {
   const { t } = useTranslation(messages);
   const settings = useSettings(approvalSettings);
-  if (settings.status === "loading") return <ModalLoading theme={theme} label={t("loading")} />;
+  const previousContext = useSettings(globalContextSettings);
+  const [draft, setDraft] = useState<{ changes: Partial<GeneralValues>; revision?: string }>();
+  const [saved, setSaved] = useState(false);
+  if (settings.status === "loading" ||
+      (settings.status === "ready" && settings.values.globalContext === undefined && previousContext.status === "loading")) {
+    return <ModalLoading theme={theme} label={t("loading")} />;
+  }
+  if (settings.status !== "ready") return <SettingsAction label={t("failed")} actionLabel={t("retry")} onPress={settings.reload} />;
+  if (settings.values.globalContext === undefined && previousContext.status !== "ready") {
+    return <SettingsAction label={t("failed")} actionLabel={t("retry")} onPress={previousContext.reload} />;
+  }
 
-  return <SettingsSection title={t("approvals")}>
-    <SettingsCard>
-      {settings.status === "ready" ? <>
-        <SettingsSwitch label={t("approveSkillChanges")} value={settings.values.approveSkillChanges} disabled={settings.saving}
-          onValueChange={(approveSkillChanges) => { void settings.save({ ...settings.values, approveSkillChanges }, settings.revision); }} />
-        <SettingsSwitch label={t("approveTaskChanges")} hint={t("approveTaskChangesHint")} value={settings.values.approveTaskChanges} disabled={settings.saving}
-          onValueChange={(approveTaskChanges) => { void settings.save({ ...settings.values, approveTaskChanges }, settings.revision); }} />
-        <SettingsSwitch label={t("approveMcpChanges")} hint={t("approveMcpChangesHint")} value={settings.values.approveMcpChanges} disabled={settings.saving}
-          onValueChange={(approveMcpChanges) => { void settings.save({ ...settings.values, approveMcpChanges }, settings.revision); }} />
-        <SettingsSwitch label={t("autoExtractMemories")} hint={t("autoExtractHint")} value={settings.values.autoExtractMemories} disabled={settings.saving}
-          onValueChange={(autoExtractMemories) => { void settings.save({ ...settings.values, autoExtractMemories }, settings.revision); }} />
+  const current = {
+    ...settings.values,
+    globalContext: settings.values.globalContext ?? (previousContext.status === "ready" ? previousContext.values.instructions : ""),
+  };
+  const values = { ...current, ...draft?.changes };
+  const next = { ...values, globalContext: values.globalContext.trim() };
+  const changed = (Object.keys(current) as (keyof typeof current)[]).some((key) => current[key] !== next[key]);
+  const { revision } = settings;
+  const changedElsewhere = draft?.revision !== undefined && draft.revision !== revision;
+  const error = changedElsewhere ? t("generalSettingsChanged") : settings.saveError ? t("generalSettingsSaveFailed") : undefined;
+
+  function edit(changes: Partial<GeneralValues>) {
+    setDraft((draft) => ({ changes: { ...draft?.changes, ...changes }, revision: draft?.revision ?? revision }));
+    setSaved(false);
+  }
+
+  return <View style={{ gap: 16 }}>
+    <View style={{ padding: layout.compact ? 12 : 16, borderRadius: 8, gap: 8, backgroundColor: theme.colors.surface2 }}>
+      <Field theme={theme} label={t("globalContext")} placeholder={t("globalContextExample")} value={values.globalContext}
+        maxLength={globalContextLimit} multiline editable={!settings.saving} onChangeText={(globalContext) => edit({ globalContext })} />
+      <Muted theme={theme}>{t("globalContextHint")}</Muted>
+    </View>
+    <SettingsSection title={t("approvals")}>
+      <SettingsCard>
+        {approvalToggles.map(({ key, ...option }) => <SettingsSwitch key={key} label={t(key)}
+          hint={"hint" in option ? t(option.hint) : undefined} value={values[key]} disabled={settings.saving}
+          onValueChange={(value) => edit({ [key]: value })} />)}
         <SettingsRow label={t("approvalScope")} />
-        {settings.saveError && <SettingsAction label={t("failed")} actionLabel={t("retry")} onPress={settings.reload} />}
-      </> : <SettingsAction label={t("failed")} actionLabel={t("retry")} onPress={settings.reload} />}
-    </SettingsCard>
-  </SettingsSection>;
+      </SettingsCard>
+    </SettingsSection>
+    <View>
+      <Status theme={theme} text={error} />
+      <ActionBar>
+        {saved && <View accessibilityLiveRegion="polite"><Muted theme={theme}>{t("generalSettingsSaved")}</Muted></View>}
+        {error && <Button theme={theme} label={t("generalSettingsReload")} outline onPress={() => {
+          void settings.reload().then(() => setDraft((current) => current && { changes: current.changes }));
+        }} />}
+        <Button theme={theme} label={t("save")} primary busy={settings.saving}
+          disabled={changedElsewhere || !changed} onPress={() => {
+            void settings.save(next, revision).then((ok) => {
+              if (ok) { setDraft(undefined); setSaved(true); }
+            });
+          }} />
+      </ActionBar>
+    </View>
+  </View>;
 }
 
 export function BotPluginSettings(props: PluginSurfaceProps & { mailInitially?: boolean }) {
@@ -47,6 +98,6 @@ export function BotPluginSettings(props: PluginSurfaceProps & { mailInitially?: 
       </Pressable>)}
     </View>
     <View role="tabpanel">{mail ? <MailManagement theme={theme} data={data} hostId={host.id} id="" />
-      : <ApprovalSettings {...props} />}</View>
+      : <GeneralSettings key={host.id} {...props} />}</View>
   </View>;
 }

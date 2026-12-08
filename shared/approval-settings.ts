@@ -1,5 +1,6 @@
 import { defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
+import { globalContextValue } from "./global-context";
 
 export const approvalSettings = defineSettings({
   id: "approvals",
@@ -10,5 +11,6 @@ export const approvalSettings = defineSettings({
     approveTaskChanges: z.boolean().default(true),
     approveMcpChanges: z.boolean().default(true),
     autoExtractMemories: z.boolean().default(true),
+    globalContext: globalContextValue.optional(),
   }),
 });

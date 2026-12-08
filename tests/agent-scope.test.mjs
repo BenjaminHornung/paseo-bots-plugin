@@ -31,10 +31,12 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
   const hooks = new Map();
   let approvalValues = { approveSkillChanges: false, approveTaskChanges: true, autoExtractMemories: false };
   let approvalReady = true;
+  let sharedSettings = {};
   const handlers = new Map();
   t.after(contribute({
-    registerSettings: () => ({
-      read: async () => approvalReady ? { status: "ready", values: approvalValues } : { status: "error" },
+    registerSettings: ({ id, schema }) => ({
+      read: async () => id === "global-context" ? { status: "ready", values: schema.parse(sharedSettings) }
+        : approvalReady ? { status: "ready", values: schema.parse(approvalValues) } : { status: "error" },
     }),
     addHook: (name, handler) => hooks.set(name, handler),
     handle: ({ name }, handler) => handlers.set(name, handler),
@@ -253,6 +255,36 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
   assert.ok(newTab.tools.some(({ name }) => name === "bot_mem_upsert"));
   assert.ok(newTab.tools.some(({ name }) => name === "bot_skills"));
   assert.ok(newTab.appendSystemPrompt?.length);
+
+  await t.test("Bot opens read the latest shared instructions, including when memory is disabled", async () => {
+    const bot = await rpc({ op: "get", id: "primary" }, { paseo });
+    assert.ok(bot.bot);
+    const marker = "Keep handoffs visible in the workspace.\nStay in the current chat.";
+    assert.ok(!newTab.appendSystemPrompt.join("\n").includes("Shared Bot instructions:"));
+    await rpc({ op: "update", id: "primary", profile: { memoryEnabled: false } }, { paseo });
+    try {
+      sharedSettings = { instructions: `  ${marker}  ` };
+      const reopened = request(newTab.agentId);
+      await open({ request: reopened }, { paseo });
+      assert.ok(reopened.appendSystemPrompt.join("\n").includes(`Shared Bot instructions:\n${marker}`));
+      const ordinary = request("ordinary-context", {}, { workspaceId: "project-workspace", cwd: join(home, "project") });
+      await open({ request: ordinary }, { paseo });
+      assert.ok(!ordinary.appendSystemPrompt.join("\n").includes(marker));
+      approvalValues.globalContext = "  Reply in the language of the current chat.  ";
+      const updated = request(newTab.agentId);
+      await open({ request: updated }, { paseo });
+      assert.ok(updated.appendSystemPrompt.join("\n").includes("Shared Bot instructions:\nReply in the language of the current chat."));
+      assert.ok(!updated.appendSystemPrompt.join("\n").includes(marker));
+      approvalValues.globalContext = " \n ";
+      const cleared = request(newTab.agentId);
+      await open({ request: cleared }, { paseo });
+      assert.ok(!cleared.appendSystemPrompt.join("\n").includes("Shared Bot instructions:"));
+    } finally {
+      delete approvalValues.globalContext;
+      sharedSettings = {};
+      await rpc({ op: "update", id: "primary", profile: { memoryEnabled: bot.bot.memoryEnabled } }, { paseo });
+    }
+  });
 
   await t.test("ordinary and Bot chats can delegate through their own Agent identity", async () => {
     const { bot: target } = await rpc({ op: "create", profile: { name: "审阅助手", role: "Private role", delegationNote: "Check references." } }, { paseo });
