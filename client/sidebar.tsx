@@ -6,6 +6,7 @@ import { BOT_HOST_METADATA_KEY, BOT_METADATA_KEY, type Bot, type ReviewScope } f
 import { useAssistantChanges, useAssistantData, useAssistantList, type AssistantData } from "./data";
 import { clearSuspendedMailEvent, subscribeMailEventResume } from "./event-tasks";
 import { AssistantSettings } from "./settings";
+import { BotShortcutHandlers, type ShortcutTarget } from "./bot-shortcuts";
 import { ModalDismiss, Muted, Portrait, Status, row, useUiMetrics, type Theme } from "./ui";
 
 const BOT_COLUMN_GAP = 6;
@@ -175,8 +176,9 @@ function AcknowledgeBotResult({ botId, agentId, resultId, hostId, focused, call 
   return null;
 }
 
-export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes }: PluginSidebarItemProps & {
+export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes, shortcutsEnabled }: PluginSidebarItemProps & {
   reviewScopes?: ReadonlyMap<string, Pick<ReviewScope, "draftIds"> & Partial<Pick<ReviewScope, "botId">>>;
+  shortcutsEnabled?: boolean;
 }) {
   const data = useAssistantData();
   const live = useAssistantChanges();
@@ -238,7 +240,43 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
     openScreen({ screenId: "open-chat", params: { agentId: ref.id, serverId: ref.hostId } });
   }
 
+  function isUnavailable(bot: Bot) {
+    const appHost = hosts.find(({ serverId }) => serverId === bot.hostId);
+    return Boolean(bot.offline || (appHost && appHost.status !== "online"));
+  }
+
+  function openBot(bot: Bot) {
+    const request = ++latestOpen.current;
+    data.setError("");
+    void data.call({ op: "open", id: bot.id, hostId: bot.hostId }).then(({ agent }) => {
+      if (!agent || request !== latestOpen.current) return;
+      openAgent(agent);
+      if (agent.id !== bot.agentId) void botList.refetch();
+    }).catch((error) => {
+      if (request === latestOpen.current) data.setError(data.label(error));
+    });
+  }
+
+  function selectBot(target: ShortcutTarget) {
+    if (typeof target === "number") {
+      const tile = tiles[target - 1];
+      if (tile && !tile.leaving && !isUnavailable(tile.bot)) openBot(tile.bot);
+      return;
+    }
+    const direction = target === "next" ? 1 : -1;
+    const activeIndex = activeBot ? bots.indexOf(activeBot) : direction === 1 ? -1 : 0;
+    for (let offset = 1; offset <= bots.length; offset++) {
+      const bot = bots[(activeIndex + offset * direction + bots.length) % bots.length];
+      if (!isUnavailable(bot)) {
+        if (bot !== activeBot) openBot(bot);
+        return;
+      }
+    }
+  }
+
   return <>
+    {shortcutsEnabled && layout.platform === "web" && !settings && bots.some((bot) => !isUnavailable(bot)) &&
+      <BotShortcutHandlers canCycle={bots.some((bot) => bot !== activeBot && !isUnavailable(bot))} onSelect={selectBot} />}
     {!settings && focusedComposer && activeBot && unreadAgentId && activeBot.unread &&
       <AcknowledgeBotResult botId={activeBot.id} agentId={unreadAgentId} resultId={activeBot.unread.id}
         hostId={activeBot.hostId} focused={focusedComposer} call={data.call} />}
@@ -261,25 +299,14 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
         style={{ marginHorizontal: 8, flexDirection: "row", flexWrap: "wrap", columnGap: BOT_COLUMN_GAP, rowGap: 4 }}>
         {tiles.map((tile) => {
           const { bot } = tile;
-          const appHost = hosts.find(({ serverId }) => serverId === bot.hostId);
-          const unavailable = bot.offline || (appHost && appHost.status !== "online");
+          const unavailable = isUnavailable(bot);
           return <AnimatedBotTile key={tile.key} {...{ tile, reduceMotion }} width={tileWidth} onExited={removeTile}>
-          <NavigationTile {...{ theme }} label={bot.name} leaving={tile.leaving} unavailable={Boolean(unavailable)}
+          <NavigationTile {...{ theme }} label={bot.name} leaving={tile.leaving} unavailable={unavailable}
             accessibilityLabel={unavailable ? bot.name + " · " + t("offline") : undefined}
             icon={(backdrop) => <BotPortrait {...{ bot, theme, t, backdrop }} hostId={bot.hostId ?? host.id}
               pendingReview={(bot.hostId ?? host.id) === host.id && pendingReviewBots.has(bot.id)} />}
             active={bot === activeBot}
-            onPress={() => {
-              const request = ++latestOpen.current;
-              data.setError("");
-              void data.call({ op: "open", id: bot.id, hostId: bot.hostId }).then(({ agent }) => {
-                if (!agent || request !== latestOpen.current) return;
-                openAgent(agent);
-                if (agent.id !== bot.agentId) void botList.refetch();
-              }).catch((error) => {
-                if (request === latestOpen.current) data.setError(data.label(error));
-              });
-            }}
+            onPress={() => openBot(bot)}
             settingsLabel={bot.name + " · " + t("settings")}
             onSettings={() => setSettings({ id: bot.id, hostId: bot.hostId, title: t("settings") })}
             touchLayout={touchLayout} />
