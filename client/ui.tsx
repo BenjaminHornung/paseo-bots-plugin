@@ -1,7 +1,7 @@
-import { createContext, useContext, useId, useState, useSyncExternalStore, type ReactNode, type Ref, type RefObject } from "react";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref, type RefObject } from "react";
 import type { PluginHostProps } from "@getpaseo/plugin/client";
 import { Icon, TextInput, useToast } from "@getpaseo/plugin/client/ui";
-import { ActivityIndicator, Platform, Pressable, Text, View, type PressableStateCallbackType, type TextInput as NativeTextInput, type TextInputProps, type TextStyle } from "react-native";
+import { AccessibilityInfo, ActivityIndicator, Animated, Easing, Platform, Pressable, Text, View, type PressableStateCallbackType, type TextInput as NativeTextInput, type TextInputProps, type TextStyle } from "react-native";
 import type { Bot } from "../shared/bots";
 import type { AssistantData } from "./data";
 import { getUiTypography, subscribeToUiTypography } from "./web";
@@ -24,12 +24,13 @@ export function useUiMetrics() {
   return useContext(uiMetrics) ?? { ...getUiTypography(), target: 44, inset: 16 };
 }
 
-export function ModalText({ theme, children, muted, strong, size = "body", numberOfLines, color }: {
-  theme: Theme; children: ReactNode; muted?: boolean; strong?: boolean; size?: "body" | "caption" | "title"; numberOfLines?: number; color?: string;
+export function ModalText({ theme, children, muted, strong, size = "body", numberOfLines, color, wrap }: {
+  theme: Theme; children: ReactNode; muted?: boolean; strong?: boolean; size?: "body" | "caption" | "title"; numberOfLines?: number; color?: string; wrap?: boolean;
 }) {
   const { fontFamily, fontSize } = useUiMetrics();
   const sizePoints = size === "title" ? fontSize + 4 : size === "caption" ? Math.max(10, fontSize - 2) : fontSize;
   return <Text numberOfLines={numberOfLines} style={{ color: color ?? (muted ? theme.colors.foregroundMuted : theme.colors.foreground),
+    ...(wrap && Platform.OS === "web" && { overflowWrap: "anywhere" as const }),
     fontFamily, fontSize: sizePoints, lineHeight: Math.ceil(sizePoints * 1.5), fontWeight: strong ? "600" : "400" }}>{children}</Text>;
 }
 
@@ -101,13 +102,13 @@ export function Portrait({ bot, size = 36 }: { bot: Pick<Bot, "portrait" | "colo
   );
 }
 
-export function Button({ theme, label, onPress, icon, primary, danger, disabled, iconOnly, busy, quiet, outline, accessibleLabel, compact }: {
+export function Button({ theme, label, onPress, icon, primary, danger, disabled, iconOnly, busy, quiet, outline, accessibleLabel, compact, matchField }: {
   theme: Theme; label: string; onPress(): void; icon?: string; primary?: boolean; danger?: boolean;
-  disabled?: boolean; iconOnly?: boolean; busy?: boolean; quiet?: boolean; outline?: boolean; accessibleLabel?: string; compact?: boolean;
+  disabled?: boolean; iconOnly?: boolean; busy?: boolean; quiet?: boolean; outline?: boolean; accessibleLabel?: string; compact?: boolean; matchField?: boolean;
 }) {
   const { colors } = theme;
   const { fontFamily, fontSize, target } = useUiMetrics();
-  const size = compact ? Math.max(28, Math.ceil(fontSize * 1.4)) : target;
+  const size = matchField ? fieldMinHeight(target, fontSize) : compact ? Math.max(28, Math.ceil(fontSize * 1.4)) : target;
   const [focused, setFocused] = useState(false);
   const filled = primary && !danger;
   const tint = filled ? colors.accentForeground : danger && primary ? colors.statusDanger
@@ -131,6 +132,44 @@ export function Button({ theme, label, onPress, icon, primary, danger, disabled,
         fontSize: compact ? Math.max(10, fontSize - 2) : fontSize }}>{label}</Text>}
     </Pressable>
   );
+}
+
+export function TextAction({ theme, label, onPress, accessibleLabel, underline }: {
+  theme: Theme; label: string; onPress(): void; accessibleLabel?: string; underline?: boolean;
+}) {
+  const { colors } = theme;
+  const { target, fontFamily, fontSize } = useUiMetrics();
+  const [focused, setFocused] = useState(false);
+  return <Pressable accessibilityRole="button" accessibilityLabel={accessibleLabel ?? label} onPress={onPress}
+    onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+    style={({ pressed }: PressableStateCallbackType) => ({
+      minHeight: target, justifyContent: "center", borderRadius: 2, flexShrink: 0,
+      opacity: pressed ? .7 : 1, ...(Platform.OS === "web" && { outlineColor: colors.accent }),
+    })}>
+    <Text style={{ color: colors.accent, fontFamily, fontSize, textDecorationLine: underline || focused ? "underline" : "none" }}>{label}</Text>
+  </Pressable>;
+}
+
+export function CardTitle({ theme, icon, tone, children }: {
+  theme: Theme; icon: string; tone?: string; children: ReactNode;
+}) {
+  return <View style={row}>
+    <View aria-hidden style={{ flexShrink: 0 }}><Icon name={icon} size={16} color={tone ?? theme.colors.foregroundMuted} /></View>
+    <View style={{ flexShrink: 1, minWidth: 0 }}><ModalText theme={theme} strong wrap>{children}</ModalText></View>
+  </View>;
+}
+
+export function FormCard({ theme, title, icon, headingAction, testID, children }: {
+  theme: Theme; title: string; icon: string; headingAction?: ReactNode; testID?: string; children: ReactNode;
+}) {
+  return <View testID={testID} style={{ borderRadius: 12, borderWidth: 1, borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surface0, minWidth: 0 }}>
+    <View style={{ ...row, borderBottomWidth: 1, borderColor: theme.colors.border, paddingHorizontal: 16, paddingVertical: 12 }}>
+      <View style={{ flexShrink: 1, minWidth: 0 }}><CardTitle {...{ theme, icon }}>{title}</CardTitle></View>
+      {headingAction}
+    </View>
+    <View style={{ padding: 16, gap: 12, minWidth: 0 }}>{children}</View>
+  </View>;
 }
 
 export function ActionBar({ leading, children }: { leading?: ReactNode; children: ReactNode }) {
@@ -157,32 +196,46 @@ export function ConfirmDelete({ theme, data, title, description, onCancel, onDel
   </View>;
 }
 
+export const fieldPadding = 12;
+const fieldMinHeight = (target: number, fontSize: number) => Math.max(target, Math.ceil(fontSize * 1.5) + 18, 36);
+
+export function useFieldStyle(theme: Theme, focused = false, invalid = false) {
+  const { fontFamily, fontSize, target } = useUiMetrics();
+  const { colors } = theme;
+  return {
+    frame: {
+      minHeight: fieldMinHeight(target, fontSize),
+      paddingHorizontal: fieldPadding, paddingVertical: 8, borderWidth: 1, borderRadius: 8,
+      backgroundColor: colors.surface0, borderColor: invalid ? focused && Platform.OS === "web"
+        ? `color-mix(in srgb, ${colors.statusDanger} 72%, ${colors.foreground})` : colors.statusDanger
+        : focused ? colors.accent : colors.foregroundMuted,
+      ...(Platform.OS === "web" && { outlineWidth: 0, boxShadow: "none" }),
+    },
+    text: { color: colors.foreground, fontFamily, fontSize, lineHeight: Math.ceil(fontSize * 1.5) },
+  };
+}
+
 export function Input({ theme, invalid, ref, style, onFocus, onBlur, ...props }: TextInputProps & {
   theme: Theme; invalid?: boolean; ref?: Ref<NativeTextInput>;
 }) {
   const [focused, setFocused] = useState(false);
-  const { colors } = theme;
-  const errorBorder = focused && Platform.OS === "web"
-    ? `color-mix(in srgb, ${colors.statusDanger} 72%, ${colors.foreground})` : colors.statusDanger;
-  const appearance: TextStyle = {
-    borderWidth: 1, borderRadius: 8, backgroundColor: colors.surface0, color: colors.foreground,
-    borderColor: invalid ? errorBorder : focused ? colors.accent : colors.foregroundMuted,
-    ...(Platform.OS === "web" && { outlineWidth: 0, boxShadow: "none" }),
-  };
-  return <TextInput {...props} ref={ref} style={[style, appearance]} aria-invalid={invalid || undefined}
+  const { frame, text } = useFieldStyle(theme, focused, invalid);
+  return <TextInput {...props} ref={ref} style={[frame, text, { opacity: props.editable === false ? 0.55 : 1 }, style]}
+    aria-invalid={invalid || undefined}
     onFocus={(event) => { setFocused(true); onFocus?.(event); }}
     onBlur={(event) => { setFocused(false); onBlur?.(event); }} />;
 }
 
 export function Field({ theme, label, placeholder, value, onChangeText, multiline, code, maxLength,
-  autoFocus, editable, keyboardType, onSubmitEditing, invalid, icon, describedBy, hideLabel, inputRef, error, errorMessage }: {
+  autoFocus, editable, keyboardType, onSubmitEditing, onBlur, invalid, icon, describedBy, hideLabel, inputRef, error, errorMessage, secure }: {
   theme: Theme; label: string; value: string; onChangeText(value: string): void;
   placeholder?: string; multiline?: boolean; code?: boolean; maxLength?: number;
   autoFocus?: boolean; editable?: boolean; keyboardType?: "url"; onSubmitEditing?(): void;
+  onBlur?: TextInputProps["onBlur"];
   invalid?: boolean; icon?: string; describedBy?: string; hideLabel?: boolean;
-  inputRef?: Ref<NativeTextInput>; error?: string; errorMessage?: boolean;
+  inputRef?: Ref<NativeTextInput>; error?: string; errorMessage?: boolean; secure?: boolean;
 }) {
-  const { fontFamily, fontSize, target } = useUiMetrics();
+  const { fontSize } = useUiMetrics();
   const errorId = useId();
   return (
     <View style={{ gap: 8 }}>
@@ -190,15 +243,14 @@ export function Field({ theme, label, placeholder, value, onChangeText, multilin
       <View>
         <Input theme={theme} invalid={invalid || !!error} ref={inputRef} accessibilityLabel={label} value={value} onChangeText={onChangeText} multiline={multiline}
           autoFocus={autoFocus} editable={editable} keyboardType={keyboardType} inputMode={keyboardType}
-          autoComplete={keyboardType === "url" ? "off" : undefined} spellCheck={keyboardType === "url" ? false : undefined}
-          onSubmitEditing={onSubmitEditing}
+          secureTextEntry={secure} autoComplete={secure ? "new-password" : keyboardType === "url" ? "off" : undefined} spellCheck={keyboardType === "url" ? false : undefined}
+          onSubmitEditing={onSubmitEditing} onBlur={onBlur}
           aria-describedby={error ? errorId : describedBy} returnKeyType={onSubmitEditing ? "go" : undefined}
           placeholder={placeholder} placeholderTextColor={theme.colors.foregroundMuted}
           autoCapitalize={code ? "none" : "sentences"} autoCorrect={!code} textAlignVertical={multiline ? "top" : "center"}
           maxLength={maxLength} style={{
-            minHeight: multiline ? Math.max(96, Math.ceil(fontSize * 6)) : Math.max(target, 36),
-            paddingHorizontal: 12, paddingStart: icon ? 36 : 12, paddingVertical: 8,
-            fontFamily, fontSize, lineHeight: Math.ceil(fontSize * 1.5),
+            ...(multiline && { minHeight: Math.max(96, Math.ceil(fontSize * 6)) }),
+            ...(icon && { paddingStart: 36 }),
           }} />
         {icon && <View pointerEvents="none" aria-hidden style={{ position: "absolute", start: 12, top: 0, bottom: 0, justifyContent: "center" }}>
           <Icon name={icon} size={16} color={theme.colors.foregroundMuted} />
@@ -209,6 +261,100 @@ export function Field({ theme, label, placeholder, value, onChangeText, multilin
       </View>}
     </View>
   );
+}
+
+const DisclosureParent = createContext(false);
+
+export function Disclosure({ theme, title, icon, summary, summaryError, children, narrow = false, testID,
+  expanded: controlled, onToggle, buttonRef }: {
+  theme: Theme; title: string; icon: string; summary?: string; summaryError?: string; children: ReactNode; narrow?: boolean; testID?: string;
+  expanded?: boolean; onToggle?(): void; buttonRef?: Ref<View>;
+}) {
+  const [open, setOpen] = useState(false);
+  const expanded = controlled ?? open;
+  const bodyId = useId();
+  const { target } = useUiMetrics();
+  const nested = useContext(DisclosureParent);
+  const padding = nested ? 0 : narrow ? 12 : 16;
+  const [mounted, setMounted] = useState(expanded);
+  const [height, setHeight] = useState(0);
+  const progress = useRef<Animated.Value | null>(null);
+  if (!progress.current) progress.current = new Animated.Value(expanded ? 1 : 0);
+  const size = progress.current;
+  const [natural, setNatural] = useState(expanded);
+  const reduceMotion = useRef(false);
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+    let active = true;
+    void AccessibilityInfo.isReduceMotionEnabled().then((value) => { if (active) reduceMotion.current = value; });
+    const subscription = AccessibilityInfo.addEventListener("reduceMotionChanged", (value) => { reduceMotion.current = value; });
+    return () => { active = false; subscription.remove(); };
+  }, []);
+  useLayoutEffect(() => {
+    if ((!expanded && !mounted) || (expanded && natural)) return;
+    if (expanded && !height) { setMounted(true); return; }
+    const reduce = Platform.OS === "web" ? globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches : reduceMotion.current;
+    const finish = () => {
+      setNatural(expanded);
+      if (!expanded) { setMounted(false); setHeight(0); }
+    };
+    if (reduce || !height) { size.setValue(expanded ? 1 : 0); finish(); return; }
+    setNatural(false);
+    const animation = Animated.timing(size, { toValue: expanded ? 1 : 0, duration: 180,
+      easing: Easing.out(Easing.cubic), useNativeDriver: false });
+    animation.start(({ finished }) => { if (finished) finish(); });
+    return () => animation.stop();
+  }, [expanded, height, mounted, size]);
+
+  return <View testID={testID} style={nested ? undefined : { backgroundColor: theme.colors.surface2, borderRadius: 8 }}>
+    <Pressable ref={buttonRef} accessibilityRole="button" accessibilityLabel={summaryError ? title + " · " + summaryError : title} aria-controls={bodyId}
+      accessibilityState={{ expanded }} onPress={onToggle ?? (() => setOpen(!expanded))}
+      style={{ ...row, minHeight: target + 8, paddingHorizontal: padding, paddingVertical: 4 }}>
+      <View aria-hidden style={{ flexShrink: 0 }}><Icon name={icon} size={16} color={theme.colors.foregroundMuted} /></View>
+      <View style={{ flex: 1, minWidth: 0 }}><ModalText theme={theme} strong>{title}</ModalText></View>
+      {(summaryError || summary) && <View style={{ flexShrink: 1, minWidth: 0, maxWidth: "52%" }}>
+        <ModalText theme={theme} muted color={summaryError ? theme.colors.statusDanger : undefined} wrap>{summaryError || summary}</ModalText>
+      </View>}
+      <Animated.View aria-hidden style={{ transform: [{ rotate: size.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "180deg"] }) }] }}>
+        <Icon name="ChevronDown" size={15} color={theme.colors.foregroundMuted} />
+      </Animated.View>
+    </Pressable>
+    <Animated.View nativeID={bodyId} aria-hidden={!expanded}
+      importantForAccessibility={expanded ? "auto" : "no-hide-descendants"} pointerEvents={expanded ? "auto" : "none"}
+      style={natural && expanded ? undefined : { height: size.interpolate({ inputRange: [0, 1], outputRange: [0, height] }), overflow: "hidden" }}>
+      {(expanded || mounted) && <View onLayout={({ nativeEvent }) => setHeight(nativeEvent.layout.height)}
+        style={{ flexShrink: 0, gap: 12, paddingTop: 4, paddingHorizontal: padding, paddingBottom: nested ? 12 : padding }}>
+        <DisclosureParent.Provider value>{children}</DisclosureParent.Provider>
+      </View>}
+    </Animated.View>
+  </View>;
+}
+
+export function CollectionRow({ theme, index, title, body, meta, pinned, strong, editLabel, onEdit, leading, trailing, tooltip }: {
+  theme: Theme; index: number; title: string; body?: string; meta: ReactNode; pinned?: boolean; strong?: boolean;
+  editLabel: string; onEdit(): void; leading?: ReactNode; trailing?: ReactNode; tooltip?: boolean;
+}) {
+  return <View style={{ ...row, borderTopWidth: index > 0 ? 1 : 0, borderTopColor: theme.colors.border }}>
+    <Pressable accessibilityRole="button" accessibilityLabel={editLabel} onPress={onEdit}
+      ref={tooltip && Platform.OS === "web"
+        ? (node) => (node as unknown as HTMLElement | null)?.setAttribute("title", editLabel) : undefined}
+      style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({
+        ...row, flex: 1, minWidth: 0, gap: leading ? 10 : 16, paddingVertical: 12, paddingHorizontal: 8,
+        backgroundColor: hovered || pressed ? theme.colors.surface1 : "transparent",
+      })}>
+      {leading}
+      <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+        <View style={{ ...row, gap: 6 }}>
+          {pinned && <Icon name="Pin" size={13} color={theme.colors.accent} />}
+          <View style={{ flex: 1, minWidth: 0 }}><ModalText theme={theme} strong={strong}>{title}</ModalText></View>
+        </View>
+        {!!body && <ModalText theme={theme} muted numberOfLines={2}>{body}</ModalText>}
+        {typeof meta === "string" ? <Muted theme={theme}>{meta}</Muted> : meta}
+      </View>
+      <Icon name="Pencil" size={14} color={theme.colors.foregroundMuted} />
+    </Pressable>
+    {trailing}
+  </View>;
 }
 
 export function Muted({ theme, children }: { theme: Theme; children: ReactNode }) {

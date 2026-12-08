@@ -1,0 +1,275 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { registerHooks } from "node:module";
+import { tmpdir } from "node:os";
+import { extname, join } from "node:path";
+import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { createMailConnections } from "../server/mail-connections.ts";
+import { createEventTasks, EVENT_RUN_KEY } from "../server/event-tasks.ts";
+import { createStore } from "../server/store.ts";
+
+test("chat, schedule and event sends require review unless the host configured the matching exemption", async (t) => {
+  const home = await realpath(await mkdtemp(join(tmpdir(), "paseo-mail-review-")));
+  const root = join(home, "plugin-data", "personal-assistants");
+  const bots = join(root, "bots");
+  const botId = "primary";
+  const chatId = randomUUID(), chatSpace = randomUUID();
+  const scheduleId = randomUUID(), runId = randomUUID(), scheduleSpace = randomUUID(), scheduleAgent = randomUUID();
+  const sender = randomUUID(), other = randomUUID();
+  const sent = [], cards = [];
+  let runningAgent = null;
+  const scheduler = {
+    getLastServerInfoMessage: () => ({ serverId: "fixture" }),
+    fetchAgent: async ({ agentId }) => ({ agent: { id: agentId, background: true, status: "running",
+      metadata: { [EVENT_RUN_KEY]: agentId }, pendingPermissions: [] } }),
+    scheduleInspect: async ({ id }) => {
+      assert.equal(id, scheduleId);
+      return { schedule: { target: { type: "new-agent", config: { cwd: bots } },
+        runs: [{ id: runId, status: "running", agentId: runningAgent, workspaceId: scheduleSpace }] } };
+    },
+  };
+  const previous = process.env.PASEO_HOME;
+  process.env.PASEO_HOME = home;
+  let dispose;
+  t.after(async () => {
+    dispose?.();
+    if (previous === undefined) delete process.env.PASEO_HOME;
+    else process.env.PASEO_HOME = previous;
+    delete globalThis.mailReviewScheduler;
+    await rm(home, { recursive: true, force: true });
+  });
+  const store = createStore(root);
+  await store.list();
+  await store.bind(botId, chatId, true, chatSpace);
+  await store.setSchedule(botId, scheduleId, true);
+  const folder = { id: "inbox", name: "Inbox", inbox: true };
+  const connection = (id, address, capabilities) => ({
+    id, address, alias: id === sender ? "Work" : "Billing", provider: "outlook", status: "ready",
+    generation: "initial", sendGeneration: "initial", folders: [folder],
+    grants: [{ botId, folder: folder.id, capabilities }],
+    secret: { tenant: "consumers", identity: id, token: { access: id, send: true, expires: Date.now() + 300_000 } },
+  });
+  const connections = [connection(sender, "work@example.invalid", ["send"]), connection(other, "billing@example.invalid", ["event"])];
+  await mkdir(join(root, "mail"), { recursive: true });
+  await writeFile(join(root, "mail", "connections.json"), JSON.stringify(connections));
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(url.origin, "https://graph.microsoft.com");
+    if (url.pathname === "/v1.0/me/sendMail") {
+      assert.equal(init.method, "POST");
+      sent.push({ token: init.headers.Authorization, message: JSON.parse(init.body).message });
+      return new Response(null, { status: 202 });
+    }
+    return Response.json({ value: [], "@odata.deltaLink": url.href });
+  });
+
+  globalThis.mailReviewScheduler = scheduler;
+  const repo = new URL("../", import.meta.url).href;
+  const scheduleModule = new URL("../server/schedules.ts", import.meta.url).href;
+  const localDaemon = "data:text/javascript," + encodeURIComponent(
+    `export * from ${JSON.stringify(scheduleModule)};
+     export const localDaemon = () => async (work) => work(globalThis.mailReviewScheduler);`,
+  );
+  const loader = registerHooks({ resolve(specifier, context, nextResolve) {
+    if (specifier === "./server/schedules" && context.parentURL === repo + "index.server.ts") {
+      return nextResolve(localDaemon, context);
+    }
+    return nextResolve(context.parentURL?.startsWith(repo) && !context.parentURL.includes("/node_modules/") &&
+      specifier.startsWith(".") && !extname(specifier) ? specifier + ".ts" : specifier, context);
+  } });
+  let contribute;
+  try { ({ default: contribute } = await import("../index.server.ts")); }
+  finally { loader.deregister(); }
+
+  const hooks = new Map(), handlers = new Map();
+  dispose = contribute({
+    registerSettings: () => ({ read: async () => ({ status: "ready", values: { autoExtractMemories: false } }) }),
+    addHook: (name, fn) => hooks.set(name, fn),
+    handle: (schema, fn) => handlers.set(schema.name, (input, context) => fn(schema.input.parse(input), context)),
+  });
+  const paseo = { agents: { ref: (id) => ({
+    id, refresh: async () => null,
+    setMetadata: async () => {},
+    timeline: {
+      append: async (item) => { cards.push({ id, item }); },
+      refetch: async () => ({ entries: [], hasOlder: false }),
+    },
+  }) } };
+  const call = (input) => handlers.get("assistants")({ ...input, id: botId }, { paseo });
+  const review = (operationId, change) => call({ op: "mail-draft", agentId: chatId, kind: "send", draftId: operationId, change });
+  const preview = async (operationId) => (await review(operationId, { action: "list" })).mailDraft;
+  const agentRequest = (agentId, cwd, workspaceId, extra = {}) => ({
+    agentId, cwd, workspaceId, purpose: "interactive", metadata: {}, labels: {}, tools: [], ...extra,
+  });
+  async function sendTool(request) {
+    await hooks.get("agent.open.before")({ request }, { paseo });
+    const tool = request.tools.find(({ name }) => name === "mail_send");
+    assert.ok(tool);
+    return (input) => tool.execute(input, { agent: { ...request, id: request.agentId }, paseo });
+  }
+
+  const request = { recipients: ["team@example.invalid", "lead@example.invalid"],
+    draft: { subject: "Fixture report", bodyText: "Synthetic content" } };
+  const chat = await sendTool(agentRequest(chatId, store.workspace(botId), chatSpace, { background: false }));
+  const noDefault = (await chat({ ...request, connectionId: sender })).structuredContent;
+  assert.equal(noDefault.needsSender, true);
+  const beforeSelection = await preview(noDefault.operationId);
+  assert.deepEqual(beforeSelection.senders.map(({ id }) => id), [sender, other]);
+  assert.equal(beforeSelection.delivery.from, undefined);
+  assert.equal(beforeSelection.delivery.suggestedSenderId, sender);
+  const unspecified = (await chat(request)).structuredContent;
+  assert.equal((await preview(unspecified.operationId)).delivery.suggestedSenderId, undefined);
+  assert.equal((await review(noDefault.operationId, { action: "confirm_send", revision: beforeSelection.delivery.revision })).error, "MAIL_SEND_REVIEW_REQUIRED");
+  await review(noDefault.operationId, { action: "select_sender", connectionId: sender, revision: beforeSelection.delivery.revision });
+  const selected = (await preview(noDefault.operationId)).delivery;
+  assert.equal(selected.from, "work@example.invalid");
+  assert.equal((await review(noDefault.operationId, { action: "confirm_send", revision: beforeSelection.delivery.revision })).error, "MAIL_SEND_REVIEW_REQUIRED");
+  await review(noDefault.operationId, { action: "cancel" });
+
+  assert.equal((await call({ op: "update", profile: { defaultMailboxId: randomUUID() } })).error, "MAIL_DEFAULT_UNAVAILABLE");
+  assert.equal((await call({ op: "update", profile: { defaultMailboxId: sender } })).bot.defaultMailboxId, sender);
+  assert.equal((await createStore(root).get(botId)).defaultMailboxId, sender);
+  const invalidSelection = (await review(unspecified.operationId, { action: "select_sender", connectionId: sender,
+    revision: (await preview(unspecified.operationId)).delivery.revision })).mailDraft.delivery;
+  assert.equal(invalidSelection.status, "invalidated");
+  assert.equal(invalidSelection.errorCode, "MAIL_DEFAULT_CHANGED");
+  assert.match((await chat({ ...request, connectionId: other })).text, /MAIL_DEFAULT_CONFLICT.*Work/);
+  assert.match((await chat({ ...request, sender: "billing@example.invalid" })).text, /MAIL_DEFAULT_CONFLICT.*Work/);
+  const drafts = [(await chat(request)).structuredContent];
+
+  const scheduled = await sendTool(agentRequest(scheduleAgent, bots, scheduleSpace, { reason: "create", background: true,
+    labels: { "paseo.schedule-id": scheduleId, "paseo.schedule-run": runId } }));
+  assert.equal((await scheduled(request)).text, "MAIL_SEND_NOT_AUTHORIZED");
+  runningAgent = scheduleAgent;
+  drafts.push((await scheduled(request)).structuredContent);
+
+  const events = createEventTasks(root);
+  const cursor = { kind: "graph", url: "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta", since: "2026-12-01T00:00:00Z", syncedAt: 0 };
+  const trigger = { source: "email", event: "message_received", connectionId: other, folder: folder.id, filters: [],
+    forward: { connectionId: other, recipient: "legacy@example.invalid", trustedFolder: true } };
+  await events.change(botId, { action: "create_event_task", task: { trigger, prompt: "Draft a forward",
+    agent: { provider: "codex", model: "fixture", modeId: "fixture" } } }, randomUUID(), cursor);
+  const [subscription] = await events.mailSubscriptions();
+  await events.mailCommit(subscription, { ...cursor, syncedAt: Date.now() }, [{ key: "mail-1", snapshot: {
+    from: "sender@example.invalid", subject: "Incoming fixture", receivedAt: "2026-12-08T01:00:00Z",
+    bodyText: "Synthetic incoming mail", truncated: false,
+  } }]);
+  const [run] = await events.pending();
+  await events.claim(run.id, chatId);
+  await events.started(run.id);
+  const incoming = await sendTool(agentRequest(run.id, store.workspace(botId), chatSpace,
+    { background: true, metadata: { [EVENT_RUN_KEY]: run.id } }));
+  drafts.push((await incoming({ draft: {} })).structuredContent);
+
+  for (const draft of drafts) {
+    assert.equal(draft.status, "awaiting_confirmation");
+    assert.equal(draft.needsSender, false);
+    assert.ok(cards.some(({ id, item }) => id === chatId && item.id === draft.operationId));
+    assert.equal((await preview(draft.operationId)).delivery.from, "work@example.invalid");
+  }
+  const [forward] = drafts.slice(-1);
+  assert.deepEqual((await preview(forward.operationId)).delivery.recipients, ["legacy@example.invalid"]);
+  assert.equal((await preview(forward.operationId)).delivery.subject, "Fwd: Incoming fixture");
+  assert.equal((await call({ op: "mail-draft", agentId: scheduleAgent, draftId: drafts[1].operationId, kind: "send",
+    change: { action: "confirm_send", revision: "forged" } })).error, "AGENT_NOT_FOUND");
+
+  // Let the real background sender poll before giving it any confirmation.
+  await delay(2200);
+  assert.deepEqual(sent, []);
+
+  for (const { operationId } of drafts) {
+    const { delivery } = await preview(operationId);
+    const confirm = { action: "confirm_send", revision: delivery.revision };
+    const confirmations = await Promise.all([review(operationId, confirm), review(operationId, confirm)]);
+    assert.ok(confirmations.every((item) => !item.error));
+  }
+  for (let attempt = 0; attempt < 50; attempt++) {
+    if ((await Promise.all(drafts.map(({ operationId }) => preview(operationId)))).every(({ delivery }) => delivery.status === "submitted")) break;
+    await delay(20);
+  }
+  assert.equal(sent.length, 3);
+  assert.deepEqual(sent.map(({ token, message }) => [token, message.subject, message.toRecipients.map(({ emailAddress }) => emailAddress.address)]), [
+    ["Bearer " + sender, "Fixture report", request.recipients],
+    ["Bearer " + sender, "Fixture report", request.recipients],
+    ["Bearer " + sender, "Fwd: Incoming fixture", ["legacy@example.invalid"]],
+  ]);
+  for (const { operationId } of drafts) {
+    const card = await preview(operationId);
+    assert.equal(card.delivery.status, "submitted");
+    assert.equal((await review(operationId, { action: "confirm_send", revision: card.delivery.revision })).mailDraft.delivery.status, "submitted");
+  }
+  assert.equal(sent.length, 3);
+
+  const stale = (await chat(request)).structuredContent;
+  const revision = (await preview(stale.operationId)).delivery.revision;
+  assert.equal((await call({ op: "update", profile: { defaultMailboxId: null } })).bot.defaultMailboxId, null);
+  const invalidated = (await preview(stale.operationId)).delivery;
+  assert.equal(invalidated.status, "invalidated");
+  assert.equal(invalidated.errorCode, "MAIL_DEFAULT_CHANGED");
+  const runStatus = (await call({ op: "mail", change: { action: "run_status", agentId: chatId } })).mail.statuses;
+  assert.ok(runStatus.includes("invalidated"));
+  const fromNoDefault = (await chat({ ...request, sender: "Billing" })).structuredContent;
+  const suggested = (await preview(fromNoDefault.operationId)).delivery;
+  assert.equal(suggested.suggestedSenderId, other);
+  const userSelected = (await review(fromNoDefault.operationId, { action: "select_sender", connectionId: sender,
+    revision: suggested.revision })).mailDraft.delivery;
+  assert.equal(userSelected.from, "work@example.invalid");
+  assert.notEqual(userSelected.revision, suggested.revision);
+  assert.equal((await call({ op: "update", profile: { defaultMailboxId: sender } })).bot.defaultMailboxId, sender);
+  const invalidConfirmation = (await review(stale.operationId, { action: "confirm_send", revision })).mailDraft.delivery;
+  assert.equal(invalidConfirmation.status, "invalidated");
+  assert.equal(invalidConfirmation.errorCode, "MAIL_DEFAULT_CHANGED");
+  assert.equal((await preview(fromNoDefault.operationId)).delivery.status, "invalidated");
+  const readSettings = async () => (await call({ op: "mail-settings", change: { action: "list" } })).mail.connections;
+  const setExemptions = async (actions) => {
+    const account = (await readSettings()).find(({ id }) => id === sender);
+    return call({ op: "mail-settings", change: { action: "review_exemptions", id: sender, revision: account.revision,
+      exemption: { botId, actions } } });
+  };
+  const configured = await setExemptions(["sendChat", "sendSchedule", "sendEvent"]);
+  assert.equal(configured.error, undefined);
+  const eventInput = { recipients: ["audit@example.invalid"], draft: { subject: "Exempt event", bodyText: "Fixture" } };
+  for (const [tool, input] of [[chat, { ...request, draft: { ...request.draft, subject: "Exempt chat" } }],
+    [scheduled, { ...request, draft: { ...request.draft, subject: "Exempt schedule" } }], [incoming, eventInput]]) {
+    const result = (await tool(input)).structuredContent;
+    assert.equal(result.status, "queued");
+  }
+  for (let attempt = 0; attempt < 50 && sent.length < 6; attempt++) await delay(20);
+  assert.deepEqual(sent.slice(3).map(({ message }) => message.subject), ["Exempt chat", "Exempt schedule", "Exempt event"]);
+  assert.equal((await call({ op: "update", profile: { defaultMailboxId: null } })).bot.defaultMailboxId, null);
+  const anonymous = (await chat({ ...request, draft: { ...request.draft, subject: "Select exempt sender" } })).structuredContent;
+  const { delivery, exemptSenderIds } = await preview(anonymous.operationId);
+  assert.deepEqual(exemptSenderIds, [sender]);
+  assert.equal(delivery.status, "awaiting_confirmation");
+  const selectedSender = await review(anonymous.operationId, { action: "select_sender", connectionId: sender,
+    revision: delivery.revision, sendIfExempt: true });
+  assert.equal(selectedSender.mailDraft.delivery.status, "queued");
+  for (let attempt = 0; attempt < 50; attempt++) {
+    if ((await preview(anonymous.operationId)).delivery.status === "submitted") break;
+    await delay(20);
+  }
+  assert.equal(sent.at(-1).message.subject, "Select exempt sender");
+  assert.equal((await call({ op: "update", profile: { defaultMailboxId: sender } })).bot.defaultMailboxId, sender);
+  assert.equal((await setExemptions([])).error, undefined);
+
+  const beforeRevoke = (await chat(request)).structuredContent;
+  const authorizedRevision = (await preview(beforeRevoke.operationId)).delivery.revision;
+  const revoked = await call({ op: "mail-settings", change: { action: "revoke_send", id: sender } });
+  assert.equal(revoked.error, undefined);
+  assert.match((await chat(request)).text, /MAIL_DEFAULT_UNAVAILABLE/);
+  assert.deepEqual((await call({ op: "mail", change: { action: "list" } })).mail.defaultMailboxIssue, { id: sender, reason: "send_disabled" });
+  assert.equal((await review(beforeRevoke.operationId, { action: "confirm_send", revision: authorizedRevision })).error, "MAIL_SEND_NOT_AUTHORIZED");
+  assert.equal((await preview(beforeRevoke.operationId)).delivery.status, "awaiting_confirmation");
+
+  assert.equal((await call({ op: "update", profile: { defaultMailboxId: other } })).bot.defaultMailboxId, other);
+  const mailStatus = async () => (await call({ op: "mail", change: { action: "list" } })).mail.defaultMailboxIssue?.reason;
+  const mailConnections = createMailConnections(root);
+  await mailConnections.status(await mailConnections.hostGet(other), "reconnecting");
+  assert.equal(await mailStatus(), "reconnecting");
+  await mailConnections.status(await mailConnections.hostGet(other), "reauthorize");
+  assert.equal(await mailStatus(), "reauthorize");
+  await call({ op: "mail-settings", change: { action: "remove", id: other } });
+  assert.equal(await mailStatus(), "disconnected");
+  assert.equal(sent.length, 7);
+});

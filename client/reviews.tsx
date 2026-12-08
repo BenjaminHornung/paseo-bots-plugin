@@ -11,7 +11,7 @@ import { agentConfigErrorField, changedAgentConfigError } from "./review-content
 import { ReviewDialog } from "./review-dialog";
 import { DialogReviewContent, ReviewPanel, reviewLabels, reviewObjectName, usesReviewDialog } from "./review-panel";
 import { messages } from "./strings";
-import { ActionBar, Button, ModalLoading, Status, ModalText, UiMetrics, useFloatingMessage, wrapRow, type Theme } from "./ui";
+import { ActionBar, Button, CardTitle, ModalLoading, Status, ModalText, UiMetrics, useFloatingMessage, wrapRow, type Theme } from "./ui";
 import { focusFirstControl, observeChatViewport, reviewChangeControl, reviewFocus, reviewKeyboardNavigation } from "./web";
 
 type Resolve = "confirm" | "discard" | "retry";
@@ -165,10 +165,10 @@ export function installReviews(client: PluginClientContext, cache: QueryClient) 
         if (item.state === "anchor") return null;
         if (item.eventTask) {
           const { botId, taskId, source, waiting } = item.eventTask;
-          const connect = source !== "paseo" && <QueryClientProvider client={cache}>
+          const connect = (source === "webhook" || source === "github") && <QueryClientProvider client={cache}>
             <EventConnectionButton {...{ theme, taskId, source }} hostId={host.id} id={botId} />
           </QueryClientProvider>;
-          return <EventNotice key={item.id} theme={theme} testID="bot-event-saved" title={t("eventSaved")} action={connect}>
+          return <EventNotice key={item.id} theme={theme} testID="bot-event-saved" icon="CircleCheck" tone={theme.colors.statusSuccess} title={t("eventSaved")} action={connect}>
             <ModalText theme={theme} size="caption" muted>
               {t(source === "paseo" ? "eventReady" : waiting ? "eventWaiting" : "eventReceiving")}
             </ModalText>
@@ -176,7 +176,7 @@ export function installReviews(client: PluginClientContext, cache: QueryClient) 
         }
         if (item.mcp) {
           const label = item.state === "confirmed" ? (item.mcp.action === "delete" ? "mcpDeleted" : "mcpSaved") : rowLabels[item.state];
-          return <EventNotice key={item.id} theme={theme} testID="bot-mcp-receipt" title={t(label)}>
+          return <EventNotice key={item.id} theme={theme} testID="bot-mcp-receipt" icon={item.state === "confirmed" ? "CircleCheck" : "Info"} title={t(label)}>
             <ModalText theme={theme} muted>{item.mcp.botName} · {item.name}
               {item.mcp.pendingReopen ? " · " + t("mcpPending") : ""}</ModalText>
           </EventNotice>;
@@ -392,7 +392,7 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
       : dialogDraft?.kind === "skill.edit" || dialogDraft?.kind === "skill.manage" ? dialogDraft.owner : name);
     return <>
       <View ref={dialogNotice} testID="paseo-bots-review-trigger">
-        <EventNotice theme={theme} testID={mcp ? "bot-mcp-review" : "paseo-bots-change-review"} title={label}
+        <EventNotice theme={theme} testID={mcp ? "bot-mcp-review" : "paseo-bots-change-review"} title={label} icon={mcp ? "Plug" : "ClipboardCheck"}
           action={<Button theme={theme} label={t("reviewViewChanges")} outline onPress={() => setDialogOpen(true)} />}>
           <ModalText theme={theme} muted>{[mcp?.botName, name, t(state)].filter(Boolean).join(" · ")}</ModalText>
         </EventNotice>
@@ -420,9 +420,11 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
       </ReviewDialog>
     </>;
   }
-  const identity = <ModalText theme={theme} strong numberOfLines={2}>{name || t("reviewOpen")}</ModalText>;
-  const status = <ModalText theme={theme} muted size="caption">{t(state)}</ModalText>;
-  const action = title && <ModalText theme={theme} muted size="caption">{title}</ModalText>;
+  const icon = active?.kind === "event-task.change" ? "Zap" : active?.kind === "task.change" ? "CalendarClock"
+    : active?.kind === "bot.create" ? "Bot" : "ClipboardCheck";
+  const identity = <CardTitle theme={theme} icon={icon}>{name || t("reviewOpen")}</CardTitle>;
+  const status = <ModalText theme={theme} muted>{t(state)}</ModalText>;
+  const action = title && <ModalText theme={theme} muted>{title}</ModalText>;
   return <View ref={card} testID="paseo-bots-review-card" onLayout={({ nativeEvent }) => {
     setWidth(nativeEvent.layout.width);
     if (showDetails.current) {
@@ -430,11 +432,12 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
       reviewFocus(card.current)?.reveal();
     }
   }} style={{
-    maxHeight, borderWidth: 1, borderColor: theme.colors.border, borderRadius: 8, backgroundColor: theme.colors.surface1,
+    maxHeight, borderWidth: 1, borderColor: theme.colors.border, borderRadius: 12, backgroundColor: theme.colors.surface0,
   }}>
-    <View testID="paseo-bots-review-header" style={{ gap: 4, padding: 12 }} accessibilityLiveRegion="polite">
+    <View testID="paseo-bots-review-header" style={{ gap: 4, paddingHorizontal: 16, paddingVertical: 12,
+      borderBottomWidth: active ? 1 : 0, borderColor: theme.colors.border }} accessibilityLiveRegion="polite">
       {active?.kind === "event-task.change" ? <View style={{ ...wrapRow, justifyContent: "space-between" }}>
-        <ModalText theme={theme} strong>{title}</ModalText>{status}
+        <CardTitle theme={theme} icon={icon}>{title}</CardTitle>{status}
       </View> : active?.kind === "bot.create" ? <View style={{ ...wrapRow, justifyContent: "space-between", alignItems: "flex-start" }}>
         <View style={{ flex: 1, minWidth: 0, gap: 4 }}>{identity}{status}</View>
         {action}

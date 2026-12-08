@@ -1,10 +1,12 @@
 import { z } from "zod";
+import { mailTrigger } from "./mail.ts";
 
 const choice = z.string().trim().min(1).max(160);
 export const eventAgent = z.object({
   provider: choice, model: choice, modeId: choice, thinkingOptionId: choice.optional(),
 });
 export const eventTrigger = z.discriminatedUnion("source", [
+  mailTrigger,
   z.object({ source: z.literal("webhook"), event: z.literal("request") }),
   z.object({ source: z.literal("github"), event: z.enum(["pull_request", "issues"]),
     repository: z.string().trim().max(200).regex(/^[\w.-]+\/[\w.-]+$/).transform((value) => value.toLowerCase()) }),
@@ -15,7 +17,8 @@ export const eventTaskConfig = z.object({
 });
 export const eventTask = eventTaskConfig.extend({
   id: z.uuid(), revision: z.number().int().positive(), enabled: z.boolean(),
-  receivedAt: z.string().optional(), blocked: z.enum(["BOT_PROVIDER_UNAVAILABLE", "BOT_MODEL_UNAVAILABLE",
+  receivedAt: z.string().optional(),
+  mailStatus: z.enum(["listening", "reconnecting", "reauthorize", "reset", "gap"]).optional(), blocked: z.enum(["BOT_PROVIDER_UNAVAILABLE", "BOT_MODEL_UNAVAILABLE",
     "BOT_MODE_UNAVAILABLE", "BOT_THINKING_UNAVAILABLE"]).optional(),
 });
 const target = { id: z.uuid(), revision: z.number().int().positive() };
@@ -34,6 +37,7 @@ export const eventTaskReview = z.object({
 });
 export const eventConnection = z.object({ url: z.string(), secret: z.string(), localOrigin: z.string() });
 export const eventSources = [
+  { source: "email", events: ["message_received"], requiredFields: [], setup: "prepare_mail_event" },
   { source: "webhook", events: ["request"], requiredFields: [] },
   { source: "github", events: ["pull_request", "issues"], requiredFields: ["repository"] },
   { source: "paseo", events: ["turn_finished"], requiredFields: [], scope: "current_bot_chat" },

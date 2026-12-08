@@ -2,7 +2,11 @@ import { useSettings, useTranslation, type PluginSurfaceProps } from "@getpaseo/
 import { SettingsAction, SettingsCard, SettingsRow, SettingsSection, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import { approvalSettings } from "../shared/approval-settings";
 import { messages } from "./strings";
-import { ModalLoading } from "./ui";
+import { useEffect, useState } from "react";
+import { Pressable, View } from "react-native";
+import { useAssistantData } from "./data";
+import { MailManagement } from "./mail-settings";
+import { ModalText, wrapRow, useUiMetrics, ModalLoading } from "./ui";
 
 export function ApprovalSettings({ theme }: PluginSurfaceProps) {
   const { t } = useTranslation(messages);
@@ -25,4 +29,24 @@ export function ApprovalSettings({ theme }: PluginSurfaceProps) {
       </> : <SettingsAction label={t("failed")} actionLabel={t("retry")} onPress={settings.reload} />}
     </SettingsCard>
   </SettingsSection>;
+}
+
+export function BotPluginSettings(props: PluginSurfaceProps & { mailInitially?: boolean }) {
+  const { theme, host, mailInitially } = props;
+  const data = useAssistantData();
+  const { t } = data;
+  const { target } = useUiMetrics();
+  const [mail, setMail] = useState(!!mailInitially);
+  useEffect(() => { if (mailInitially) setMail(true); }, [mailInitially]);
+  return <View style={{ gap: 16 }}>
+    <View accessibilityRole="tablist" accessibilityLabel={t("pluginSettings")} style={wrapRow}>
+      {[false, true].map((value) => <Pressable key={String(value)} accessibilityRole="tab"
+        accessibilityState={{ selected: mail === value }} onPress={() => setMail(value)}
+        style={{ minHeight: target, justifyContent: "center", padding: 8, borderRadius: 8, backgroundColor: mail === value ? theme.colors.surface2 : "transparent" }}>
+        <ModalText theme={theme} strong={mail === value}>{t(value ? "mailManage" : "pluginBasics")}</ModalText>
+      </Pressable>)}
+    </View>
+    <View role="tabpanel">{mail ? <MailManagement theme={theme} data={data} hostId={host.id} id="" />
+      : <ApprovalSettings {...props} />}</View>
+  </View>;
 }

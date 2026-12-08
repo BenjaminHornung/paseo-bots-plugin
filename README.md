@@ -70,3 +70,9 @@ The runtime ID is `personal-assistants`. Reload a local installation with `paseo
 ## License
 
 [MIT](LICENSE)
+
+### Email event tasks
+
+Connect a mailbox under **Settings → Paseo Bots → Manage email** to make it available to Bots on that host. In the Bot settings, open **Tasks → Event tasks → Email → New mail received** and select a connected mailbox and folder. Optionally choose a sending account under **Bot settings → Role → Default mailbox**. Without a default, choose the sender on the review card. The Bot drafts recipients and content from the request or task, and sending from chat, schedules, or email events requires review by default. In Email management, users can configure review exemptions per Bot and mailbox. Marking specific messages as read is exempt by default.
+
+Set `PASEO_BOTS_MICROSOFT_CLIENT_ID` in the **Paseo daemon's** environment before starting it to enable Outlook.com and Microsoft 365. Use the application ID of an Entra public client that supports personal and organizational Microsoft accounts, with public client flows enabled. The sign-in uses delegated `User.Read`, `Mail.Read`, and `offline_access` scopes. Sending requires separate consent for `Mail.Send`. Marking mail as read and moving mail to Trash require `Mail.ReadWrite` consent. Device authorization uses the tenant's global Microsoft endpoints and requires no client secret.

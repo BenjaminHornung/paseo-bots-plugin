@@ -77,7 +77,10 @@ function refresh(cache: QueryClient, target: ChangeTarget) {
     const eventScope = ["assistants", target.id, "event-tasks"];
     return Promise.all([detail, cache.invalidateQueries({ queryKey: target.hostId ? [...eventScope, target.hostId] : eventScope })]);
   }
-  return target.area === "profile" ? Promise.all([detail, cache.invalidateQueries(list)]) : detail;
+  if (target.area !== "profile") return detail;
+  const cards = ["mail-card", target.id];
+  return Promise.all([detail, cache.invalidateQueries(list),
+    cache.invalidateQueries({ queryKey: target.hostId ? [...cards, target.hostId] : cards })]);
 }
 
 export function useAssistantChanges() {
@@ -98,6 +101,36 @@ export function assistantErrorKey(code: string) {
     case "MCP_OPEN_FAILED": return "mcpOpenFailed";
     case "MCP_REOPEN_FAILED": return "mcpReopenFailed";
     case "MCP_PROVIDER_UNSUPPORTED": return "mcpUnsupported";
+    case "MAIL_REFERENCE_EXPIRED": return "mailReferenceExpired";
+    case "MAIL_WRITE_AUTH_REQUIRED": return "mailWriteAuth";
+    case "MAIL_TRASH_UNAVAILABLE": return "mailTrashUnavailable";
+    case "MAIL_SINGLE_FOLDER_REQUIRED": return "mailSingleFolder";
+    case "MAIL_CONNECTION_NOT_FOUND": return "mailAccountUnavailable";
+    case "MAIL_PERMISSION_DENIED": return "mailAccessDenied";
+    case "MAIL_CONNECTION_EXISTS": return "mailAlreadyConnected";
+    case "MAIL_CONNECTION_CHANGED": return "mailChanged";
+    case "MAIL_MICROSOFT_NOT_CONFIGURED": return "mailMicrosoftMissing";
+    case "MAIL_ACCOUNT_MISMATCH": return "mailAccountMismatch";
+    case "MAIL_REAUTHORIZE": return "mailReauthorize";
+    case "MAIL_RECONNECTING": return "mailReconnecting";
+    case "MAIL_RATE_LIMITED": return "mailReconnecting";
+    case "MAIL_CONNECTION_FAILED": return "mailConnectionFailed";
+    case "MAIL_ORGANIZATION_BLOCKED": return "mailOrgBlocked";
+    case "MAIL_AUTH_DECLINED": return "mailDeclined";
+    case "MAIL_CODE_EXPIRED": return "mailExpired";
+    case "MAIL_FOLDER_NOT_FOUND": return "mailFolderMissing";
+    case "MAIL_CONTENT_UNAVAILABLE": return "mailContentUnavailable";
+    case "MAIL_ACCESS_SHARED": return "mailAccessShared";
+    case "MAIL_EXEMPTION_CHANGED": return "mailReviewExemptionChanged";
+    case "MAIL_DEFAULT_CHANGED": return "mailDefaultChanged";
+    case "MAIL_DEFAULT_UNAVAILABLE": return "mailDefaultUnavailable";
+    case "MAIL_DEFAULT_CONFLICT": return "mailDefaultConflict";
+    case "MAIL_DRAFT_NOT_FOUND":
+    case "MAIL_SEND_REVIEW_REQUIRED": return "mailReviewAgain";
+    case "MAIL_SEND_REJECTED": return "mailSendRejected";
+    case "MAIL_SEND_NOT_AUTHORIZED": return "mailSendDenied";
+    case "MAIL_DRAFT_CANCELLED": return "mailDraftCancelled";
+    case "MAIL_SEND_RESULT_UNKNOWN": return "mailSendUnknown";
     case "EVENT_TASK_CHANGED": return "eventChanged";
     case "EVENT_RECEIVER_UNAVAILABLE": return "eventReceiverUnavailable";
     case "TRIGGER_CHANGED": return "hubNeedsReview";
@@ -136,7 +169,7 @@ export function assistantErrorKey(code: string) {
 
 export function useAssistantData(live = false) {
   const invoke = useRpc(assistantRpc);
-  const { t } = useTranslation(messages);
+  const { t, locale } = useTranslation(messages);
   const cache = useQueryClient();
   const [error, setError] = useState("");
   const call = useCallback(async (input: Parameters<typeof invoke>[0]) => {
@@ -189,7 +222,7 @@ export function useAssistantData(live = false) {
       return null;
     }
   }
-  return { call, change, label, error, setError, pending: mutation.isPending, pendingInput: mutation.isPending ? mutation.variables : undefined, t };
+  return { call, change, label, error, setError, pending: mutation.isPending, pendingInput: mutation.isPending ? mutation.variables : undefined, t, locale };
 }
 
 export type AssistantData = ReturnType<typeof useAssistantData>;

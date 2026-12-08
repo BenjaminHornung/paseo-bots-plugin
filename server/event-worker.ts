@@ -6,6 +6,7 @@ import { eventRunWasRecentlyUpdated, eventTurnError, findEventRunTurn, shortEven
 import { readScheduleReportText } from "./schedule-reports.ts";
 
 type WorkerOptions = {
+  canStart?: (run: EventRun) => Promise<boolean>;
   tasks: EventTasks;
   signal: AbortSignal;
   withDaemon<T>(work: (paseo: PaseoApi) => Promise<T>): Promise<T>;
@@ -32,7 +33,7 @@ function belongs(agent: PaseoAgent, run: EventRun) {
   return agent.id === run.id && agent.metadata?.[EVENT_RUN_KEY] === run.id && agent.background;
 }
 
-export function createEventWorker({ tasks, signal, withDaemon, cancel, bot, workspace, config, redactError = async (_botId, message) => message, report, notify }: WorkerOptions) {
+export function createEventWorker({ tasks, signal, withDaemon, cancel, bot, workspace, config, canStart, redactError = async (_botId, message) => message, report, notify }: WorkerOptions) {
   async function launch(paseo: PaseoApi, run: EventRun) {
     const owner = await bot(run.botId);
     if (!owner?.chatId) {
@@ -50,6 +51,11 @@ export function createEventWorker({ tasks, signal, withDaemon, cancel, bot, work
       return;
     }
     const workspaceId = await workspace(paseo, owner.cwd);
+    if (canStart && !await canStart(run)) {
+      await tasks.finish(run.id, "failed", { failure: "MAIL_PERMISSION_DENIED" });
+      notify(run.botId);
+      return;
+    }
     if (signal.aborted || !await tasks.claim(run.id, owner.chatId)) return;
     // The persisted claim is written before calling the daemon. An ambiguous
     // create is reconciled by ID on the next pass, without sending the prompt again.
