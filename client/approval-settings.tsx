@@ -51,19 +51,6 @@ function GeneralSettings({ theme, layout }: PluginSurfaceProps) {
   }
 
   return <View style={{ gap: 16 }}>
-    <View style={{ padding: layout.compact ? 12 : 16, borderRadius: 8, gap: 8, backgroundColor: theme.colors.surface2 }}>
-      <Field theme={theme} label={t("globalContext")} placeholder={t("globalContextExample")} value={values.globalContext}
-        maxLength={globalContextLimit} multiline editable={!settings.saving} onChangeText={(globalContext) => edit({ globalContext })} />
-      <Muted theme={theme}>{t("globalContextHint")}</Muted>
-    </View>
-    <SettingsSection title={t("approvals")}>
-      <SettingsCard>
-        {approvalToggles.map(({ key, ...option }) => <SettingsSwitch key={key} label={t(key)}
-          hint={"hint" in option ? t(option.hint) : undefined} value={values[key]} disabled={settings.saving}
-          onValueChange={(value) => edit({ [key]: value })} />)}
-        <SettingsRow label={t("approvalScope")} />
-      </SettingsCard>
-    </SettingsSection>
     <View>
       <Status theme={theme} text={error} />
       <ActionBar>
@@ -79,6 +66,19 @@ function GeneralSettings({ theme, layout }: PluginSurfaceProps) {
           }} />
       </ActionBar>
     </View>
+    <View style={{ padding: layout.compact ? 12 : 16, borderRadius: 8, gap: 8, backgroundColor: theme.colors.surface2 }}>
+      <Field theme={theme} label={t("globalContext")} placeholder={t("globalContextExample")} value={values.globalContext}
+        maxLength={globalContextLimit} multiline editable={!settings.saving} onChangeText={(globalContext) => edit({ globalContext })} />
+      <Muted theme={theme}>{t("globalContextHint")}</Muted>
+    </View>
+    <SettingsSection title={t("approvals")}>
+      <SettingsCard>
+        {approvalToggles.map(({ key, ...option }) => <SettingsSwitch key={key} label={t(key)}
+          hint={"hint" in option ? t(option.hint) : undefined} value={values[key]} disabled={settings.saving}
+          onValueChange={(value) => edit({ [key]: value })} />)}
+        <SettingsRow label={t("approvalScope")} />
+      </SettingsCard>
+    </SettingsSection>
   </View>;
 }
 
