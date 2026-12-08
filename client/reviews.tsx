@@ -8,6 +8,7 @@ import { BotProfileFields } from "./bot-profile-fields";
 import type { ColorValidation } from "./color-picker";
 import { assistantErrorKey, useAssistantData } from "./data";
 import { agentConfigErrorField, changedAgentConfigError } from "./review-content";
+import { Card, CardHeader } from "./rnr/card";
 import { ReviewDialog } from "./review-dialog";
 import { DialogReviewContent, ReviewPanel, reviewLabels, reviewObjectName, usesReviewDialog } from "./review-panel";
 import { messages } from "./strings";
@@ -184,10 +185,10 @@ export function installReviews(client: PluginClientContext, cache: QueryClient) 
         const label = item.created ? "reviewCreated"
           : item.hubAction && item.state === "confirmed" ? (item.hubAction === "bind" ? "hubBound" : "hubUnbound")
           : rowLabels[item.state];
-        return <View key={item.id} testID="paseo-bots-review-receipt" style={{ ...wrapRow, paddingVertical: 4 }} accessibilityLiveRegion="polite">
+        return <Card key={item.id} testID="paseo-bots-review-receipt" style={{ ...wrapRow, paddingVertical: 4 }} accessibilityLiveRegion="polite">
           <ModalText theme={theme} size="caption" strong>{item.name}</ModalText>
           <ModalText theme={theme} size="caption" muted>{t(label)}</ModalText>
-        </View>;
+        </Card>;
       })}
       {isAnchor && <Slot {...{ scope, theme, host, locked }} row={data} />}
     </UiMetrics>;
@@ -399,7 +400,7 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
       </View>
       <ReviewDialog open={dialogOpen} title={label}
         owner={[owner, host.label?.trim() || host.id].filter(Boolean).join(" · ")}
-        closeLabel={t("reviewClose")} theme={theme} onClose={() => {
+        theme={theme} onClose={() => {
           if (locked) return;
           restoreDialogFocus.current = true;
           setDialogOpen(false);
@@ -425,7 +426,7 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
   const identity = <CardTitle theme={theme} icon={icon}>{name || t("reviewOpen")}</CardTitle>;
   const status = <ModalText theme={theme} muted>{t(state)}</ModalText>;
   const action = title && <ModalText theme={theme} muted>{title}</ModalText>;
-  return <View ref={card} testID="paseo-bots-review-card" onLayout={({ nativeEvent }) => {
+  return <Card ref={card} testID="paseo-bots-review-card" onLayout={({ nativeEvent }) => {
     setWidth(nativeEvent.layout.width);
     if (showDetails.current) {
       showDetails.current = false;
@@ -434,7 +435,7 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
   }} style={{
     maxHeight, borderWidth: 1, borderColor: theme.colors.border, borderRadius: 12, backgroundColor: theme.colors.surface0,
   }}>
-    <View testID="paseo-bots-review-header" style={{ gap: 4, paddingHorizontal: 16, paddingVertical: 12,
+    <CardHeader testID="paseo-bots-review-header" style={{ gap: 4, paddingHorizontal: 16, paddingVertical: 12,
       borderBottomWidth: active ? 1 : 0, borderColor: theme.colors.border }} accessibilityLiveRegion="polite">
       {active?.kind === "event-task.change" ? <View style={{ ...wrapRow, justifyContent: "space-between" }}>
         <CardTitle theme={theme} icon={icon}>{title}</CardTitle>{status}
@@ -445,7 +446,7 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
         {identity}
         <View style={{ ...wrapRow, justifyContent: "space-between" }}>{action}{status}</View>
       </>}
-    </View>
+    </CardHeader>
     <ReviewPanel draft={active} {...{ theme, t, pending, selectedTasks, retryingTask, profileExpanded, taskIssue }}
       onProfileToggle={() => setProfileExpanded(!profileExpanded)}
       memoryEnabled={profile?.memoryEnabled ?? true}
@@ -471,5 +472,5 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
       }}
       onRetryTask={(index) => void resolve("retry", index)}
       onRetry={loadFailed ? () => setAttempt((count) => count + 1) : undefined} />
-  </View>;
+  </Card>;
 }

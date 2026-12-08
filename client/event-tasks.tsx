@@ -1,4 +1,5 @@
 import { useCallback, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Card } from "./rnr/card";
 import { useQuery } from "@tanstack/react-query";
 import { copyText, Icon, Modal } from "@getpaseo/plugin/client/ui";
 import { Platform, Pressable, View, useWindowDimensions } from "react-native";
@@ -8,7 +9,7 @@ import type { BotAgentConfig } from "../shared/bots";
 import { eventTaskConfig, eventTrigger, type EventTask, type EventTaskConfig, type EventTaskMutation } from "../shared/event-tasks";
 import { agentChoices, providerLabel, useEventAgentOptions } from "./agent-options";
 import { readableMuted } from "./colors";
-import { AgentSelect } from "./bot-agent-settings";
+import { Select as SharedSelect } from "./rnr/select";
 import { useAssistantData, type AssistantData } from "./data";
 import { ActionBar, Button, CardTitle, CollectionRow, Disclosure, FormCard, TextAction, ConfirmDelete, ErrorDescription, Field, Message, ModalDismiss, ModalLoading, ModalState, ModalText, Muted, useUiMetrics, wrapRow, type Theme } from "./ui";
 
@@ -86,7 +87,7 @@ export function EventNotice({ theme, testID, title, icon = "Zap", tone, action, 
 }) {
   const { fontSize } = useUiMetrics();
   const subtitleHeight = Math.ceil(fontSize * 1.5);
-  return <View testID={testID} accessibilityLiveRegion="polite" style={{
+  return <Card testID={testID} accessibilityLiveRegion="polite" style={{
     gap: 8, borderRadius: 12, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surface0, padding: 16,
   }}>
     <View style={{ ...wrapRow, columnGap: 12, rowGap: 8 }}>
@@ -102,7 +103,7 @@ export function EventNotice({ theme, testID, title, icon = "Zap", tone, action, 
       {action && <View testID={testID + "-action"} style={{ flexShrink: 0, maxWidth: "100%", marginStart: "auto" }}>{action}</View>}
     </View>
     {children && <View testID={testID + "-body"} style={{ gap: 4 }}>{children}</View>}
-  </View>;
+  </Card>;
 }
 
 export function EventFieldRow({ narrow, children }: { narrow: boolean; children: ReactNode }) {
@@ -112,10 +113,10 @@ export function EventFieldRow({ narrow, children }: { narrow: boolean; children:
 export function EventFieldGroup({ theme, narrow, title, testID, children }: {
   theme: Theme; narrow: boolean; title: string; testID: string; children: ReactNode;
 }) {
-  return <View testID={testID} style={{ backgroundColor: theme.colors.surface2, borderRadius: 8, padding: narrow ? 12 : 16, gap: 12 }}>
+  return <Card testID={testID} style={{ backgroundColor: theme.colors.surface2, borderRadius: 8, padding: narrow ? 12 : 16, gap: 12 }}>
     <ModalText theme={theme} strong>{title}</ModalText>
     {children}
-  </View>;
+  </Card>;
 }
 
 export function EventReadField({ theme, label, children, column }: {
@@ -139,7 +140,7 @@ function Select<Value extends string>({ theme, fieldKey, label, value, options, 
   const errorId = useId();
   return <View style={{ ...(narrow ? {} : { flex: 1 }), minWidth: 0, gap: 8 }}>
     <ModalText theme={theme} strong size="caption">{label}</ModalText>
-    <AgentSelect theme={theme} wrapValue={fieldKey === "model"} field={{ key: fieldKey, label, value, choices: options, disabled, change: onChange }}
+    <SharedSelect {...{ theme, label, value, disabled, onChange }} wrapValue={fieldKey === "model"} choices={options}
       error={error} descriptionId={error ? errorId : undefined} expanded={open === fieldKey} onToggle={() => setOpen(open === fieldKey ? undefined : fieldKey)}
       onClose={() => setOpen(undefined)} />
     {error && <ErrorDescription id={errorId} text={error} />}

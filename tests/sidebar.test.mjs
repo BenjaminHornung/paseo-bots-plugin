@@ -632,3 +632,75 @@ test("default mailbox field offers recovery for disabled sending and retries lis
     unregister();
   }
 });
+
+test("the shared Select keeps the selected choice and reports a new value once", () => {
+  const { AgentSelect } = loadModule(resolve(import.meta.dirname, "../client/bot-agent-settings"));
+  const changes = [];
+  let closed = 0;
+  const choices = [{ label: "Webhook", value: "webhook" }, { label: "GitHub", value: "github" }];
+  const markup = renderToStaticMarkup(createElement(AgentSelect, {
+    theme, expanded: true, onToggle() {}, onClose() { closed++; },
+    field: { key: "source", label: "Event source", value: "webhook", choices, change: (value) => changes.push(value) },
+  }));
+
+  assert.match(markup, /role="listbox" aria-label="Event source"/);
+  assert.match(markup, /aria-label="Webhook" aria-selected="true"/);
+  assert.match(markup, /aria-label="GitHub" aria-selected="false"/);
+  pressHandlers.get("Webhook")();
+  assert.deepEqual(changes, []);
+  pressHandlers.get("GitHub")();
+  assert.deepEqual(changes, ["github"]);
+  assert.equal(closed, 2);
+});
+
+test("the review dialog uses the host modal and forwards dismissal", () => {
+  const { ReviewDialog } = loadModule(resolve(import.meta.dirname, "../client/review-dialog"));
+  const kit = stubs["@getpaseo/plugin/client/ui"];
+  const modal = kit.Modal;
+  const native = stubs["react-native"];
+  const view = native.View;
+  const states = [];
+  let onOpenChange;
+  let labelDialog;
+  let closed = 0;
+  kit.Modal = Object.assign((props) => {
+    states.push(props.open);
+    onOpenChange = props.onOpenChange;
+    return props.open ? modal(props) : null;
+  }, { Content: modal.Content });
+  native.View = (props) => {
+    if (props.testID === "paseo-bots-review-dialog") labelDialog = props.ref;
+    return view(props);
+  };
+  try {
+    const props = { title: "Review Bot", owner: "Workspace Bot", theme, onClose() { closed++; } };
+    const markup = renderToStaticMarkup(createElement(ReviewDialog, { ...props, open: true }, "Proposed change"));
+    assert.match(markup, /<section aria-label="Review Bot">/);
+    assert.match(markup, /Workspace Bot/);
+    assert.match(markup, /Proposed change/);
+    const attrs = new Map();
+    const dialog = {
+      hasAttribute: (name) => attrs.has(name),
+      getAttribute: (name) => attrs.get(name),
+      setAttribute: (name, value) => attrs.set(name, value),
+      removeAttribute: (name) => attrs.delete(name),
+    };
+    const content = { closest: () => dialog };
+    labelDialog(content);
+    assert.equal(attrs.get("aria-label"), "Review Bot");
+    labelDialog(null);
+    assert.equal(attrs.has("aria-label"), false);
+    attrs.set("aria-labelledby", "host-modal-title");
+    assert.equal(labelDialog(content), undefined);
+    assert.equal(attrs.has("aria-label"), false);
+    onOpenChange(true);
+    assert.equal(closed, 0);
+    onOpenChange(false);
+    assert.equal(closed, 1);
+    assert.equal(renderToStaticMarkup(createElement(ReviewDialog, { ...props, open: false })), "");
+    assert.deepEqual(states, [true, false]);
+  } finally {
+    kit.Modal = modal;
+    native.View = view;
+  }
+});

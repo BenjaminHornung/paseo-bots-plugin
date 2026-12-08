@@ -7,6 +7,7 @@ import { BOT_METADATA_KEY } from "../shared/bots";
 import { BOT_DELEGATION_ATTACHMENT, DELEGATION_BOT_KEY, DELEGATION_SELECTION_KEY, delegationSelection,
   delegationStarted } from "../shared/delegation";
 import { messages } from "./strings";
+import { Card } from "./rnr/card";
 import { Button, ModalText, UiMetrics, row, wrapRow } from "./ui";
 
 export function DelegationComposerItem({ layout }: PluginComposerItemProps) {
@@ -55,7 +56,7 @@ export function DelegationStarted({ item, theme, layout, openRun }: PluginTimeli
 }) {
   const { t } = useTranslation(messages);
   return <UiMetrics compact={layout.compact || layout.platform !== "web"}>
-    <View style={{ ...wrapRow, gap: 8, borderRadius: 12, borderWidth: 1, borderColor: theme.colors.border,
+    <Card style={{ ...wrapRow, gap: 8, borderRadius: 12, borderWidth: 1, borderColor: theme.colors.border,
       backgroundColor: theme.colors.surface0, padding: 12 }}>
       <View style={{ ...row, flexShrink: 1, minWidth: 0 }}>
         <Icon name="Bot" size={16} color={theme.colors.foregroundMuted} />
@@ -64,6 +65,6 @@ export function DelegationStarted({ item, theme, layout, openRun }: PluginTimeli
       <View style={{ marginStart: "auto" }}>
         <Button theme={theme} label={t("delegationViewRun")} icon="ArrowUpRight" onPress={() => openRun(item.data.agentId)} />
       </View>
-    </View>
+    </Card>
   </UiMetrics>;
 }

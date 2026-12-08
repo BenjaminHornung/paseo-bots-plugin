@@ -1,6 +1,7 @@
 import { useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 import { View, type GestureResponderEvent, type TextInput } from "react-native";
 import { toHex, toHsv, type Hsv } from "./colors";
+import { Card } from "./rnr/card";
 import { Input, Status, row, useUiMetrics, type Theme } from "./ui";
 
 const columns = Array.from({ length: 24 }, (_, index) => index / 23);
@@ -59,7 +60,7 @@ export function ColorPicker({ theme, color, onChange, labels, validationRef }: {
   const marker = { position: "absolute" as const, width: 14, height: 14, borderRadius: 7,
     marginLeft: -7, marginTop: -7, borderWidth: 2, borderColor: hsv.value * (1 - hsv.saturation / 2) > .72 ? "#202020" : "#fff", backgroundColor: color };
 
-  return <View style={{ gap: 12, padding: 16, borderWidth: 1, borderColor: colors.border,
+  return <Card style={{ gap: 12, padding: 16, borderWidth: 1, borderColor: colors.border,
     borderRadius: 12, backgroundColor: colors.surface1 }}>
     <View testID="paseo-bot-color-field" accessibilityLabel={labels.field}
       onLayout={({ nativeEvent }) => setFieldWidth(nativeEvent.layout.width)}
@@ -99,5 +100,5 @@ export function ColorPicker({ theme, color, onChange, labels, validationRef }: {
           fontFamily, fontSize, fontVariant: ["tabular-nums"] }} />
     </View>
     {invalid && <View nativeID={errorId}><Status theme={theme} text={labels.invalidHex} /></View>}
-  </View>;
+  </Card>;
 }
