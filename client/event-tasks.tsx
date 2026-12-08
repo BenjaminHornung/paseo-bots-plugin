@@ -133,14 +133,14 @@ export function EventReadField({ theme, label, children, column }: {
   </View>;
 }
 
-function Select<Value extends string>({ theme, fieldKey, label, value, options, onChange, disabled, open, setOpen, narrow, error }: {
+function Select<Value extends string>({ theme, fieldKey, label, value, options, onChange, disabled, open, setOpen, narrow, error, placeholder, displayValue }: {
   theme: Theme; fieldKey: string; label: string; value: Value; options: readonly { value: Value; label: string }[];
-  onChange(value: Value): void; disabled?: boolean; open?: string; setOpen(value: string | undefined): void; narrow: boolean; error?: string;
+  onChange(value: Value): void; disabled?: boolean; open?: string; setOpen(value: string | undefined): void; narrow: boolean; error?: string; placeholder?: string; displayValue?: string;
 }) {
   const errorId = useId();
   return <View style={{ ...(narrow ? {} : { flex: 1 }), minWidth: 0, gap: 8 }}>
     <ModalText theme={theme} strong size="caption">{label}</ModalText>
-    <SharedSelect {...{ theme, label, value, disabled, onChange }} wrapValue={fieldKey === "model"} choices={options}
+    <SharedSelect {...{ theme, label, value, disabled, onChange, placeholder, displayValue }} choices={options}
       error={error} descriptionId={error ? errorId : undefined} expanded={open === fieldKey} onToggle={() => setOpen(open === fieldKey ? undefined : fieldKey)}
       onClose={() => setOpen(undefined)} />
     {error && <ErrorDescription id={errorId} text={error} />}
@@ -214,11 +214,8 @@ export function EventTaskEditor(props: Props & {
   const runtime = useEventAgentOptions(data, hostId, id, choice, defaults, true);
   const { providers, options, provider, model, modeId, models, modes, thinking, thinkingOptionId, valid: configured } = runtime;
   const providerOptions = (providers.data ?? []).map((value) => ({ value, label: providerLabel(value) }));
-  if (provider && !providerOptions.some(({ value }) => provider === value)) providerOptions.unshift({ value: provider, label: providerLabel(provider) });
   const modelOptions = agentChoices(models);
   const modeOptions = agentChoices(modes);
-  if (!models.some(({ id }) => id === model)) modelOptions.unshift({ value: model, label: model || t("eventSelectModel") });
-  if (!modes.some(({ id }) => id === modeId)) modeOptions.unshift({ value: modeId, label: modeId || t("selectSchedulePermissions") });
   const validTrigger = eventTrigger.safeParse(source === "email" ? emailDraft : { source, event, repository });
   const saved = task && { id: task.id, revision: task.revision };
 
@@ -263,13 +260,14 @@ export function EventTaskEditor(props: Props & {
 
   const agentFields = <>
       <EventFieldRow narrow={narrow}>
-        <Select {...layout} fieldKey="provider" error={attempted ? runtime.providerError : undefined} label={t("botProvider")} value={provider} options={providerOptions} disabled={pending || !providers.data?.length}
+        <Select {...layout} fieldKey="provider" error={attempted ? runtime.providerError : undefined} label={t("botProvider")} value={provider} options={providerOptions} placeholder={t("eventProviderRequired")}
+          displayValue={provider ? providerLabel(provider) : undefined} disabled={pending || !providers.data?.length}
           onChange={(provider) => { setError(""); setChoice({ provider }); }} />
-        <Select {...layout} fieldKey="model" error={attempted ? runtime.modelError : undefined} label={t("scheduleModel")} value={model} options={modelOptions} disabled={pending || !models.length}
+        <Select {...layout} fieldKey="model" error={attempted ? runtime.modelError : undefined} label={t("scheduleModel")} value={model} options={modelOptions} placeholder={t("eventSelectModel")} disabled={pending || !models.length}
           onChange={(model) => setChoice((previous) => ({ ...previous, model, thinkingOptionId: undefined }))} />
       </EventFieldRow>
       <EventFieldRow narrow={narrow}>
-        <Select {...layout} fieldKey="permission" error={attempted ? runtime.modeError : undefined} label={t("schedulePermissions")} value={modeId} options={modeOptions} disabled={pending || !modes.length}
+        <Select {...layout} fieldKey="permission" error={attempted ? runtime.modeError : undefined} label={t("schedulePermissions")} value={modeId} options={modeOptions} placeholder={t("selectSchedulePermissions")} disabled={pending || !modes.length}
           onChange={(modeId) => setChoice((previous) => ({ ...previous, modeId }))} />
         {(thinking.length > 0 || thinkingOptionId) ? <Select {...layout} fieldKey="thinking" error={attempted ? runtime.thinkingError : undefined} label={t("scheduleThinking")} value={choice.thinkingOptionId ?? ""} disabled={pending}
           options={[{ value: "", label: t("agentDefault") }, ...agentChoices(thinking)]}

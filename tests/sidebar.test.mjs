@@ -704,3 +704,31 @@ test("the review dialog uses the host modal and forwards dismissal", () => {
     native.View = view;
   }
 });
+
+test("a Select placeholder stays in the trigger and never appears as an option", () => {
+  const { Select } = loadModule(resolve(import.meta.dirname, "../client/rnr/select"));
+  const changes = [];
+  const props = {
+    theme, label: "Mailbox", value: "", placeholder: "Choose a mailbox", expanded: true,
+    onToggle() {}, onClose() {}, onChange: (value) => changes.push(value),
+  };
+  const mailbox = { value: "work", label: "Work mailbox" };
+  const markup = renderToStaticMarkup(createElement(Select, {
+    ...props, choices: [{ value: "", label: props.placeholder }, mailbox],
+  }));
+  assert.match(markup, /<button aria-label="Mailbox">.*Choose a mailbox.*<\/button>/);
+  assert.doesNotMatch(markup, /aria-label="Choose a mailbox"/);
+  assert.match(markup, /aria-label="Work mailbox" aria-selected="false"/);
+  pressHandlers.get(mailbox.label)();
+  assert.deepEqual(changes, ["work"]);
+
+  const empty = renderToStaticMarkup(createElement(Select, { ...props, choices: [] }));
+  assert.match(empty, /Choose a mailbox/);
+  assert.doesNotMatch(empty, /role="listbox"/);
+
+  const defaults = renderToStaticMarkup(createElement(Select, {
+    ...props, value: "work", placeholder: undefined,
+    choices: [{ value: "", label: "Use provider default" }, mailbox],
+  }));
+  assert.match(defaults, /aria-label="Use provider default"/);
+});

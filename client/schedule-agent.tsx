@@ -1,13 +1,26 @@
-import { useRef, useState } from "react";
-import { SettingsCard, SettingsSelect } from "@getpaseo/plugin/client/ui";
+import { useId, useRef, useState } from "react";
+import { SettingsCard, SettingsRow } from "@getpaseo/plugin/client/ui";
 import { View } from "react-native";
 import { agentChoices, modelThinking, providerLabel, useAgentOptions, useAgentProviders } from "./agent-options";
 import type { EventTask } from "../shared/event-tasks";
 import type { Task, TaskAgent } from "../shared/bots";
 import { isUnattendedMode } from "../shared/task-permissions";
 import type { AssistantData } from "./data";
-import { ActionBar, Button, ModalText, Muted, Status, type Theme } from "./ui";
+import { Select, type SelectProps } from "./rnr/select";
+import { ActionBar, Button, ErrorDescription, ModalText, Muted, Status, type Theme } from "./ui";
 import { focusFirstControl } from "./web";
+
+function ScheduleSelect({ hint, ...props }: Omit<SelectProps<string>, "expanded" | "onToggle" | "onClose" | "descriptionId"> & { hint?: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const errorId = useId();
+  return <SettingsRow label={props.label} hint={hint} error={props.error}>
+    <View style={{ flex: 1, minWidth: 0 }}>
+      <Select {...props} expanded={expanded} onToggle={() => setExpanded((open) => !open)}
+        onClose={() => setExpanded(false)} descriptionId={props.error ? errorId : undefined} />
+      {props.error && <ErrorDescription id={errorId} text={props.error} />}
+    </View>
+  </SettingsRow>;
+}
 
 export function SchedulePermissionSettings({ task, agent, id, hostId, data, theme, onClose }: {
   task: Task | EventTask; agent: TaskAgent; id: string; hostId: string; data: AssistantData; theme: Theme; onClose(): void;
@@ -17,15 +30,12 @@ export function SchedulePermissionSettings({ task, agent, id, hostId, data, them
   const options = useAgentOptions(data, true, { provider: agent.provider }, hostId, id);
   const modes = options.data?.modes ?? [];
   const selected = modes.find(({ id }) => id === modeId);
-  const choices = agentChoices(modes);
-  if (!selected) choices.unshift({ value: modeId, label: modeId || t("agentDefault") });
-
   return <View style={{ gap: 12 }}>
     <ModalText theme={theme} strong>{"revision" in task ? t("eventTasks") : task.name || t("scheduleResult")}</ModalText>
     <SettingsCard>
-      <SettingsSelect label={t("schedulePermissions")} value={modeId} options={choices}
-        hint={selected?.description} disabled={pending || !modes.length}
-        onValueChange={(value) => { setError(""); setModeId(value); }} />
+      <ScheduleSelect theme={theme} label={t("schedulePermissions")} value={modeId} choices={agentChoices(modes)}
+        placeholder={t("agentDefault")} hint={selected?.description} disabled={pending || !modes.length}
+        onChange={(value) => { setError(""); setModeId(value); }} />
     </SettingsCard>
     {options.isPending && <Muted theme={theme}>{t("loading")}</Muted>}
     {options.isError && <View style={{ alignItems: "flex-start", gap: 8 }}>
@@ -60,10 +70,6 @@ export function useScheduleAgent(initial: TaskAgent | undefined, defaults: TaskA
   const permissions = useRef<View>(null);
   const keepingSavedMode = initial && provider === initial.provider && choice.modeId === (initial.modeId ?? "");
   const usesProviderDefault = options.isSuccess && modes.length === 0 && !modeId;
-  const modeOptions = agentChoices(modes);
-  if (!selectedMode) {
-    modeOptions.unshift({ value: modeId, label: modeId || t(keepingSavedMode || usesProviderDefault ? "agentDefault" : "selectSchedulePermissions") });
-  }
   const thinking = modelThinking(modelChoices, choice.model);
   const defaultOption = { value: "", label: t("agentDefault") };
   const configuration = providers.isSuccess && options.isSuccess && (selectedMode || keepingSavedMode || usesProviderDefault) &&
@@ -77,23 +83,21 @@ export function useScheduleAgent(initial: TaskAgent | undefined, defaults: TaskA
     <Button theme={theme} outline label={t("retry")} onPress={() => { void providers.refetch(); if (provider) void options.refetch(); }} />
   </View> : <View style={{ gap: 12 }}>
     <SettingsCard>
-      <SettingsSelect label={t("scheduleAgent")} value={provider}
-        options={provider && !providerOptions.some(({ value }) => value === provider)
-          ? [{ value: provider, label: providerLabel(provider) }, ...providerOptions] : providerOptions}
-        disabled={pending || !providerOptions.length} onValueChange={(provider) => setChoice({ provider })} />
-      <SettingsSelect label={t("scheduleModel")} value={choice.model ?? ""} disabled={pending || !modelChoices.length}
-        options={[defaultOption, ...agentChoices(modelChoices)]}
-        onValueChange={(model) => setChoice((current) => ({ ...current, model, thinkingOptionId: undefined }))} />
-      {thinking.length > 0 && <SettingsSelect label={t("scheduleThinking")} value={choice.thinkingOptionId ?? ""} disabled={pending}
-        options={[defaultOption, ...agentChoices(thinking)]}
-        onValueChange={(thinkingOptionId) => setChoice((current) => ({ ...current, thinkingOptionId }))} />}
+      <ScheduleSelect theme={theme} label={t("scheduleAgent")} value={provider} choices={providerOptions}
+        placeholder={t("eventProviderRequired")} displayValue={provider ? providerLabel(provider) : undefined}
+        disabled={pending || !providerOptions.length} onChange={(provider) => setChoice({ provider })} />
+      <ScheduleSelect theme={theme} label={t("scheduleModel")} value={choice.model ?? ""} disabled={pending || !modelChoices.length}
+        choices={[defaultOption, ...agentChoices(modelChoices)]}
+        onChange={(model) => setChoice((current) => ({ ...current, model, thinkingOptionId: undefined }))} />
+      {thinking.length > 0 && <ScheduleSelect theme={theme} label={t("scheduleThinking")} value={choice.thinkingOptionId ?? ""} disabled={pending}
+        choices={[defaultOption, ...agentChoices(thinking)]}
+        onChange={(thinkingOptionId) => setChoice((current) => ({ ...current, thinkingOptionId }))} />}
       <View ref={permissions}>
-        <SettingsSelect label={t("schedulePermissions")} value={modeId} options={modeOptions}
+        <ScheduleSelect theme={theme} label={t("schedulePermissions")} value={modeId} choices={agentChoices(modes)}
+          placeholder={t(keepingSavedMode || usesProviderDefault ? "agentDefault" : "selectSchedulePermissions")}
           error={permissionError ? t("selectSchedulePermissions") : undefined}
           hint={selectedMode?.description} disabled={pending || !modes.length}
-          onValueChange={(modeId) => {
-            if (modeId) setChoice((current) => ({ ...current, modeId }));
-          }} />
+          onChange={(modeId) => setChoice((current) => ({ ...current, modeId }))} />
       </View>
     </SettingsCard>
     {configuration ? <Muted theme={theme}>{t(isUnattendedMode(modeId) ? "scheduleUnattended" : "schedulePermissionHint")}</Muted>

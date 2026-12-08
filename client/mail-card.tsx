@@ -149,7 +149,7 @@ function SendReview({ theme, data, delivery, senders, exemptSenderIds, pending, 
       confirm={() => void resolve(selecting ? { action: "select_sender", connectionId, revision: delivery.revision, sendIfExempt }
         : { action: "confirm_send", revision: delivery.revision })} />}>
     {selecting && !!senders.length && <MailSelect theme={theme} label={t("mailSendAccount")} value={connectionId} disabled={pending}
-      choices={[{ value: "", label: t("mailChoose") }, ...senders.map((mailbox) => ({ value: mailbox.id, label: mailboxLabel(mailbox) }))]}
+      placeholder={t("mailChoose")} choices={senders.map((mailbox) => ({ value: mailbox.id, label: mailboxLabel(mailbox) }))}
       onChange={setChosenSenderId} />}
   </MailReviewCard>;
 }
@@ -252,15 +252,16 @@ function AgentFields({ theme, data, choice, setChoice, pending, runtime, attempt
   return <View style={{ gap: 12 }}>
     <View style={{ ...wrapRow, alignItems: "stretch", gap: 10 }}>
       <MailSelect inline theme={theme} label={t("botProvider")} error={attempted ? runtime.providerError : undefined} value={provider} disabled={pending}
-        choices={[{ value: "", label: t("botProvider") }, ...(providers.data ?? []).map((value) => ({ value, label: providerLabel(value) }))]}
+        placeholder={t("eventProviderRequired")} displayValue={provider ? providerLabel(provider) : undefined}
+        choices={(providers.data ?? []).map((value) => ({ value, label: providerLabel(value) }))}
         onChange={(provider) => setChoice({ provider })} />
       <MailSelect inline theme={theme} label={t("scheduleModel")} error={attempted ? runtime.modelError : undefined} value={choice.model ?? ""} disabled={pending || !provider}
-        choices={[{ value: "", label: t("eventSelectModel") }, ...agentChoices(models)]}
+        placeholder={t("eventSelectModel")} choices={agentChoices(models)}
         onChange={(model) => setChoice({ ...choice, model, thinkingOptionId: undefined })} />
     </View>
     <View style={{ ...wrapRow, alignItems: "stretch", gap: 10 }}>
       <MailSelect inline theme={theme} label={t("schedulePermissions")} error={attempted ? runtime.modeError : undefined} value={choice.modeId ?? ""} disabled={pending || !provider}
-        choices={[{ value: "", label: t("selectSchedulePermissions") }, ...agentChoices(modes)]}
+        placeholder={t("selectSchedulePermissions")} choices={agentChoices(modes)}
         onChange={(modeId) => setChoice({ ...choice, modeId })} />
       {(thinking.length > 0 || runtime.thinkingOptionId) && <MailSelect inline theme={theme}
         error={attempted ? runtime.thinkingError : undefined} label={t("scheduleThinking")} value={choice.thinkingOptionId ?? ""} disabled={pending}
@@ -334,7 +335,7 @@ function ManagementCard({ theme, data, id, hostId, management, pending, executin
       label={t(action === "remove" ? "remove" : "save")} danger={action === "remove"}
       disabled={!connection || action === "reconnect" || action === "grant"} />}>
     {action !== "connect" && !request.connectionId && <MailSelect theme={theme} label={t("mailSource")} value={account} disabled={pending}
-      choices={[{ value: "", label: t("mailChoose") }, ...connections.map((mailbox) => ({ value: mailbox.id, label: mailboxLabel(mailbox) }))]}
+      placeholder={t("mailChoose")} choices={connections.map((mailbox) => ({ value: mailbox.id, label: mailboxLabel(mailbox) }))}
       onChange={setAccount} />}
     {action === "rename" && connection && <Field theme={theme} label={t("mailAlias")} value={alias ?? connection.alias ?? ""}
       maxLength={120} onChangeText={setAlias} editable={!pending} />}
