@@ -1,7 +1,7 @@
 import { MailRow, mailDeliveryLabel } from "./mail-settings";
 import { useQuery } from "@tanstack/react-query";
 import { useHosts, usePaseo, useTranslation, type PluginClientContext, type PluginTimelineItemProps } from "@getpaseo/plugin/client";
-import { Icon, Markdown, Modal } from "@getpaseo/plugin/client/ui";
+import { Markdown, Modal } from "@getpaseo/plugin/client/ui";
 import { useRef, useState } from "react";
 import { Linking, View } from "react-native";
 import type { z } from "zod";
@@ -10,6 +10,7 @@ import { useAssistantData } from "./data";
 import { EventTaskEditor, useEventTasks } from "./event-tasks";
 import { SchedulePermissionSettings } from "./schedule-agent";
 import { messages } from "./strings";
+import { Card } from "./rnr/card";
 import { Button, CardTitle, Message, ModalLoading, ModalDismiss, ModalText, UiMetrics, useUiMetrics, wrapRow } from "./ui";
 
 type Props = PluginTimelineItemProps<z.infer<typeof scheduledResult>> & {
@@ -20,11 +21,11 @@ export function ScheduledResult(props: Props) {
   const { item: { data }, theme, layout } = props;
   const { t } = useTranslation(messages);
   return <UiMetrics compact={layout.compact || layout.platform !== "web"}>
-    {data.state === "completed" && data.hubUrl && !data.eventTaskId ? <View style={{ gap: 8, paddingVertical: 8 }}>
+    {data.state === "completed" && data.hubUrl && !data.eventTaskId ? <Card style={{ gap: 8, paddingVertical: 8 }}>
       <CardTitle theme={theme} icon="CircleCheck" tone={theme.colors.statusSuccess}>{data.name || t("scheduleResult")}</CardTitle>
       {data.text && <Markdown>{data.text}</Markdown>}
       <HubActivity theme={theme} url={data.hubUrl} label={t("hubRunLink")} />
-    </View> : <ScheduleNotice {...props} />}
+    </Card> : <ScheduleNotice {...props} />}
   </UiMetrics>;
 }
 
@@ -114,7 +115,7 @@ function ScheduleNotice({ item: { data }, theme, layout, host, openScreen }: Pro
     borderRadius: 12, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surface0, padding: wide ? 16 : 12,
   };
   return <>
-    <View testID={eventTestID} accessibilityLiveRegion={eventTaskId ? "polite" : undefined}
+    <Card testID={eventTestID} accessibilityLiveRegion={eventTaskId ? "polite" : undefined}
       onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)} style={card}>
       <View style={{ ...wrapRow, columnGap: 12, rowGap: 4 }}>
         <View testID={eventTestID && eventTestID + "-title"}
@@ -143,7 +144,7 @@ function ScheduleNotice({ item: { data }, theme, layout, host, openScreen }: Pro
           style={{ ...wrapRow, gap: 8, maxWidth: "100%", alignSelf: "flex-end", marginStart: "auto" }}>{openMail}{button}</View>}
       </View>}
       {data.hubUrl && <HubActivity theme={theme} url={data.hubUrl} label={t("hubRunLink")} />}
-    </View>
+    </Card>
     {mailOpen && <Modal open title={t("mailViewOriginal")} onOpenChange={setMailOpen}>
       <Modal.Content contentContainerStyle={{ paddingHorizontal: inset, paddingVertical: 20 }}>
         {snapshot.isPending ? <ModalLoading theme={theme} label={t("loading")} />

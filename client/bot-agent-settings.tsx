@@ -1,12 +1,11 @@
-import { useCallback, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
-import { Icon } from "@getpaseo/plugin/client/ui";
-import { Platform, Pressable, ScrollView, Switch, View } from "react-native";
+import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
+import { Switch, View } from "react-native";
 import type { BotAgentConfig } from "../shared/bots";
 import { agentChoices, modelThinking, providerLabel, useAgentOptions, useAgentProviders } from "./agent-options";
 import type { AssistantData } from "./data";
-import { Button, Disclosure, ErrorDescription, ModalLoading, ModalText, ReviewControlReveal, row, useFieldStyle, useUiMetrics, type Theme } from "./ui";
+import { Button, Disclosure, ErrorDescription, ModalLoading, ModalText, ReviewControlReveal, row, useUiMetrics, type Theme } from "./ui";
 import type { agentConfigErrorField } from "./review-content";
-import { SelectPopup } from "./select-popup";
+import { Select, type SelectProps } from "./rnr/select";
 
 type Choice<Value extends string = string> = { value: Value; label: string };
 type SelectField<Value extends string = string> = {
@@ -88,7 +87,7 @@ export function BotAgentSettings({ theme, data, id, hostId, config, onChange, pe
     if (canFocus) focusedRequest.current = focusRequest;
   }, [expanded, focusRequest, canFocus, issue?.field, issue?.text, revealControl]);
   return <Disclosure theme={theme} icon="SlidersHorizontal" title={title ?? t("botAdvanced")}
-    summary={agentConfigSummary(config, t("hostDefault"))} expanded={expanded}
+    summary={agentConfigSummary(config, t("hostDefault"))} compactSummary expanded={expanded}
     onToggle={() => { setExpanded(!expanded); setOpen(undefined); }}>
       <View style={{ gap: 10 }}>
         {Array.from({ length: Math.ceil(fields.length / 2) }, (_, index) => <View key={index}
@@ -121,60 +120,8 @@ export function BotAgentSettings({ theme, data, id, hostId, config, onChange, pe
   </Disclosure>;
 }
 
-export function AgentSelect<Value extends string>({ theme, field, expanded, onToggle, onClose, controlRef, descriptionId, error, fillHeight, wrapValue, displayValue, placeholder }: {
-  theme: Theme; field: SelectField<Value>; expanded: boolean; onToggle(): void; onClose(): void;
-  controlRef?: Ref<View>; descriptionId?: string; error?: string; fillHeight?: boolean; wrapValue?: boolean; displayValue?: string; placeholder?: string;
-}) {
-  const { target } = useUiMetrics();
-  const anchor = useRef<View>(null);
-  const [focused, setFocused] = useState(false);
-  const { frame } = useFieldStyle(theme, focused || expanded, !!error);
-  const setAnchor = useCallback((node: View | null) => {
-    anchor.current = node;
-    if (typeof controlRef === "function") return controlRef(node);
-    if (controlRef) controlRef.current = node;
-  }, [controlRef]);
-  const popupId = useId();
-  const visible = expanded && !field.disabled;
-  const web = Platform.OS === "web";
-  useLayoutEffect(() => {
-    if (expanded && field.disabled) onClose();
-  }, [expanded, field.disabled, onClose]);
-  const selectedLabel = displayValue ?? field.choices.find(({ value }) => value === field.value)?.label;
-  const showingPlaceholder = selectedLabel === undefined && !field.value && !!placeholder;
-  const label = selectedLabel ?? (field.value || placeholder || "—");
-  const line = (text: string, wrap = false, muted = false): ReactNode => <View style={{ flex: 1, minWidth: 0 }}>
-    <ModalText theme={theme} numberOfLines={wrap ? undefined : 1} wrap={wrap} muted={muted}>{text}</ModalText>
-  </View>;
-  const options = field.choices.map((item) => <Pressable key={item.value} role={web ? "option" : "button"} tabIndex={web ? -1 : undefined}
-    accessibilityLabel={item.label} aria-selected={web ? field.value === item.value : undefined}
-    accessibilityState={{ selected: field.value === item.value }}
-    onPress={() => {
-      if (web) (anchor.current as unknown as HTMLElement)?.focus({ preventScroll: true });
-      if (item.value !== field.value) field.change(item.value);
-      onClose();
-    }}
-    style={({ hovered, pressed, focused }: { hovered?: boolean; pressed: boolean; focused?: boolean }) => ({
-      ...row, minHeight: target, paddingHorizontal: 8,
-      backgroundColor: hovered || pressed || focused ? theme.colors.surface1 : "transparent",
-      outlineOffset: web ? -2 : undefined,
-    })}>
-    {line(item.label, wrapValue)}
-    {field.value === item.value && <Icon name="Check" size={13} color={theme.colors.accent} />}
-  </Pressable>);
-  return <>
-    <Pressable ref={setAnchor} accessibilityRole="button" accessibilityLabel={field.label} accessibilityValue={{ text: label }}
-      aria-describedby={descriptionId} aria-invalid={!!error || undefined} accessibilityHint={Platform.OS !== "web" ? error : undefined}
-      aria-haspopup={web ? "listbox" : undefined} aria-controls={web && visible ? popupId : undefined}
-      accessibilityState={{ expanded: visible, disabled: field.disabled }} disabled={field.disabled} onPress={onToggle}
-      onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
-      style={{ ...row, ...frame, flexGrow: fillHeight ? 1 : undefined, opacity: field.disabled ? 0.55 : 1 }}>
-      {line(label, wrapValue, showingPlaceholder)}
-      <Icon name="ChevronsUpDown" size={13} color={theme.colors.foregroundMuted} />
-    </Pressable>
-    {visible && <SelectPopup anchor={anchor} id={popupId} label={field.label} theme={theme} onClose={onClose}
-      desiredHeight={Math.min(180, field.choices.length * target + 2)}>
-      {web ? options : <ScrollView keyboardShouldPersistTaps="handled">{options}</ScrollView>}
-    </SelectPopup>}
-  </>;
+export function AgentSelect<Value extends string>({ field, ...props }:
+  Omit<SelectProps<Value>, "label" | "value" | "choices" | "disabled" | "onChange"> & { field: SelectField<Value> }) {
+  return <Select {...props} label={field.label} value={field.value} choices={field.choices}
+    disabled={field.disabled} onChange={field.change} />;
 }

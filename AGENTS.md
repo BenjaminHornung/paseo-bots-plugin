@@ -9,6 +9,8 @@
 ## UI 基线
 
 - 设计、实现或验收界面改动前，先读 [DESIGN.md](DESIGN.md)。
+- 新增或修改公共组件时，优先复用 `client/ui.tsx` 的现有组件。需要新原语时，先查 [React Native Reusables 源码](https://github.com/founded-labs/react-native-reusables/tree/main/packages/registry/src/nativewind/components/ui)，按需复制到 `client/rnr`，保留上游提交、源文件和 MIT 许可。用 React Native `style`、Paseo 主题和 `UiMetrics` 适配，沿用现有依赖和插件构建流程。
+- 宿主负责弹窗、键盘避让、滚动、导航或通知时，优先使用 Paseo SDK 的组件与 API。插件公共组件保留现有名称、调用约定和可访问语义。
 - 改动界面前，先对照同版本 Paseo 的原生侧栏 Session、设置控件或聊天界面。沿用宿主主题色、字重和图标规格，通过 `client/ui.tsx` 的 `UiMetrics` 适配字号和触控尺寸。桌面端跟随 Paseo 的字号设定，原生移动端跟随系统文字缩放。
 - 用户可见文案统一写在 `client/strings.ts`，同步维护英语和简体中文。侧栏标题英文用 `Bot`，中文用「个人助手」。控件保留简短标签和可访问名称。
 

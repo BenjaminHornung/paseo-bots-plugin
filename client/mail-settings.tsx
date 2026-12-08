@@ -7,8 +7,8 @@ import { copyText, Icon } from "@getpaseo/plugin/client/ui";
 import { Image, Linking, Platform, Pressable, View } from "react-native";
 import { address, endpoint, mailFilters, mailOperators, mailPresets, mailProvider, mailRule, microsoft, providerForAddress,
   defaultMailExemptions, mailReviewAction, type MailReviewAction, type mailResponse, type MailChange, type MailConnection, type MailDevice, type MailFilters, type MailProvider, type MailRule, type MailStatus, type MailTrigger } from "../shared/mail";
-import { AgentSelect } from "./bot-agent-settings";
-import { useAssistantData, type AssistantData } from "./data";
+import { Select } from "./rnr/select";
+import type { AssistantData } from "./data";
 import { ActionBar, Button, CollectionRow, ConfirmDelete, Disclosure, ErrorDescription, Field, FormCard, Message, TextAction, ModalLoading, ModalText, Muted, useUiMetrics, wrapRow, type Theme } from "./ui";
 
 type Props = { theme: Theme; data: AssistantData; id: string; hostId?: string };
@@ -67,8 +67,7 @@ export function MailSelect<Value extends string>({ theme, label, value, choices,
   const errorId = useId();
   return <View style={{ ...(inline && { flexGrow: 1, flexBasis: 135 }), minWidth: 0, gap: 8 }}>
     {fieldLabel ?? <ModalText theme={theme} strong size="caption">{label}</ModalText>}
-    <AgentSelect theme={theme} wrapValue={wrapValue} displayValue={displayValue} placeholder={placeholder}
-      field={{ key: label, label, value, choices, disabled, change: onChange }} expanded={expanded}
+    <Select {...{ theme, label, value, choices, disabled, onChange, wrapValue, displayValue, placeholder, expanded }}
       error={error} descriptionId={error ? errorId : undefined}
       onToggle={() => setExpanded(!expanded)} onClose={() => setExpanded(false)} />
     {error && <ErrorDescription id={errorId} text={error} />}

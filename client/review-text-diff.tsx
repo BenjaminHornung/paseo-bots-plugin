@@ -4,6 +4,7 @@ import { useTranslation } from "@getpaseo/plugin/client";
 import { Markdown } from "@getpaseo/plugin/client/ui";
 import { skillMarkdownPreview, textDiff } from "./review-content";
 import { messages } from "./strings";
+import { Card } from "./rnr/card";
 import { Button, ModalText, row, useUiMetrics, type Theme } from "./ui";
 
 export function ReviewDiffCard({ theme, title, preview, markdown, children }: {
@@ -13,7 +14,7 @@ export function ReviewDiffCard({ theme, title, preview, markdown, children }: {
   const [showPreview, setShowPreview] = useState(false);
   const { border, surface0 } = theme.colors;
   const action = t(showPreview ? "reviewViewChanges" : markdown ? "reviewMarkdownPreview" : "preview");
-  return <View style={{ borderWidth: 1, borderColor: border, borderRadius: 8, backgroundColor: surface0, overflow: "hidden" }}>
+  return <Card style={{ borderWidth: 1, borderColor: border, borderRadius: 8, backgroundColor: surface0, overflow: "hidden" }}>
     <View style={{ ...row, paddingLeft: 12, paddingVertical: preview === undefined ? 8 : 0,
       borderBottomWidth: 1, borderColor: border }}>
       <View style={{ flex: 1, minWidth: 0 }}>
@@ -25,7 +26,7 @@ export function ReviewDiffCard({ theme, title, preview, markdown, children }: {
       </View>}
     </View>
     {showPreview ? <View style={{ padding: 12 }}>{preview}</View> : children}
-  </View>;
+  </Card>;
 }
 
 function SkillMarkdownPreview({ theme, content }: { theme: Theme; content: string }) {
