@@ -6,6 +6,7 @@ import { extname, join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { createEventTasks, EVENT_RUN_KEY } from "../server/event-tasks.ts";
+import { createStore } from "../server/store.ts";
 import { DELEGATION_BOT_KEY, DELEGATION_TASK_KEY } from "../shared/delegation.ts";
 
 test("only the Bot's bound or pending Agent receives its prompt and tools", async (t) => {
@@ -712,6 +713,7 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
       background: false,
       labels: {},
       metadata: { "personal-assistants.bot-id": tabBot.id },
+      createdAt: "2026-11-29T10:57:00.000Z",
       updatedAt: "2026-11-29T10:57:00.000Z",
     };
     const helperAgent = {
@@ -730,6 +732,16 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
       metadata: {},
       updatedAt: "2026-11-29T10:59:00.000Z",
     };
+    const older = { ...existingTab, createdAt: "2026-11-29T10:00:00.000Z" };
+    const candidates = [
+      { ...older, id: "foreign-tab", metadata },
+      { ...older, id: "archived-tab", archivedAt: "2026-11-29T10:08:00.000Z" },
+      { ...older, id: "scheduled-tab", labels: { "paseo.schedule-run": "run" } },
+      { ...older, id: "delegated-tab", metadata: { ...older.metadata, [DELEGATION_TASK_KEY]: "ongoing-task" } },
+      { ...helperAgent, workspaceId: existingTab.workspaceId, createdAt: older.createdAt },
+      { ...childTitleAgent, workspaceId: existingTab.workspaceId, createdAt: older.createdAt },
+      existingTab,
+    ];
     let createdExtra = false;
     const isolatedWorkspace = {
       agents: {
@@ -755,7 +767,7 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
           const includesBg = options?.includeBackground === true || options?.filter?.includeBackground === true;
           return {
             entries: includesBg
-              ? [helperAgent, childTitleAgent, existingTab].map((agent) => ({ agent }))
+              ? candidates.map((agent) => ({ agent }))
               : [],
             pageInfo: { nextCursor: null },
           };
@@ -764,11 +776,7 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
           id,
           address: { serverId: "host" },
           ...paseo.agents.ref(id),
-          refresh: async () => ({
-            agent: id === existingTab.id
-              ? existingTab
-              : { id, cwd: tabCwd, background: false, parentAgentId: null, metadata: { "personal-assistants.bot-id": tabBot.id } },
-          }),
+          refresh: async () => ({ agent: candidates.find((agent) => agent.id === id) }),
         }),
       },
     };
@@ -776,5 +784,53 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
     assert.equal(reopenedBot.error, undefined);
     assert.equal(createdExtra, false);
     assert.equal(reopenedBot.agent?.id, existingTab.id);
+  });
+
+  await t.test("a persisted successor keeps its verified secondary MCP access read-only", async () => {
+    const { bot } = await rpc({ op: "create", profile: { name: "MCP successor" } }, { paseo });
+    const store = createStore(join(root, ".."), false);
+    const workspaceId = "verified-workspace";
+    const botCwd = store.workspace(bot.id);
+    await store.bind(bot.id, "archived-main", true, workspaceId);
+    await store.bindSecondaryMcpChat(bot.id, "verified-tab", workspaceId);
+    const { mcpServers: [server] } = await rpc({ op: "mcp", id: bot.id, change: { action: "create",
+      server: { name: "Existing access", enabled: true, connection: { type: "http", url: "http://127.0.0.1:8404/mcp" } },
+    } }, { paseo });
+    await store.bind(bot.id, "verified-tab", false);
+    const tags = { "personal-assistants.bot-id": bot.id };
+    const resumed = request("verified-tab", tags, { cwd: botCwd, workspaceId, provider: "codex", reason: "resume" });
+    await open({ request: resumed }, { paseo });
+    assert.deepEqual(Object.values(resumed.mcpServers), [server.connection]);
+    const tool = resumed.tools.find(({ name }) => name === "bot_mcp");
+    const agent = { id: "verified-tab", cwd: botCwd, workspaceId, metadata: tags, background: false };
+    assert.equal((await tool.execute({ change: { action: "delete", id: server.id, version: server.version } },
+      { agent, paseo })).text, "MCP_READ_ONLY");
+    const scoped = { ...paseo, agents: { ref: () => ({
+      id: agent.id,
+      refresh: async () => ({ agent }),
+      reload: async () => {
+        const reloaded = request(agent.id, tags, { cwd: botCwd, workspaceId, provider: "codex", reason: "refresh" });
+        await open({ request: reloaded }, { paseo });
+        assert.deepEqual(Object.values(reloaded.mcpServers), [server.connection]);
+        return { agent };
+      },
+    }) } };
+    const state = await rpc({ op: "mcp", id: bot.id, change: { action: "reopen" } }, { paseo: scoped });
+    assert.equal(state.error, undefined);
+    assert.equal(state.mcpStatus, "applied");
+
+    await hooks.get("agent.archive.after")({ agent, archivedAt: "2026-12-08T00:00:00.000Z" }, { paseo: {
+      ...scoped, agents: { ...scoped.agents, list: async () => assert.fail("a restored main chat cannot be replaced") },
+    } });
+    assert.equal((await store.get(bot.id)).agentId, agent.id);
+
+    for (const untrusted of [
+      request("forged-tab", tags, { cwd: botCwd, workspaceId, provider: "codex", reason: "resume" }),
+      request("verified-tab", tags, { cwd: botCwd, workspaceId: "other-workspace", provider: "codex", reason: "resume" }),
+    ]) {
+      await open({ request: untrusted }, { paseo });
+      assert.equal(untrusted.mcpServers, undefined);
+      assert.ok(!untrusted.tools.some(({ name }) => name === "bot_mcp"));
+    }
   });
 });
