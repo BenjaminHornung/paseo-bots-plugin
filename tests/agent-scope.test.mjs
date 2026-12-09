@@ -183,6 +183,26 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
     }
     const active = await tryOpen(opened.agentId, metadata);
     assert.deepEqual(Object.values(active.mcpServers), [server.connection]);
+    for (const provider of ["pi", "future-provider"]) {
+      const candidate = await tryOpen(opened.agentId, metadata, { provider });
+      assert.deepEqual(Object.values(candidate.mcpServers), [server.connection]);
+      assert.ok(candidate.tools.some(({ name }) => name === "bot_mcp"));
+      const isolated = await tryOpen("another-bot-chat", {}, { provider });
+      assert.deepEqual(isolated.mcpServers, {});
+      assert.ok(!isolated.tools.some(({ name }) => name === "bot_mcp"));
+    }
+    for (const [status, capabilities, expected] of [
+      ["idle", { supportsMcpServers: true }, "pending"],
+      ["idle", { supportsMcpServers: false }, "unsupported"],
+      ["idle", { supportsMcpServers: true, supportsHttpMcpServers: false }, "unsupported"],
+      ["closed", { supportsMcpServers: false }, "pending"],
+    ]) {
+      const scoped = { ...paseo, agents: { ref: () => ({ refresh: async () => ({
+        agent: { provider: "future-provider", status, capabilities },
+      }) }) } };
+      const state = await rpc({ ...settings, change: { action: "list" } }, { paseo: scoped });
+      assert.equal(state.mcpStatus, expected);
+    }
     assert.ok(!JSON.stringify(active.appendSystemPrompt).includes(server.connection.url));
     const tool = active.tools.find(({ name }) => name === "bot_mcp");
     const agent = { id: opened.agentId, cwd, provider: "codex", workspaceId: workspace.id, metadata, background: false };

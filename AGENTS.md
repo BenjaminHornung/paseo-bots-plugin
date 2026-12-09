@@ -40,6 +40,8 @@
 
 ## Host compatibility
 
+- Build shared Bot features for every Paseo Agent provider, including providers added after the plugin ships. Use shared session APIs and detect the capabilities the host or session exposes. Avoid provider-name allowlists and defaults that assume one provider.
+- For a capability-dependent feature, document the upstream API or adapter requirement, the behavior when support is absent or unknown, and what you actually verified. Cover a non-default provider and an unknown provider ID in controlled tests. Report which real providers and host versions you tested.
 - Maintain `@getpaseo/plugin`, `@getpaseo/client`, `@getpaseo/protocol`, and `requirements.paseo` in `paseo-plugin.json` independently. Set the minimum host version based on actual compatibility. A dependency upgrade alone does not justify raising it.
 - Before relying on APIs, protocols, or behavior absent from older hosts, prefer capability detection or a compatible fallback. Raise the minimum only if a specific dependency cannot support older hosts. In the pull request, identify that dependency, the first host version that supports it, and the results of an isolated smoke test on the oldest supported version.
 
