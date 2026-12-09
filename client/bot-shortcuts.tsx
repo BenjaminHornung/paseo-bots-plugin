@@ -74,10 +74,15 @@ export function subscribeToAgentFocus(update: () => void) {
   observer?.observe(document.body, {
     childList: true, subtree: true, attributes: true, attributeFilter: ["aria-selected"],
   });
+  // A cached workspace can take focus before Paseo commits its new URL.
+  const view: (Window & { navigation?: unknown }) | null = document.defaultView;
+  const navigation = view?.navigation instanceof EventTarget ? view.navigation : undefined;
+  navigation?.addEventListener("currententrychange", update);
   globalThis.addEventListener?.("popstate", update);
   return () => {
     disconnect();
     observer?.disconnect();
+    navigation?.removeEventListener("currententrychange", update);
     globalThis.removeEventListener?.("popstate", update);
   };
 }

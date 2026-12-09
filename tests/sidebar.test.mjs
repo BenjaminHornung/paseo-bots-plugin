@@ -16,6 +16,7 @@ let focusedComposers = [];
 let onAssistantChange;
 let sidebarSettings;
 let updateBot;
+let openBotRequest;
 const opened = { kind: "agent", id: "agent", hostId: "host", key: '["host","agent"]' };
 const pressHandlers = new Map();
 const pressStyles = new Map();
@@ -46,6 +47,7 @@ const stubs = {
       requests.push(request);
       if (request.op === "update" && updateBot) return updateBot(request);
       if (request.op === "open") {
+        if (openBotRequest) return openBotRequest(request);
         const hostId = request.hostId ?? opened.hostId;
         return { agent: { ...opened, hostId, key: JSON.stringify([hostId, opened.id]) } };
       }
@@ -282,6 +284,93 @@ test("a Bot row requests native chat navigation by agent reference", async () =>
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(requests.slice(previousRequests), [{ op: "open", id: fixture.id, hostId: "host" }, { op: "list", knownHostIds: ["host"] }]);
   assert.deepEqual(events, [{ screenId: "open-chat", params: { agentId: "agent", serverId: "host" } }]);
+});
+
+test("sidebar focus follows a workspace route commit after the destination chat is already focused", () => {
+  const { readFocusedAgentKey, subscribeToAgentFocus } = loadModule(resolve(import.meta.dirname, "../client/bot-shortcuts"));
+  const location = { pathname: "/h/host/workspace/source" };
+  const navigation = new EventTarget();
+  const document = new EventTarget();
+  document.defaultView = { navigation };
+  const pane = (agentId) => ({
+    querySelectorAll: () => [{ getAttribute: () => "workspace-tab-agent_" + agentId }],
+  });
+  const source = pane("old-agent");
+  const destination = pane("new-agent");
+  const workspaces = new Map([
+    ['[data-testid="workspace-deck-entry-host:source"]', source],
+    ['[data-testid="workspace-deck-entry-remote:destination"]', destination],
+  ]);
+  for (const workspace of workspaces.values()) workspace.contains = (element) => element === workspace;
+  document.querySelector = (selector) => workspaces.get(selector);
+  document.activeElement = { closest: () => source };
+  const globals = { location, document };
+  const previous = Object.fromEntries(Object.keys(globals).map((name) => [
+    name, Object.getOwnPropertyDescriptor(globalThis, name),
+  ]));
+  for (const [name, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+  }
+  const focusedKeys = [];
+  const unsubscribe = subscribeToAgentFocus(() => focusedKeys.push(readFocusedAgentKey()));
+  try {
+    document.activeElement = { closest: () => destination };
+    document.dispatchEvent(new Event("focusin"));
+    assert.deepEqual(focusedKeys, ['["host","old-agent"]']);
+
+    location.pathname = "/h/remote/workspace/destination";
+    navigation.dispatchEvent(new Event("currententrychange"));
+    assert.deepEqual(focusedKeys, ['["host","old-agent"]', '["remote","new-agent"]']);
+
+    location.pathname = "/h/remote/open-project";
+    navigation.dispatchEvent(new Event("currententrychange"));
+    assert.equal(focusedKeys.at(-1), undefined);
+
+    unsubscribe();
+    location.pathname = "/h/host/workspace/source";
+    navigation.dispatchEvent(new Event("currententrychange"));
+    assert.equal(focusedKeys.at(-1), undefined);
+  } finally {
+    unsubscribe();
+    for (const name of Object.keys(globals)) {
+      if (previous[name]) Object.defineProperty(globalThis, name, previous[name]);
+      else delete globalThis[name];
+    }
+  }
+});
+
+test("a failed shortcut leaves the focused Bot selected and supersedes an earlier pending open", async () => {
+  await loadModule(resolve(import.meta.dirname, "../client/data")).sidebarOrder.load();
+  const key = ["assistants", "list"];
+  const previous = cache.getQueryData(key);
+  const bots = [
+    { ...fixture, agentId: "current-agent" },
+    { ...fixture, id: "slow", name: "Slow Bot" },
+    { ...fixture, id: "unavailable", name: "Unavailable Bot" },
+  ];
+  const navigation = [];
+  const props = { shortcutsEnabled: true, openScreen: (request) => navigation.push(request) };
+  let finishOpen;
+  try {
+    cache.setQueryData(key, { bots });
+    focusedComposers = [{ agent: { metadata: { "personal-assistants.bot-id": fixture.id } } }];
+    openBotRequest = ({ id }) => id === "slow"
+      ? new Promise((resolve) => { finishOpen = resolve; })
+      : Promise.reject(new Error("Connection closed"));
+    renderSidebar(props);
+    shortcutHandlers.get("bot.position.2")();
+    shortcutHandlers.get("bot.position.3")();
+    finishOpen({ agent: opened });
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.deepEqual(navigation, []);
+    assert.match(renderSidebar(props), /aria-label="Ally" aria-selected="true"/);
+  } finally {
+    openBotRequest = undefined;
+    focusedComposers = [];
+    shortcutHandlers.clear();
+    cache.setQueryData(key, previous);
+  }
 });
 
 test("Bot shortcuts use sidebar positions, the focused host, and the row's open path", async () => {
