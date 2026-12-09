@@ -310,7 +310,9 @@ export async function fetchAssistantList(calls: ReadonlyMap<string, Invoke>, hos
       return (fresh.result.bots ?? []).filter((bot) => (bot.hostId ?? fresh.hostId) === id);
     }
     const failure = success.flatMap(({ result }) => result.failedHosts ?? []).find((item) => item.id === id);
-    if (failure || host?.status === "online") failedHosts.push({ id, label: host?.label ?? failure?.label ?? id });
+    if (failure || responses.some((response) => response.hostId === id && "error" in response)) {
+      failedHosts.push({ id, label: host?.label ?? failure?.label ?? id });
+    }
     const snapshot = previous?.bots?.filter((bot) => bot.hostId === id) ?? [];
     const cached = snapshot.length || previous?.registeredHostIds?.includes(id) ? snapshot
       : success.flatMap(({ result }) => result.bots?.filter((bot) => bot.hostId === id) ?? []);
