@@ -19,32 +19,12 @@ export function invokeRemotePluginRpc(
 
 export function invokeRemoteBotList(origin: DaemonClient, serverId: string, method: string) {
   return withRemoteHost(origin, serverId, async (remote) => {
-    try {
-      const output = await remote.invokePluginRpc(PLUGIN_ID, method, { op: "list", local: true });
-      return { available: true as const, output };
-    } catch (error) {
-      // The daemon can use the same RPC error when an installed worker has failed.
-      if (isUnavailablePlugin(error)) {
-        const plugins = await remote.listPlugins().catch(() => undefined);
-        if (plugins) {
-          const plugin = plugins.find(({ id }) => id === PLUGIN_ID);
-          if (!plugin || plugin.status === "disabled") return { available: false as const };
-        }
-      }
-      throw error;
-    }
+    const plugins = await remote.listPlugins();
+    const plugin = plugins.find(({ id }) => id === PLUGIN_ID);
+    if (!plugin || !plugin.enabled || plugin.status === "disabled") return { available: false as const };
+    const output = await remote.invokePluginRpc(PLUGIN_ID, method, { op: "list", local: true });
+    return { available: true as const, output };
   });
-}
-
-function isUnavailablePlugin(error: unknown): boolean {
-  if (!(error instanceof Error) || !("requestType" in error) ||
-    error.requestType !== "plugin.rpc.invoke.request" || !("code" in error) ||
-    error.code !== "handler_error" || !("userMessage" in error) || typeof error.userMessage !== "string") return false;
-  return [
-    `Request failed: Plugin is not available: ${PLUGIN_ID}`,
-    `Request failed: Unknown plugin: ${PLUGIN_ID}`,
-    "Request failed: Unknown plugin",
-  ].includes(error.userMessage);
 }
 
 async function withRemoteHost<Result>(origin: DaemonClient, serverId: string, run: (remote: DaemonClient) => Promise<Result>): Promise<Result> {
