@@ -314,11 +314,11 @@ export default function contribute(server: PluginServerContext) {
     request.tools.push(privateMcpTool);
     if (owner.writable || owner.bot.agentId === request.agentId) {
       const session: McpSession = { botId: owner.bot.id, revision: config.revision, applied: false };
-      if (request.reason === "refresh") {
-        // Paseo also uses refresh when replaying a plugin hook on a live session.
-        const reload = mcpReloading.get(request.agentId);
-        if (reload) reload.staged = session;
-      } else {
+      // Reload resumes a stored chat. An unrelated refresh can be a replay on a live chat.
+      const reload = mcpReloading.get(request.agentId);
+      if (reload && (request.reason === "refresh" || request.reason === "resume")) {
+        reload.staged = session;
+      } else if (request.reason !== "refresh") {
         mcpSessions.set(request.agentId, session);
       }
     }
@@ -1623,8 +1623,8 @@ export default function contribute(server: PluginServerContext) {
     const enabled = config.servers.filter((server) => server.enabled);
     if (enabled.length) {
       const agent = await paseo.agents.ref(bot.agentId).refresh().then((state) => state?.agent).catch(() => undefined);
-      // Stored and initializing snapshots can carry placeholder capability flags.
-      if (agent && !agent.archivedAt && !["closed", "initializing", "error"].includes(agent.status) &&
+      // A stored snapshot can report idle with placeholder flags and no activeTurn field.
+      if (agent?.activeTurn !== undefined && !agent.archivedAt && !["closed", "initializing", "error"].includes(agent.status) &&
           (agent.capabilities?.supportsMcpServers === false ||
            (agent.capabilities?.supportsHttpMcpServers === false && enabled.some(({ connection }) => connection.type === "http")))) {
         return "unsupported";
