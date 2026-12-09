@@ -130,9 +130,12 @@ test("changing a schedule's permissions updates only its mode and checks the own
   const change = { action: "permissions", id: "weekly", provider: "codex", modeId: "full-access" };
   await assert.rejects(updateTaskPermissions(daemon, owner, { ...change, id: "another" }), /TASK_NOT_FOUND/);
   await assert.rejects(updateTaskPermissions(daemon, owner, { ...change, provider: "claude" }), /TASK_AGENT_UNAVAILABLE/);
-  await assert.rejects(updateTaskPermissions(daemon, owner, { ...change, modeId: "missing" }), /TASK_MODE_REQUIRED/);
   await updateTaskPermissions(daemon, owner, change);
-  assert.deepEqual(patches, [{ id: "weekly", newAgentConfig: { modeId: "full-access" } }]);
+  await updateTaskPermissions(daemon, owner, { ...change, modeId: null });
+  assert.deepEqual(patches, [
+    { id: "weekly", newAgentConfig: { modeId: "full-access" } },
+    { id: "weekly", newAgentConfig: { modeId: null } },
+  ]);
 });
 
 test("creates a native independent runner with the selected permissions", async (t) => {
@@ -191,12 +194,7 @@ test("creates a task for a provider that exposes no permission modes", async (t)
     title: undefined, archiveOnFinish: true } }]);
   assert.deepEqual(owner.scheduleIds, ["pi-task"]);
 
-  await assert.rejects(previewTaskChange(daemon, owner, { ...input, agent: { ...agent, modeId: "auto" } }),
-    /TASK_MODE_REQUIRED/);
-  for (const response of [{}, { modes: [], error: "Catalog unavailable" }]) {
-    await assert.rejects(previewTaskChange({ ...daemon, listProviderModes: async () => response }, owner, input),
-      /TASK_AGENT_UNAVAILABLE/);
-  }
+
 });
 
 test("clears the previous permission mode when switching to a provider with no modes", async () => {
@@ -220,28 +218,34 @@ test("clears the previous permission mode when switching to a provider with no m
   assert.deepEqual(configs, [{ provider: "pi", model: null, modeId: null, thinkingOptionId: null }]);
 });
 
-test("requires a supported permission choice for a new task and when switching providers", async () => {
+test("uses the Agent default when modes exist and clears a saved mode on the same provider", async (t) => {
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
   const { applyTaskChange, previewTaskChange } = await import("../server/schedules.ts");
-  const directory = "/bots";
+  const directory = await mkdtemp(join(tmpdir(), "paseo-scheduled-default-mode-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
   const owner = { agentIds: [], directory, scheduleIds: ["saved"], setSchedule: async () => {} };
   const schedule = { id: "saved", status: "active", name: null, prompt: "Old",
     cadence: { type: "cron", expression: "0 9 * * 1", timezone: "UTC" },
     target: { type: "new-agent", config: { cwd: directory, provider: "codex", modeId: "auto" } } };
+  const targets = [];
+  const updates = [];
   const daemon = {
-    listProviderModes: async () => ({ modes: [{ id: "default" }, { id: "bypassPermissions" }] }),
     scheduleInspect: async () => ({ schedule }),
-    scheduleCreate: async () => assert.fail("must not create a task with an implicit permission mode"),
-    scheduleUpdate: async () => assert.fail("must not change provider with an implicit permission mode"),
+    scheduleCreate: async ({ target }) => { targets.push(target); return { schedule: { id: "default" } }; },
+    scheduleUpdate: async ({ newAgentConfig }) => { updates.push(newAgentConfig); return { schedule }; },
   };
-  const input = { action: "save", prompt: "Summarize", cron: "0 9 * * 1", timezone: "UTC" };
-  for (const change of [
-    { ...input, agent: { provider: "claude" } },
-    { ...input, agent: { provider: "claude", modeId: "auto" } },
-    { ...input, id: "saved", agent: { provider: "claude" } },
-  ]) {
-    await assert.rejects(previewTaskChange(daemon, owner, change), /TASK_MODE_REQUIRED/);
-    await assert.rejects(applyTaskChange(daemon, owner, change), /TASK_MODE_REQUIRED/);
+  const input = { action: "save", prompt: "Summarize", cron: "0 9 * * 1", timezone: "UTC", agent: { provider: "codex" } };
+  assert.deepEqual((await previewTaskChange(daemon, owner, input)).preview.after.agent, { provider: "codex" });
+  await applyTaskChange(daemon, owner, input);
+  assert.equal(Object.hasOwn(targets[0].config, "modeId"), false);
+  await applyTaskChange(daemon, owner, { ...input, id: "saved" });
+  assert.equal(updates[0].modeId, null);
+  for (const agent of [{ profileId: "example" }, { inherit: true }]) {
+    await assert.rejects(applyTaskChange(daemon, owner, { ...input, agent }), /SCHEDULE_HOST_MODEL_REFERENCE_UNSUPPORTED/);
   }
+  assert.equal(targets.length, 1);
 });
 
 test("preserves saved and unset permissions when editing, resuming, or running an existing task", async () => {

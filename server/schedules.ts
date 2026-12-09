@@ -14,7 +14,7 @@ type Client = ReturnType<typeof createHostClient>;
 type Schedule = NonNullable<Awaited<ReturnType<Client["scheduleInspect"]>>["schedule"]>;
 type ScheduleSummary = Awaited<ReturnType<Client["scheduleList"]>>["schedules"][number];
 type Daemon = Pick<Client, "scheduleList" | "scheduleInspect" | "scheduleCreate" | "scheduleUpdate" |
-  "schedulePause" | "scheduleResume" | "scheduleRunOnce" | "scheduleDelete" | "listProviderModes">;
+  "schedulePause" | "scheduleResume" | "scheduleRunOnce" | "scheduleDelete">;
 
 export class TaskRunFailedError extends Error {
   readonly run: Schedule["runs"][number];
@@ -123,7 +123,6 @@ export async function updateTaskPermissions(client: Daemon, owner: TaskOwner, { 
   if (schedule.status === "completed" || schedule.target.type !== "new-agent" || schedule.target.config.provider !== provider) {
     throw new Error("TASK_AGENT_UNAVAILABLE");
   }
-  await plannedAgent(client, owner, { provider, modeId }, schedule);
   checked(await client.scheduleUpdate({ id, newAgentConfig: { modeId } }));
 }
 
@@ -165,23 +164,12 @@ function validateCadence({ cron, timezone }: SaveTask) {
   }
 }
 
-export function validateTaskMode({ modes, error }: { modes?: readonly { id: string }[]; error?: string | null }, modeId?: string) {
-  if (error || !modes) throw new Error("TASK_AGENT_UNAVAILABLE");
-  if (modes.length === 0 ? modeId !== undefined : !modes.some(({ id }) => id === modeId)) {
-    throw new Error("TASK_MODE_REQUIRED");
-  }
-}
-
-async function plannedAgent(client: Daemon, owner: TaskOwner, selected?: TaskAgent, previous?: Schedule) {
+function plannedAgent(owner: TaskOwner, selected?: SaveTask["agent"], previous?: Schedule) {
   const saved = previous?.target.type === "new-agent" ? previous.target.config : undefined;
   if (!selected) return saved && selectAgent(saved);
-  if (saved && selected.provider === saved.provider && (selected.modeId === undefined || selected.modeId === saved.modeId)) {
-    return selectAgent({ ...selected, modeId: saved.modeId });
-  }
-
+  if (!("provider" in selected)) throw new Error("SCHEDULE_HOST_MODEL_REFERENCE_UNSUPPORTED");
   const cwd = saved?.cwd ?? owner.directory;
   if (!cwd || (!saved && (!owner.scheduleIds || !owner.setSchedule))) throw new Error("TASK_AGENT_UNAVAILABLE");
-  validateTaskMode(await client.listProviderModes(selected.provider, { cwd }), selected.modeId);
   return selectAgent(selected);
 }
 
@@ -194,7 +182,7 @@ export async function previewTaskChange(client: Daemon, owner: TaskOwner, input:
   };
   if (input.action === "save") {
     validateCadence(input);
-    const agent = await plannedAgent(client, owner, input.agent, previous);
+    const agent = plannedAgent(owner, input.agent, previous);
     if (!previous && !agent) throw new Error("TASK_AGENT_UNAVAILABLE");
     preview.after = {
       name: input.name ?? null, prompt: input.prompt, cron: input.cron, timezone: input.timezone,
@@ -228,7 +216,7 @@ async function saveTask(client: Daemon, owner: TaskOwner, input: SaveTask, previ
     cadence: { type: "cron" as const, expression: input.cron, timezone: input.timezone } };
   const previousConfig = previous?.target.type === "new-agent" ? previous.target.config : undefined;
   const cwd = previousConfig?.cwd ?? owner.directory;
-  const agent = await plannedAgent(client, owner, input.agent, previous);
+  const agent = plannedAgent(owner, input.agent, previous);
   if (previous && (previous.target.type === "new-agent" || !input.agent)) {
     const config = input.agent && agent;
     checked(await client.scheduleUpdate({
@@ -284,7 +272,7 @@ export function prepareNewBotSchedule(input: SaveTask) {
   let scheduleId: string | undefined;
 
   function isActivated(schedule: ScheduleSummary) {
-    return schedule.target.type === "new-agent" && input.agent !== undefined &&
+    return schedule.target.type === "new-agent" && input.agent !== undefined && "provider" in input.agent &&
       isDeepStrictEqual(selectAgent(schedule.target.config), selectAgent(input.agent)) &&
       schedule.expiresAt === null && schedule.prompt === input.prompt && isDeepStrictEqual(schedule.cadence, cadence);
   }
@@ -310,7 +298,7 @@ export function prepareNewBotSchedule(input: SaveTask) {
           if (scheduleIds.includes(existing.id) && isActivated(existing)) return;
           throw new Error("TASK_OPERATION_FAILED");
         }
-        const agent = await plannedAgent(client, owner, input.agent);
+        const agent = plannedAgent(owner, input.agent);
         if (!agent) throw new Error("TASK_AGENT_UNAVAILABLE");
         await mkdir(directory, { recursive: true, mode: 0o700 });
         if (existing && expiredBotScheduleRegistration(existing, directory)) {

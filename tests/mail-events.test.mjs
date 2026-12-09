@@ -6,7 +6,8 @@ import { createServer } from "node:net";
 import { once } from "node:events";
 import { join } from "node:path";
 import test from "node:test";
-import { matchMail } from "../shared/mail.ts";
+import { mailDraft, mailDraftChange, matchMail } from "../shared/mail.ts";
+import { eventTaskConfig } from "../shared/event-tasks.ts";
 import { createEventTasks } from "../server/event-tasks.ts";
 import { withImap } from "../server/mail-imap.ts";
 import { mailFetch } from "../server/mail-http.ts";
@@ -60,6 +61,37 @@ test("mail filters normalize text and separate exact domains from substring and 
     { matched: true, groups: [1], unknown: true });
   assert.deepEqual(matchMail([filters[1]], mail, { bodyText: "这是测试邮件", truncated: true }),
     { matched: false, groups: [], unknown: false });
+});
+
+test("Pi mail event drafts and confirmation accept the provider default mode", () => {
+  const agent = { provider: "pi", model: "example" };
+  const trigger = { source: "email", event: "message_received", connectionId: randomUUID(), folder: "INBOX", filters: [] };
+  const prompt = "Report incoming mail";
+  assert.deepEqual(mailDraft.parse({ agent, prompt }).agent, agent);
+  assert.deepEqual(mailDraftChange.parse({ action: "confirm_event", agent, trigger }).agent, agent);
+  assert.deepEqual(eventTaskConfig.parse({ agent, trigger, prompt }).agent, agent);
+});
+
+test("confirmed mail drafts recover a chat receipt once without publishing a pending draft", async (t) => {
+  const { createMailDrafts } = await import("../server/mail-drafts.ts");
+  const root = await mkdtemp(join(tmpdir(), "bot-mail-activation-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const drafts = createMailDrafts(root);
+  const id = await drafts.save("primary", "chat", { prompt: "Report", filters: [] });
+  const taskId = randomUUID();
+  await drafts.save("primary", "chat", { prompt: "Still pending", filters: [] });
+  await drafts.update("primary", "chat", id, (draft) => ({ ...draft, taskId, activeLabel: "Demo · INBOX" }));
+  const publish = async (entries) => {
+    assert.deepEqual(entries, [{ id, taskId, line: "Demo · INBOX" }]);
+  };
+  await assert.rejects(drafts.publishActivations("primary", "chat", async (entries) => {
+    await publish(entries);
+    throw new Error("Offline");
+  }), /Offline/);
+  const reopened = createMailDrafts(root);
+  await reopened.publishActivations("primary", "chat", publish);
+  await reopened.publishActivations("primary", "chat", () => assert.fail("The receipt is already published"));
+  assert.equal((await reopened.get("primary", "chat", id)).activationPublished, true);
 });
 
 test("mail cursor and run survive reopen and filter-only edits without queuing the same delivery twice", async (t) => {

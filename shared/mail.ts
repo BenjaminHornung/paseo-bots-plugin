@@ -1,3 +1,4 @@
+import { eventAgent } from "./agent-selection.ts";
 import { z } from "zod";
 
 export const mailProvider = z.enum(["gmail", "outlook", "m365", "icloud", "custom", "qq", "163"]);
@@ -204,17 +205,18 @@ export const HOST_MAIL_SCOPE = "host-mailbox";
 export const MAIL_CARD_KIND = "bot-mail-card";
 export const mailCard = z.discriminatedUnion("kind", [
   z.object({ id: z.uuid(), kind: z.literal("connect"), address: address.optional() }),
+  z.object({ botId: z.string(), id: z.uuid(), kind: z.literal("event-active"), line: z.string() }),
   z.object({ botId: z.string(), id: z.uuid(), kind: z.enum(["event", "send", "manage", "operate"]) }),
 ]);
 export const mailDraft = mailDraftInput.extend({
-  agent: z.object({ provider: z.string(), model: z.string(), modeId: z.string(), thinkingOptionId: z.string().optional() }).optional(),
-  taskId: z.uuid().optional(), activeLabel: z.string().optional(), cancelled: z.boolean().optional(),
+  agent: eventAgent.optional(),
+  taskId: z.uuid().optional(), activeLabel: z.string().optional(), activationPublished: z.boolean().optional(), cancelled: z.boolean().optional(),
 });
 export const mailDraftChange = z.discriminatedUnion("action", [
   z.object({ action: z.literal("list") }),
   z.object({ action: z.literal("cancel") }),
   z.object({ action: z.literal("confirm_event"), trigger: mailTrigger,
-    agent: z.object({ provider: z.string().min(1), model: z.string().min(1), modeId: z.string().min(1), thinkingOptionId: z.string().optional() }) }),
+    agent: eventAgent }),
   z.object({ action: z.literal("select_sender"), connectionId: z.uuid(), revision: z.string(), sendIfExempt: z.boolean().optional() }),
   z.object({ action: z.literal("confirm_send"), revision: z.string() }),
   z.object({ action: z.literal("confirm_operation") }),

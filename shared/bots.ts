@@ -1,3 +1,4 @@
+import { agentProfileRef } from "./agent-selection.ts";
 import { HOST_MAIL_SCOPE, mailChange, mailDraftChange, mailDraftResponse, mailResponse, mailStatus } from "./mail.ts";
 import { mcpChange, mcpEntry, mcpReview, mcpStatus } from "./private-mcp.ts";
 import { defineRpc, defineSubscription } from "@getpaseo/plugin";
@@ -18,13 +19,15 @@ const content = z.string().trim().min(1).max(32_000);
 const storedRole = z.string().max(16_000);
 const role = z.string().trim().pipe(storedRole);
 const color = z.string().regex(/^#[0-9A-Fa-f]{6}$/);
-const taskAgent = z.object({ provider: id, model: id.optional(), modeId: id.optional(), thinkingOptionId: id.optional() });
+const taskAgent = z.strictObject({ provider: id, model: id.optional(), modeId: id.optional(), thinkingOptionId: id.optional() });
 export type TaskAgent = z.infer<typeof taskAgent>;
 const providerOption = z.union([z.string().max(512), z.boolean()]);
-export const botAgentConfig = taskAgent.extend({ options: z.record(z.string(), providerOption).optional() });
+export const manualBotAgent = taskAgent.extend({ options: z.record(z.string(), providerOption).optional() });
+export type ManualBotAgent = z.infer<typeof manualBotAgent>;
+export const botAgentConfig = z.union([agentProfileRef, manualBotAgent]);
 export type BotAgentConfig = z.infer<typeof botAgentConfig>;
 export function scheduleAgentDefaults(config?: BotAgentConfig | null, override?: TaskAgent): TaskAgent | undefined {
-  if (!config || (override && override.provider !== config.provider)) return override;
+  if (!config || "profileId" in config || (override && override.provider !== config.provider)) return override;
   const model = override?.model ?? config.model;
   const thinking = override?.thinkingOptionId ?? (model === config.model ? config.thinkingOptionId : undefined);
   return {
@@ -207,7 +210,7 @@ export const eventTaskActions = [
 export const taskAction = z.discriminatedUnion("action", [
   z.object({ action: z.literal("list"), kind: z.enum(["schedule", "event", "event_trigger"]).optional() }),
   z.object({ action: z.literal("save"), id: id.optional(), name: name.optional(), prompt: content,
-    cron: z.string().trim().regex(/^\S+(?: +\S+){4}$/).max(100), timezone: z.string().trim().min(1).max(100), agent: taskAgent.optional() }),
+    cron: z.string().trim().regex(/^\S+(?: +\S+){4}$/).max(100), timezone: z.string().trim().min(1).max(100), agent: z.union([taskAgent, agentProfileRef, z.strictObject({ inherit: z.literal(true) })]).optional() }),
   z.object({ action: z.literal("pause"), id }),
   z.object({ action: z.literal("resume"), id }),
   z.object({ action: z.literal("run"), id }),
@@ -238,14 +241,19 @@ const hubSettingsActions = [
   z.object({ action: z.literal("review_hub_unbind"), bindingId: z.uuid() }),
   z.object({ action: z.literal("resolve_hub_review"), id, decision: z.enum(["confirm", "discard"]) }),
 ] as const;
-const taskPermissions = z.object({ action: z.literal("permissions"), id, provider: id, modeId: id });
+const taskPermissions = z.object({ action: z.literal("permissions"), id, provider: id, modeId: id.nullable() });
 export type TaskPermissions = z.infer<typeof taskPermissions>;
 const labeledOption = z.object({ id: z.string(), label: z.string(), description: z.string().optional() });
 const controlBase = z.object({ key: z.string(), label: z.string(), description: z.string().optional() });
 const agentOptions = z.object({
   providers: z.array(z.string()).optional(),
+  profiles: z.array(z.object({
+    id: z.string(), name: z.string(), provider: z.string().optional(), model: z.string().optional(),
+    thinkingOptionId: z.string().optional(),
+  })).optional(),
+  profilesUnavailable: z.boolean().optional(),
   models: z.array(labeledOption.extend({
-    isDefault: z.boolean().optional(), thinkingOptions: z.array(labeledOption).optional(),
+    source: z.string().optional(), aliases: z.array(z.string()).optional(), isDefault: z.boolean().optional(), thinkingOptions: z.array(labeledOption).optional(),
   })).optional(),
   modes: z.array(labeledOption).optional(),
   controls: z.array(z.discriminatedUnion("type", [
@@ -258,7 +266,7 @@ const agentOptions = z.object({
 export const assistantRpc = defineRpc({
   name: "assistants",
   input: z.discriminatedUnion("op", [
-    z.object({ op: z.literal("agent-options"), id: botId.optional(), hostId: id.optional(), config: botAgentConfig.optional() }),
+    z.object({ op: z.literal("agent-options"), id: botId.optional(), hostId: id.optional(), config: manualBotAgent.optional(), modeProvider: id.optional() }),
     z.object({ op: z.literal("list"), local: z.boolean().optional(), knownHostIds: z.array(id).optional() }),
     z.object({ op: z.literal("create"), profile, hostId: id.optional() }),
     z.object({ op: z.literal("update"), id: botId, profile: profile.partial({ name: true }), hostId: id.optional() }),

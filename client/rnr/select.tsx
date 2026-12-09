@@ -4,7 +4,7 @@ import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { Platform, Pressable, View, type ViewStyle } from "react-native";
 
 import { SelectPopup } from "../select-popup";
-import { ModalText, useFieldStyle, useUiMetrics, type Theme } from "../ui";
+import { Button, ModalText, useFieldStyle, useUiMetrics, type Theme } from "../ui";
 
 const row: ViewStyle = { flexDirection: "row", alignItems: "center", gap: 8 };
 
@@ -93,16 +93,66 @@ export function Select<Value extends string>({ theme, label, value, choices, onC
     {visible && <SelectPopup anchor={anchor} id={popupId} label={label} theme={theme} onClose={onClose}
       desiredHeight={Math.min(180, options.length * target + 2)}>
       <SelectViewport>
-        {options.map((item) => <SelectItem key={item.value} label={item.label} selected={value === item.value}
-          minHeight={target} activeColor={theme.colors.surface1} indicatorColor={theme.colors.accent}
-          onSelect={() => {
-            if (web) (anchor.current as unknown as HTMLElement)?.focus({ preventScroll: true });
-            if (item.value !== value) onChange(item.value);
-            onClose();
-          }}>
-          {line(item.label)}
-        </SelectItem>)}
+        {options.map((item) =>
+          <SelectItem key={item.value} label={item.label} selected={value === item.value}
+            minHeight={target} activeColor={theme.colors.surface1} indicatorColor={theme.colors.accent}
+            onSelect={() => {
+              if (web) (anchor.current as unknown as HTMLElement)?.focus({ preventScroll: true });
+              if (item.value !== value) onChange(item.value);
+              onClose();
+            }}>
+            {line(item.label)}
+          </SelectItem>)}
       </SelectViewport>
     </SelectPopup>}
   </>;
+}
+
+export function AgentModelSelect({ theme, labels, profiles, profileId, pending, unavailable, retry, prefillProfiles, help, onChange, children }: {
+  theme: Theme;
+  labels: { field: string; manual: string };
+  profiles: readonly { id: string; name: string }[];
+  prefillProfiles?: boolean;
+  help?: { label: string; text: string };
+  profileId?: string; pending?: boolean; unavailable?: string; retry?: { label: string; run(): void };
+  onChange(reference: { profileId: string } | undefined): void; children: ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [helpShown, setHelpShown] = useState<"hover" | "pinned">();
+  const helpId = useId();
+  const { target } = useUiMetrics();
+  const profile = profiles.find(({ id }) => id === profileId);
+  const choices = profiles.map(({ id, name }) => ({ value: "profile:" + id, label: name }));
+  return <View style={{ gap: 8 }}>
+    <View style={{ position: "relative", zIndex: helpShown ? 2 : undefined }}>
+      <View style={{ ...row, gap: 4 }}>
+        <ModalText theme={theme} strong size="caption">{labels.field}</ModalText>
+        {help && <Pressable accessibilityRole="button" accessibilityLabel={help.label}
+          accessibilityState={{ expanded: !!helpShown }} aria-controls={helpShown ? helpId : undefined}
+          onHoverIn={() => setHelpShown((value) => value ?? "hover")}
+          onHoverOut={() => setHelpShown((value) => value === "hover" ? undefined : value)}
+          onPress={() => setHelpShown((value) => value === "pinned" ? undefined : "pinned")}
+          onBlur={() => setHelpShown(undefined)}
+          style={{ width: target, height: 24, alignItems: "center", justifyContent: "center", borderRadius: 6 }}>
+          <Icon name="Info" size={14} color={theme.colors.foregroundMuted} />
+        </Pressable>}
+      </View>
+      {help && helpShown && <View nativeID={helpId} role="tooltip" pointerEvents="none"
+        style={{ position: "absolute", top: "100%", start: 0, maxWidth: "100%", padding: 8, borderWidth: 1,
+          borderColor: theme.colors.border, borderRadius: 8, backgroundColor: theme.colors.surface0 }}>
+        <ModalText theme={theme} size="caption" wrap>{help.text}</ModalText>
+      </View>}
+    </View>
+    <Select theme={theme} label={labels.field} value={profileId ? "profile:" + profileId : "manual"}
+      choices={[...choices, { value: "manual", label: labels.manual }]}
+      displayValue={profileId ? profile?.name ?? profileId : undefined}
+      error={unavailable} disabled={pending} expanded={expanded}
+      onToggle={() => setExpanded((value) => !value)} onClose={() => setExpanded(false)}
+      onChange={(value) => onChange(value === "manual" ? undefined : { profileId: value.slice("profile:".length) })} />
+    {unavailable && <ModalText theme={theme} size="caption">{unavailable}</ModalText>}
+    {retry && <View style={{ alignItems: "flex-start" }}>
+      <Button theme={theme} label={retry.label} outline onPress={retry.run} />
+    </View>}
+    {(!profileId || prefillProfiles) && children}
+  </View>;
 }

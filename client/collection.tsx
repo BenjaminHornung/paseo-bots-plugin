@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "rea
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { Icon, SettingsCard, SettingsSelect, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import { Linking, Platform, Pressable, View, type TextInput } from "react-native";
-import { MEMORY_CATEGORIES, scheduleAgentDefaults, skillId, type BotAgentConfig, type Memory, type MemoryCategory, type Skill, type Task } from "../shared/bots";
+import { MEMORY_CATEGORIES, skillId, type BotAgentConfig, type Memory, type MemoryCategory, type Skill, type Task } from "../shared/bots";
 import { assistantErrorKey, type AssistantData, type AssistantResult } from "./data";
 import { categoryMessageKey, countMemoryFilters, filterMemories, isMemoryExpired, MEMORY_FILTER_ORDER, parseTagInput, type MemoryFilter } from "./memory-filter";
 import type { EventTask } from "../shared/event-tasks";
@@ -358,8 +358,8 @@ function HubEventTasks({ theme, id, data, hostId }: Props & { hostId?: string })
   </View>;
 }
 
-function EditorActions({ theme, data, onClose, save, remove, children }: Pick<Props, "theme" | "data"> & {
-  onClose(): void; save?: () => void; remove?: () => void; children?: React.ReactNode;
+function EditorActions({ theme, data, onClose, save, remove, children, saveDisabled }: Pick<Props, "theme" | "data"> & {
+  onClose(): void; save?: () => void; remove?: () => void; children?: React.ReactNode; saveDisabled?: boolean;
 }) {
   const { t, pending, pendingInput, error } = data;
   const saving = pendingInput?.op === "memory" ||
@@ -371,7 +371,7 @@ function EditorActions({ theme, data, onClose, save, remove, children }: Pick<Pr
       icon="Trash2" iconOnly danger disabled={pending} onPress={remove} />}>
       <Button theme={theme} outline label={t("cancel")} disabled={pending} onPress={onClose} />
       {children}
-      {save && <Button theme={theme} primary label={t("save")} disabled={pending} busy={saving} onPress={save} />}
+      {save && <Button theme={theme} primary label={t("save")} disabled={pending || saveDisabled} busy={saving} onPress={save} />}
     </ActionBar>
   </>;
 }
@@ -593,8 +593,7 @@ function TaskEditor({ theme, id, data, item, defaults, hostId, days, onClose, on
   const promptInput = useRef<TextInput>(null);
   const timingInput = useRef<TextInput>(null);
   const daysInput = useRef<View>(null);
-  const { configuration, fields: agentFields, focusPermissions } = useScheduleAgent(item?.agent, scheduleAgentDefaults(defaults),
-    independent, data, theme, id, hostId, attempted);
+  const { configuration, fields: agentFields } = useScheduleAgent(item?.agent, defaults, independent, data, theme, id, hostId);
   const { t, change, pending } = data;
   const { target } = useUiMetrics();
   const timezone = item?.timezone ?? (Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
@@ -617,8 +616,8 @@ function TaskEditor({ theme, id, data, item, defaults, hostId, days, onClose, on
       else timingInput.current?.focus();
       return;
     }
-    if (independent && !configuration) return focusPermissions();
-    const result = await change({ op: "tasks", id, change: { action: "save", id: item?.id, name: name.trim() || undefined,
+    if (independent && !configuration) return;
+    const result = await change({ op: "tasks", id, hostId, change: { action: "save", id: item?.id, name: name.trim() || undefined,
       prompt, cron, timezone, agent: configuration } });
     if (result) onClose();
   }
@@ -682,7 +681,7 @@ function TaskEditor({ theme, id, data, item, defaults, hostId, days, onClose, on
         onPress={() => void action(item.status === "paused" ? "resume" : "pause")} />
       <Button {...{ theme }} outline label={t("run")} disabled={pending} onPress={() => void action("run")} />
     </View>}
-    <EditorActions {...{ theme, data, onClose }} save={() => void save()}
+    <EditorActions {...{ theme, data, onClose }} save={() => void save()} saveDisabled={independent && !configuration}
       remove={item ? () => setDeleting(true) : undefined} />
   </View>;
 }

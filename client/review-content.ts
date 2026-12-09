@@ -36,6 +36,9 @@ export function changedAgentConfigError(error: string, before: BotAgentConfig | 
   after: BotAgentConfig | null | undefined) {
   const field = agentConfigErrorField(error);
   if (!field) return false;
+  if ((before && "profileId" in before) || (after && "profileId" in after)) {
+    return JSON.stringify(before) !== JSON.stringify(after);
+  }
   if (before?.provider !== after?.provider) return true;
   switch (field) {
     case "provider": return false;

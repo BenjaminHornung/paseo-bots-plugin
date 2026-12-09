@@ -1,3 +1,4 @@
+import { AgentModelSelect } from "./rnr/select";
 import { useCallback, useRef, useState, type ReactNode } from "react";
 import { View } from "react-native";
 import { Modal } from "@getpaseo/plugin/client/ui";
@@ -5,9 +6,8 @@ import type { PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { z } from "zod";
 import type { mailCard, mailDraftChange, MailDelivery, MailConnection, MailDraft, MailTrigger, MailChange, mailResponse, mailboxReview, mailboxManagementReview } from "../shared/mail";
-import type { EventTaskConfig } from "../shared/event-tasks";
 import { useAssistantData, type AssistantData } from "./data";
-import { agentChoices, providerLabel, useEventAgentOptions } from "./agent-options";
+import { agentChoices, providerLabel, useEventAgentChoice, useEventAgentOptions, type AgentChoice } from "./agent-options";
 import { EventNotice, EventTaskEditor, useEventTasks } from "./event-tasks";
 import { filterDescription, MailboxFields, mailboxLabel, MailFilterEditor, MailPreview, MailRow, MailSelect,
   MailConnectForm, NewMailboxForm, mailImpact, mailDeliveryLabel, useMail, useMailFilterEditor, useMailPreview } from "./mail-settings";
@@ -18,6 +18,7 @@ type CardProps = PluginTimelineItemProps<z.infer<typeof mailCard>>;
 export function MailCard({ theme, host, agentId, layout, item: { data: card } }: CardProps) {
   return <UiMetrics compact={layout.compact || layout.platform !== "web"}>
     {card.kind === "connect" ? <ConnectCard {...{ theme, host }} card={card} />
+      : card.kind === "event-active" ? <ActiveCard theme={theme} id={card.botId} hostId={host.id} taskId={card.id} line={card.line} />
       : <CardContent {...{ theme, host, agentId, card }} />}
   </UiMetrics>;
 }
@@ -44,7 +45,7 @@ function ConnectCard({ theme, host, card }: Pick<CardProps, "theme" | "host"> & 
 }
 
 function CardContent({ theme, host, agentId, card }: Pick<CardProps, "theme" | "host" | "agentId"> & {
-  card: Exclude<z.infer<typeof mailCard>, { kind: "connect" }>;
+  card: Exclude<z.infer<typeof mailCard>, { kind: "connect" | "event-active" }>;
 }) {
   const data = useAssistantData();
   const { t, call } = data;
@@ -73,7 +74,7 @@ function CardContent({ theme, host, agentId, card }: Pick<CardProps, "theme" | "
     try {
       await queryClient.cancelQueries({ queryKey, exact: true });
       const updated = (await invoke(change)).mailDraft;
-      if (updated?.delivery || updated?.operation) queryClient.setQueryData(queryKey, updated);
+      if (updated?.delivery || updated?.operation || updated?.draft) queryClient.setQueryData(queryKey, updated);
       else await draft.refetch();
     } catch (error) {
       setError(data.label(error));
@@ -94,7 +95,8 @@ function CardContent({ theme, host, agentId, card }: Pick<CardProps, "theme" | "
     submit={async (change) => (await invoke({ action: "confirm_management", change })).mailDraft?.mail ?? {}}
     refresh={draft.refetch} />;
   const saved = draft.data?.draft;
-  if (saved?.taskId) return <ActiveCard {...{ theme, data, id, hostId }} taskId={saved.taskId} line={saved.activeLabel ?? ""} />;
+  if (saved?.activationPublished) return null;
+  if (saved?.taskId) return <ActiveCard {...{ theme, id, hostId }} taskId={saved.taskId} line={saved.activeLabel ?? ""} />;
   if (saved?.cancelled) return <EventNotice theme={theme} testID="mail-event-cancelled" icon="CircleX" title={t("mailDraftCancelled")} />;
   if (saved) return <EventDraftCard {...{ theme, data, id, hostId, pending, error, resolve }} draft={saved} />;
   const delivery = draft.data?.delivery;
@@ -188,12 +190,12 @@ function EventDraftCard({ theme, data, id, hostId, draft, pending, error, resolv
   const filterEditor = useMailFilterEditor(draft.filters);
   const { filters } = filterEditor;
   const [filtersExpanded, setFiltersExpanded] = useState(false);
-  const [choice, setChoice] = useState<Partial<EventTaskConfig["agent"]>>(draft.agent ?? {});
+  const { choice, setChoice, chooseModel } = useEventAgentChoice(draft.agent ?? {});
   const [summaryWidth, setSummaryWidth] = useState(0);
   const { fontSize } = useUiMetrics();
   const [runExpanded, setRunExpanded] = useState(false);
   const [attempted, setAttempted] = useState(false);
-  const runtime = useEventAgentOptions(data, hostId, id, choice, draft.agent);
+  const runtime = useEventAgentOptions(data, hostId, id, choice);
   const [changeMailbox, setChangeMailbox] = useState(false);
   const selectMailbox = useCallback((id: string, folder: string) => {
     setMailbox({ id, folder });
@@ -214,10 +216,9 @@ function EventDraftCard({ theme, data, id, hostId, draft, pending, error, resolv
       filterEditor.revealErrors();
       setFiltersExpanded(true);
     }
-    if (!runtime.valid) setRunExpanded(true);
-    if (!filterEditor.valid || !runtime.valid) return;
-    void resolve({ action: "confirm_event", trigger, agent: { provider: runtime.provider, model: runtime.model,
-      modeId: runtime.modeId, thinkingOptionId: runtime.thinkingOptionId } });
+    if (!runtime.agent) setRunExpanded(true);
+    if (!filterEditor.valid || !runtime.agent) return;
+    void resolve({ action: "confirm_event", trigger, agent: runtime.agent });
   }
   const stackSummary = summaryWidth > 0 && summaryWidth < Math.max(350, fontSize * 26);
   return <FormCard theme={theme} testID="mail-event-draft" icon={ready ? "MailPlus" : "Mail"} title={t(ready ? "mailReview" : "mailConnect")}>
@@ -236,8 +237,7 @@ function EventDraftCard({ theme, data, id, hostId, draft, pending, error, resolv
       <MailRow theme={theme} label={t("mailFilter")}>{filterDescription(t, filters)}</MailRow>
       <MailRow theme={theme} label={t("mailNextAction")}>{t(draft.forward ? "mailForward" : "mailFollowInstructions")}</MailRow>
       <ModalText theme={theme} wrap>{draft.prompt}</ModalText>
-      <MailRow theme={theme} label={t("mailModelPermissions")}>{runtime.valid ? [providerLabel(runtime.provider), runtime.model, runtime.modeId, runtime.thinkingOptionId].filter(Boolean).join(" · ")
-        : runtime.summaryError ?? runtime.summary}</MailRow>
+      <MailRow theme={theme} label={t("mailModelPermissions")}>{runtime.reference || runtime.agent ? runtime.summary : runtime.summaryError ?? runtime.summary}</MailRow>
       <Disclosure theme={theme} icon="ListFilter" narrow={stackSummary} title={t("mailAdjustFilter")}
         summaryError={filterEditor.invalidRules.size ? t("mailFilterNeedsAttention") : undefined}
         expanded={filtersExpanded} onToggle={() => setFiltersExpanded(!filtersExpanded)}>
@@ -248,7 +248,7 @@ function EventDraftCard({ theme, data, id, hostId, draft, pending, error, resolv
       </Disclosure>
       <Disclosure theme={theme} icon="SlidersHorizontal" narrow={stackSummary} title={t("mailRunSettings")}
         summary={runtime.summary} summaryError={runtime.summaryError} expanded={runExpanded} onToggle={() => setRunExpanded(!runExpanded)}>
-        <AgentFields {...{ theme, data, choice, setChoice, pending, runtime, attempted }} />
+        <AgentFields {...{ theme, data, choice, setChoice, pending, runtime, attempted, chooseModel }} />
       </Disclosure>
     </View>}
     {error && <Message theme={theme} text={error} />}
@@ -267,37 +267,45 @@ function AutomaticMailPreview({ theme, data, mail, trigger, showFilterError }: {
   return <MailPreview {...{ theme, data, trigger, result, showFilterError }} automatic />;
 }
 
-function AgentFields({ theme, data, choice, setChoice, pending, runtime, attempted }: Pick<Context, "theme" | "data"> & {
-  choice: Partial<EventTaskConfig["agent"]>; setChoice(choice: Partial<EventTaskConfig["agent"]>): void; pending: boolean;
+function AgentFields({ theme, data, choice, setChoice, pending, runtime, attempted, chooseModel }: Pick<Context, "theme" | "data"> & {
+  choice: AgentChoice; setChoice(choice: AgentChoice): void; pending: boolean;
   runtime: ReturnType<typeof useEventAgentOptions>; attempted: boolean;
+  chooseModel: ReturnType<typeof useEventAgentChoice>["chooseModel"];
 }) {
   const { t } = data;
-  const { providers, options, provider, models, modes, thinking } = runtime;
-  return <View style={{ gap: 12 }}>
+  const { providers, options, provider, models, modes, thinking, model, modeId, thinkingOptionId } = runtime;
+  const manual = "profileId" in choice ? {} : choice;
+  return <AgentModelSelect theme={theme}
+    labels={{ field: t("agentModelConfig"), manual: t("agentManualModel") }}
+    profiles={runtime.profiles} profileId={runtime.reference?.profileId} pending={pending}
+    unavailable={runtime.reference ? runtime.summaryError : runtime.profilesFailed ? t("botOptionsUnavailable") : undefined}
+    retry={runtime.profilesFailed ? { label: t("retry"), run: () => void providers.refetch() } : undefined}
+    onChange={chooseModel}>
     <View style={{ ...wrapRow, alignItems: "stretch", gap: 10 }}>
       <MailSelect inline theme={theme} label={t("botProvider")} error={attempted ? runtime.providerError : undefined} value={provider} disabled={pending}
         placeholder={t("eventProviderRequired")} displayValue={provider ? providerLabel(provider) : undefined}
-        choices={(providers.data ?? []).map((value) => ({ value, label: providerLabel(value) }))}
+        choices={runtime.catalog.map((value) => ({ value, label: providerLabel(value) }))}
         onChange={(provider) => setChoice({ provider })} />
-      <MailSelect inline theme={theme} label={t("scheduleModel")} error={attempted ? runtime.modelError : undefined} value={choice.model ?? ""} disabled={pending || !provider}
-        placeholder={t("eventSelectModel")} choices={agentChoices(models)}
-        onChange={(model) => setChoice({ ...choice, model, thinkingOptionId: undefined })} />
+      <MailSelect inline theme={theme} label={t("scheduleModel")} error={attempted ? runtime.modelError : undefined} value={model} disabled={pending || !provider}
+        placeholder={t("eventSelectModel")} choices={models}
+        onChange={(model) => setChoice({ ...manual, model, thinkingOptionId: undefined })} />
     </View>
     <View style={{ ...wrapRow, alignItems: "stretch", gap: 10 }}>
-      <MailSelect inline theme={theme} label={t("schedulePermissions")} error={attempted ? runtime.modeError : undefined} value={choice.modeId ?? ""} disabled={pending || !provider}
-        placeholder={t("selectSchedulePermissions")} choices={agentChoices(modes)}
-        onChange={(modeId) => setChoice({ ...choice, modeId })} />
+      {(modes.length > 0 || modeId) && <MailSelect inline theme={theme} label={t("schedulePermissions")} value={modeId ?? ""} disabled={pending}
+        choices={[{ value: "", label: t("agentModeDefault") }, ...agentChoices(modes)]}
+        onChange={(modeId) => setChoice({ ...manual, modeId: modeId || undefined })} />}
       {(thinking.length > 0 || runtime.thinkingOptionId) && <MailSelect inline theme={theme}
-        error={attempted ? runtime.thinkingError : undefined} label={t("scheduleThinking")} value={choice.thinkingOptionId ?? ""} disabled={pending}
-        choices={[{ value: "", label: t("agentDefault") }, ...agentChoices(thinking)]} onChange={(thinkingOptionId) => setChoice({ ...choice, thinkingOptionId })} />}
+        error={attempted ? runtime.thinkingError : undefined} label={t("scheduleThinking")} value={thinkingOptionId ?? ""} disabled={pending}
+        choices={[{ value: "", label: t("agentDefault") }, ...agentChoices(thinking)]} onChange={(thinkingOptionId) => setChoice({ ...manual, thinkingOptionId })} />}
     </View>
     {(providers.isLoading || options.isLoading) && <ModalLoading theme={theme} label={t("loading")} />}
-    {(providers.isError || options.isError) && <Button theme={theme} label={t("retry")}
-      onPress={() => { void providers.refetch(); if (provider) void options.refetch(); }} />}
-  </View>;
+    {options.isError && <Button theme={theme} label={t("retry")}
+      onPress={() => { if (provider) void options.refetch(); }} />}
+  </AgentModelSelect>;
 }
 
-function ActiveCard({ theme, data, id, hostId, taskId, line }: Context & { taskId: string; line: string }) {
+function ActiveCard({ theme, id, hostId, taskId, line }: Omit<Context, "data"> & { taskId: string; line: string }) {
+  const data = useAssistantData();
   const { t } = data;
   const { inset } = useUiMetrics();
   const [open, setOpen] = useState(false);

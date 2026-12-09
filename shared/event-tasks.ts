@@ -1,10 +1,7 @@
 import { z } from "zod";
+import { eventAgent } from "./agent-selection.ts";
 import { mailTrigger } from "./mail.ts";
 
-const choice = z.string().trim().min(1).max(160);
-export const eventAgent = z.object({
-  provider: choice, model: choice, modeId: choice, thinkingOptionId: choice.optional(),
-});
 export const eventTrigger = z.discriminatedUnion("source", [
   mailTrigger,
   z.object({ source: z.literal("webhook"), event: z.literal("request") }),
@@ -18,7 +15,7 @@ export const eventTaskConfig = z.object({
 export const eventTask = eventTaskConfig.extend({
   id: z.uuid(), revision: z.number().int().positive(), enabled: z.boolean(),
   receivedAt: z.string().optional(),
-  mailStatus: z.enum(["listening", "reconnecting", "reauthorize", "reset", "gap"]).optional(), blocked: z.enum(["BOT_PROVIDER_UNAVAILABLE", "BOT_MODEL_UNAVAILABLE",
+  mailStatus: z.enum(["listening", "reconnecting", "reauthorize", "reset", "gap"]).optional(), blocked: z.enum(["BOT_PROFILE_UNAVAILABLE", "BOT_PROVIDER_UNAVAILABLE", "BOT_MODEL_UNAVAILABLE",
     "BOT_MODE_UNAVAILABLE", "BOT_THINKING_UNAVAILABLE"]).optional(),
 });
 const target = { id: z.uuid(), revision: z.number().int().positive() };

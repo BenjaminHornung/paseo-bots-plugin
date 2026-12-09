@@ -143,6 +143,7 @@ export function assistantErrorKey(code: string) {
     case "ASSISTANT_BUSY": return "assistantBusy";
     case "BOT_AGENT_UNAVAILABLE": return "botAgentUnavailable";
     case "BOT_PROVIDER_UNAVAILABLE": return "botProviderUnavailable";
+    case "BOT_PROFILE_UNAVAILABLE": return "agentProfileUnavailable";
     case "BOT_MODEL_UNAVAILABLE": return "botModelUnavailable";
     case "BOT_THINKING_UNAVAILABLE": return "botThinkingUnavailable";
     case "BOT_MODE_UNAVAILABLE": return "botModeUnavailable";
@@ -161,6 +162,8 @@ export function assistantErrorKey(code: string) {
     case "AMBIGUOUS_SKILL_SOURCE":
     case "INVALID_SKILL_RESOURCE": return "sourceError";
     case "TASK_AGENT_UNAVAILABLE": return "scheduleAgentUnavailable";
+    case "SCHEDULE_EXPLICIT_MODEL_REQUIRED": return "scheduleExplicitModelRequired";
+    case "SCHEDULE_HOST_MODEL_REFERENCE_UNSUPPORTED": return "scheduleModelReferenceUnavailable";
     case "TASK_MODE_REQUIRED": return "selectSchedulePermissions";
   }
   if (code.startsWith("SCHEDULE_HOST_")) return "taskUnavailable";

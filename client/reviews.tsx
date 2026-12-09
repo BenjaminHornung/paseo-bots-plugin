@@ -1,3 +1,4 @@
+import { useAgentProviders } from "./agent-options";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Platform, View, useWindowDimensions } from "react-native";
 import { type PluginClientContext, type PluginButtonRegistration, type PluginTimelineItemProps, useTranslation } from "@getpaseo/plugin/client";
@@ -373,6 +374,13 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
     });
   }
 
+  const hasProfile = active?.kind === "event-task.change"
+    ? [active.before?.agent, active.after?.agent].some((agent) => agent && "profileId" in agent)
+    : active?.kind === "bot.edit" && [active.before.agentConfig, active.after.agentConfig]
+      .some((config) => config && "profileId" in config);
+  const profiles = useAgentProviders(data, !!hasProfile, host.id, scope.botId).data?.profiles;
+  const profileNames = new Map(profiles?.map(({ id, name }) => [id, name]));
+
   const title = active ? t(reviewLabels(active).title) : undefined;
   const name = profile?.name.trim() || (active ? reviewObjectName(active) : row?.name);
   const state = error === "reviewExpired" ? "reviewExpired"
@@ -406,7 +414,7 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
           setDialogOpen(false);
         }}>
         {!dialogDraft && (loading || locked) && <ModalLoading theme={theme} label={t("loading")} />}
-        {dialogDraft && <DialogReviewContent draft={dialogDraft} {...{ theme, t }} />}
+        {dialogDraft && <DialogReviewContent draft={dialogDraft} {...{ theme, t, profileNames }} />}
         {dialogDraft && changed && <View accessibilityLiveRegion="polite">
           <ModalText theme={theme}>{t(mcp ? "mcpReviewRecheck" : "reviewRecheck")}</ModalText>
         </View>}
@@ -447,7 +455,7 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
         <View style={{ ...wrapRow, justifyContent: "space-between" }}>{action}{status}</View>
       </>}
     </CardHeader>
-    <ReviewPanel draft={active} {...{ theme, t, pending, selectedTasks, retryingTask, profileExpanded, taskIssue }}
+    <ReviewPanel draft={active} {...{ theme, t, pending, selectedTasks, retryingTask, profileExpanded, taskIssue, profileNames }}
       onProfileToggle={() => setProfileExpanded(!profileExpanded)}
       memoryEnabled={profile?.memoryEnabled ?? true}
       onMemoryEnabledChange={(memoryEnabled) => {
