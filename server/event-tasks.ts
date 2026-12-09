@@ -36,7 +36,7 @@ function publicTask({ botId: _bot, secret: _secret, mailCursor: _cursor, mailIde
   return task;
 }
 
-export function createEventTasks(root: string) {
+export function createEventTasks(root: string, onActivityChange?: () => void) {
   const file = join(root, "event-tasks.json");
   const snapshots = join(root, "mail", "snapshots");
   const queue = createSerialQueue();
@@ -86,6 +86,11 @@ export function createEventTasks(root: string) {
       const run = Object.values(state.runs).find((run) => run?.id === id);
       return run && update(run, state) ? run : undefined;
     });
+  }
+  async function updateActivity(id: string, update: (run: EventRun, state: State) => boolean) {
+    const run = await updateRun(id, update);
+    if (run) onActivityChange?.();
+    return run;
   }
   return {
     hasExternal: async () => (await read()).tasks.some(({ trigger }) => isHttp(trigger)),
@@ -258,7 +263,7 @@ export function createEventTasks(root: string) {
     },
     pending: async () => Object.values((await read()).runs).filter((run): run is EventRun => !!run),
     run: async (id: string) => Object.values((await read()).runs).find((run): run is EventRun => run?.id === id && run.phase !== "queued"),
-    claim: (id: string, chatId: string) => updateRun(id, (run) => {
+    claim: (id: string, chatId: string) => updateActivity(id, (run) => {
       if (run.phase !== "queued") return false;
       run.chatId ??= chatId;
       run.phase = "starting";
@@ -282,7 +287,7 @@ export function createEventTasks(root: string) {
     }),
     finish: (id: string, result: EventRun["result"], { blocked, turnId, failure }: {
       blocked?: EventTask["blocked"]; turnId?: string; failure?: string;
-    } = {}) => updateRun(id, (run, state) => {
+    } = {}) => updateActivity(id, (run, state) => {
       if (run.result) return false;
       if (blocked && run.phase === "queued") {
         run.configUnavailable = true;

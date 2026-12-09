@@ -6,6 +6,7 @@ import { extname, join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { createEventTasks, EVENT_RUN_KEY } from "../server/event-tasks.ts";
+import { createScheduleReportStore } from "../server/schedule-reports.ts";
 import { createStore } from "../server/store.ts";
 import { DELEGATION_BOT_KEY, DELEGATION_TASK_KEY } from "../shared/delegation.ts";
 
@@ -690,6 +691,9 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
     const [run] = await tasks.pending();
     await tasks.claim(run.id, opened.agentId);
     const agent = { id: run.id, cwd, background: true, metadata: { [EVENT_RUN_KEY]: run.id } };
+    await turnBefore({ agent, turnId: "event-turn" });
+    const list = async () => (await rpc({ op: "list", local: true }, { paseo })).bots.find(({ id }) => id === "primary");
+    assert.equal((await list()).running, true);
     const reply = (turnId, seqEnd, text) => ({ turnId, seqStart: seqEnd, seqEnd, item: { type: "assistant_message", text } });
     const trigger = { turnId: "event-turn", seqStart: 3, seqEnd: 3,
       item: { type: "user_message", clientMessageId: run.messageId, text: run.prompt } };
@@ -714,14 +718,92 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
     const recovered = createEventTasks(join(root, ".."));
     await recovered.finish(run.id, "failed", { turnId: "event-turn" });
     assert.equal((await recovered.run(run.id)).result, "completed");
+    assert.equal((await list()).running, false, "the finished run stops showing as active before delivery");
     const report = () => handlers.get("assistant-event-report")({ id: run.id }, { paseo: isolated });
     const rows = () => reportEntries.map(({ item }) => item).filter(({ id }) => id === "event:" + run.id);
     await assert.rejects(report(), /Temporary timeline read failure/);
+    assert.equal((await list()).running, false, "a persisted result ends the running state even when delivery fails");
     assert.deepEqual(rows(), []);
     projectedError = "";
     await Promise.all([report(), report()]);
     assert.equal(rows().length, 1);
     assert.equal(rows()[0].data.text, final);
+    await recovered.reported(run.id);
+  });
+
+  await t.test("a saved event report follows the main chat successor after a permanent append failure", async () => {
+    const store = createStore(join(root, ".."), false);
+    const reports = createScheduleReportStore(join(root, ".."));
+    const tasks = createEventTasks(join(root, ".."));
+    const oldChat = "old-event-chat";
+    const { bot } = await rpc({ op: "create", profile: { name: "Event Bot" } }, { paseo });
+    await store.bind(bot.id, oldChat);
+    await tasks.change(bot.id, { action: "create_event_task", task: {
+      trigger: { source: "paseo", event: "turn_finished" },
+      agent: { provider: "codex", model: "model" }, prompt: "Write a report",
+    } });
+    await tasks.local(bot.id, oldChat, "old-turn");
+    const run = (await tasks.pending()).find(({ botId }) => botId === bot.id);
+    await tasks.claim(run.id, oldChat);
+    await turnBefore({ agent: { id: run.id, cwd, background: true, metadata: { [EVENT_RUN_KEY]: run.id } }, turnId: "old-turn" });
+    await tasks.finish(run.id, "failed");
+    await tasks.local(bot.id, oldChat, "parallel-turn");
+    const parallel = (await tasks.pending()).find(({ id, botId }) => botId === bot.id && id !== run.id);
+    await tasks.claim(parallel.id, oldChat);
+    await tasks.started(parallel.id);
+    await turnBefore({ agent: { id: parallel.id, cwd, background: true, metadata: { [EVENT_RUN_KEY]: parallel.id } }, turnId: "parallel-turn" });
+    const saved = { id: "event:" + run.id, agentId: oldChat, at: "2026-01-01T00:00:00.000Z",
+      data: { state: "failed", name: null, text: "Saved outcome", botId: bot.id, eventTaskId: run.taskId } };
+    await reports.write(bot.id, [saved]);
+    let oldAttempts = 0;
+    let offline = true;
+    const isolated = { ...paseo, agents: { ref: (id) => {
+      const chat = paseo.agents.ref(id);
+      if (id === oldChat) return { ...chat, timeline: { ...chat.timeline, append: async () => {
+        oldAttempts++;
+        throw new Error("Unknown agent 'old-event-chat' requestType=agent.timeline.append.request");
+      } } };
+      return { ...chat, timeline: { ...chat.timeline, append: async (item) => {
+        if (offline) throw new Error("Temporary append error");
+        await chat.timeline.append(item);
+      } } };
+    } } };
+    const report = () => handlers.get("assistant-event-report")({ id: run.id }, { paseo: isolated });
+    const list = async () => (await rpc({ op: "list", local: true }, { paseo })).bots.find(({ id }) => id === bot.id);
+    assert.deepEqual(await report(), { delivered: false });
+    assert.deepEqual(await report(), { delivered: false });
+    assert.equal(oldAttempts, 1);
+    assert.equal((await list()).running, true);
+    const mainChat = "successor-event-chat";
+    await store.bind(bot.id, mainChat);
+    await assert.rejects(report(), /Temporary append error/);
+    assert.equal((await list()).running, true);
+    await tasks.finish(parallel.id, "failed");
+    assert.equal((await list()).running, false);
+    offline = false;
+    await Promise.all([report(), report()]);
+    assert.deepEqual(await reports.read(bot.id), [{ ...saved, agentId: mainChat }]);
+    assert.deepEqual(reportEntries.filter(({ item }) => item.id === saved.id).map(({ item }) => item.data), [saved.data]);
+    assert.equal((await list()).unread.agentId, mainChat);
+    await rpc({ op: "viewed", id: bot.id, agentId: mainChat, resultId: saved.id }, { paseo });
+    await report();
+    assert.equal((await list()).unread, undefined);
+
+    const prior = { ...saved, id: "event:" + parallel.id };
+    await reports.write(bot.id, [{ ...saved, agentId: mainChat }, prior]);
+    const archived = { ...isolated, agents: { ref: (id) => {
+      const chat = isolated.agents.ref(id);
+      if (id !== oldChat) return chat;
+      return { ...chat, refresh: async () => ({ agent: { ...(await chat.refresh()).agent, archivedAt: saved.at } }),
+        timeline: { ...chat.timeline, refetch: async () => ({ entries: [{ item: {
+          type: "plugin", kind: "bot-schedule-result", id: prior.id, version: 1, data: prior.data,
+        } }], hasOlder: false }) } };
+    } } };
+    const replayed = await handlers.get("assistant-event-report")({ id: parallel.id }, { paseo: archived });
+    assert.deepEqual(replayed, { delivered: true });
+    assert.equal((await reports.read(bot.id)).find(({ id }) => id === prior.id).agentId, oldChat);
+    assert.equal(oldAttempts, 1);
+    assert.equal(reportEntries.some(({ item }) => item.id === prior.id), false);
   });
 
   await t.test("reuses an active session inside the Bot background workspace instead of creating a new one", async () => {

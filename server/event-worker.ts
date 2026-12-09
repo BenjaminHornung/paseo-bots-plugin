@@ -15,7 +15,7 @@ type WorkerOptions = {
   workspace(paseo: PaseoApi, cwd: string): Promise<string>;
   config(paseo: PaseoApi, cwd: string, agent: EventRun["agent"]): Promise<PaseoAgentConfig>;
   redactError?(botId: string, message: string): Promise<string>;
-  report(run: EventRun): Promise<void>;
+  report(run: EventRun): Promise<boolean>;
   notify(botId: string): void;
 };
 type Blocked = NonNullable<EventTask["blocked"]>;
@@ -140,7 +140,7 @@ export function createEventWorker({ tasks, signal, withDaemon, cancel, bot, work
         try {
           if (run.phase === "queued") await launch(paseo, run);
           else if (run.phase === "finished") {
-            await report(run);
+            if (!await report(run)) continue;
             await tasks.reported(run.id);
             notify(run.botId);
           } else await recover(paseo, run);

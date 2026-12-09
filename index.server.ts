@@ -31,7 +31,7 @@ import { botImportErrors, createBotImports } from "./server/bot-import";
 import { createSkills } from "./server/skills";
 import { applyTaskChange, editTask, expiredBotScheduleRegistration, finishedScheduleRuns, localDaemon, moveTasks, prepareNewBotSchedule, previewTaskChange, removeTasks,
   TaskRunFailedError, updateTaskPermissions } from "./server/schedules";
-import { appendScheduleReport, createScheduleReportStore, readScheduleReportText, restoreScheduleTimeline, type ScheduleReport } from "./server/schedule-reports";
+import { appendScheduleReport, createScheduleReportStore, missingScheduleReports, readScheduleReportText, restoreScheduleTimeline, type ScheduleReport } from "./server/schedule-reports";
 import { createReviews, reviewName, type ReviewInput } from "./server/reviews";
 import { BotCreationTaskError } from "./server/bot-creation";
 import { createReviewTimeline } from "./server/review-timeline";
@@ -56,7 +56,7 @@ const importDelegationGuidance = "After adapting the template to actual Paseo ca
 const eventReportRpc = defineRpc({
   name: "assistant-event-report",
   input: z.object({ id: z.uuid() }),
-  output: z.object({}),
+  output: z.object({ delivered: z.boolean() }),
 });
 const mcpChatAdmission = "personal-assistants.mcp-chat-admission";
 const unverifiedHubLaunch = "personal-assistants.unverified-hub-launch";
@@ -97,8 +97,7 @@ export default function contribute(server: PluginServerContext) {
   const hostCache = dataPath.then(createHostCache);
   const memoriesReady = Promise.all([dataPath, ready]).then(([path, store]) => createMemoryStore(path, store));
   const lifetime = new AbortController();
-  const eventTasks = dataPath.then(createEventTasks);
-  const eventRunning = new Map<string, string>();
+  const eventTasks = dataPath.then((path) => createEventTasks(path, () => notify()));
   const notifyEventTasks = (botId: string) => notify({ id: botId, area: "tasks" });
   const mailPool = createMailPool(lifetime.signal);
   const mailConnections = dataPath.then(async (path) => {
@@ -1089,9 +1088,10 @@ export default function contribute(server: PluginServerContext) {
     });
     await legacyProjectCleanup;
     const store = await ready;
+    const eventRuns = await (await eventTasks).pending();
     const runningBots = new Set([
       ...scheduledTurns.values(),
-      ...eventRunning.values(),
+      ...eventRuns.filter(({ phase }) => phase === "starting" || phase === "running").map(({ botId }) => botId),
       ...[...botTurns.values()].map(({ botId }) => botId),
     ]);
     const waitingBots = new Set([...botPermissions.values()].map(({ botId }) => botId));
@@ -2534,7 +2534,8 @@ export default function contribute(server: PluginServerContext) {
           await store.write(botId, saved);
         }
       }
-      await restoreScheduleTimeline(agent.timeline, saved.filter(({ agentId }) => agentId === agent.id));
+      await restoreScheduleTimeline(agent.timeline, saved.filter(({ agentId, eventTargetUnavailable }) =>
+        agentId === agent.id && !eventTargetUnavailable));
       if (unreadLaunchFailure && await (await ready).recordResult(bot.id, agent.id, true)) notify();
     }).catch((error) => console.warn("Could not restore scheduled reports", agent.id, error));
   }
@@ -2638,23 +2639,23 @@ export default function contribute(server: PluginServerContext) {
   // RPC/lifecycle session. Accept only IDs of already-persisted terminal runs.
   server.handle(eventReportRpc, async ({ id }, { paseo }) => {
     const run = await (await eventTasks).run(id);
-    if (!run || run.phase !== "finished") return {};
-    await deliverEventResult(paseo, run);
-    if (eventRunning.delete(id)) notify();
-    return {};
+    return { delivered: !run || (run.phase === "finished" && await deliverEventResult(paseo, run)) };
   });
 
   function deliverEventResult(paseo: Paseo, run: EventRun) {
     return serializeReports(async () => {
       const store = await ready;
       const bot = (await store.list()).find(({ id }) => id === run.botId);
-      const agentId = run.chatId ?? bot?.agentId;
-      if (!bot || !agentId || !run.result) return;
+      if (!bot) return true;
+      if (!run.result) return false;
       const reports = await reportStore;
       const saved = await reports.read(bot.id);
       const id = "event:" + run.id;
       let report = saved.find((item) => item.id === id);
+      const save = (report: ScheduleReport) => reports.write(bot.id, [...saved.filter((item) => item.id !== id), report]);
       if (!report) {
+        const agentId = run.chatId ?? bot.agentId;
+        if (!agentId) return false;
         const runner = paseo.agents.ref(run.id);
         const agent = run.configUnavailable ? null : (await runner.refresh())?.agent;
         const runnerExists = Boolean(agent?.background && agent.metadata?.[EVENT_RUN_KEY] === run.id);
@@ -2672,12 +2673,40 @@ export default function contribute(server: PluginServerContext) {
           ...(run.configUnavailable && { eventConfigUnavailable: true }),
           ...(run.result === "permission" && { permissionStopped: true }),
         } };
-        await reports.write(bot.id, [...saved, report]);
+        await save(report);
       }
-      if (await store.recordResult(bot.id, report.agentId, report.data.state === "failed",
-        report.data.state === "permission" ? true : undefined, report)) notify();
-      const chat = paseo.agents.ref(report.agentId);
-      if ((await chat.refresh())?.agent) await restoreScheduleTimeline(chat.timeline, [report]);
+      for (const agentId of new Set([report.agentId, bot.agentId])) {
+        if (!agentId || (report.agentId === agentId && report.eventTargetUnavailable)) continue;
+        const chat = paseo.agents.ref(agentId);
+        let delivered = false;
+        try {
+          const snapshot = (await chat.refresh())?.agent;
+          if (snapshot) {
+            const [missing] = await missingScheduleReports(chat.timeline, [report]);
+            if (!missing || !snapshot.archivedAt) {
+              if (report.agentId !== agentId) {
+                report = { id, agentId, at: report.at, data: report.data };
+                await save(report);
+              }
+              if (missing) await appendScheduleReport(chat.timeline, report);
+              delivered = true;
+            }
+          }
+        } catch (error) {
+          const unknownAgent = "Unknown agent '" + agentId + "'";
+          if (!(error instanceof Error) || (error.message !== "Agent not found: " + agentId &&
+              error.message !== unknownAgent &&
+              !error.message.startsWith(unknownAgent + " requestType=agent.timeline.append.request"))) throw error;
+        }
+        if (delivered) {
+          if (await store.recordResult(bot.id, agentId, report.data.state === "failed",
+            report.data.state === "permission" ? true : undefined, report)) notify();
+          return true;
+        }
+        report = { ...report, agentId, eventTargetUnavailable: true };
+        await save(report);
+      }
+      return false;
     });
   }
 
@@ -2749,11 +2778,7 @@ export default function contribute(server: PluginServerContext) {
     notify();
   });
   server.addHook("agent.turn.before", async ({ agent, turnId }) => {
-    if (agent.metadata[EVENT_RUN_KEY] !== undefined) {
-      const event = await eventRunFor(agent);
-      if (event && !event.result) { eventRunning.set(event.id, event.botId); notify(); }
-      return;
-    }
+    if (agent.metadata[EVENT_RUN_KEY] !== undefined) return;
     const run = scheduledRun(agent);
     if (run) {
       if (reportedRunners.has(agent.id)) return;
@@ -2931,7 +2956,10 @@ export default function contribute(server: PluginServerContext) {
       workspace: async (paseo, cwd) => (await ensureBotWorkspace(paseo, cwd)).id,
       config: (paseo, cwd, agent) => resolveAgentSelection(paseo, cwd, agent, true, true),
       redactError: redactMcpDiagnostic,
-      report: async ({ id }) => { await withLocalDaemon((client) => client.invokePluginRpc("personal-assistants", eventReportRpc.name, { id })); },
+      report: async ({ id }) => {
+        const result = await withLocalDaemon((client) => client.invokePluginRpc("personal-assistants", eventReportRpc.name, { id }));
+        return eventReportRpc.output.parse(result).delivered;
+      },
       notify: (id) => { notifyEventTasks(id); notify(); },
     });
     while (!lifetime.signal.aborted) {
