@@ -1316,7 +1316,7 @@ export default function contribute(server: PluginServerContext) {
         const result = await forwardToHost(input.hostId, input) as Awaited<ReturnType<typeof execute>>;
         if (!("error" in result && result.error)) {
           switch (input.op) {
-            case "create": case "delete": case "open": case "viewed": notify(); break;
+            case "create": case "delete": case "open": case "viewed": case "move": notify(); break;
             case "update": notify({ id: input.id, hostId: input.hostId, area: "profile" }); break;
             case "memory":
               if (input.change.action !== "list") notify({ id: input.id, hostId: input.hostId, area: "details" });
@@ -1344,6 +1344,10 @@ export default function contribute(server: PluginServerContext) {
           if (!input.local) return await aggregatedBots(paseo, input.knownHostIds);
           const snapshot = await store.snapshot();
           return { bots: snapshot ? await listLocalBots(paseo) : [], initialized: snapshot !== null };
+        }
+        if (input.op === "move") {
+          if (await store.move(input.id, input.targetId, input.position)) notify();
+          return {};
         }
         if (input.op === "agent-options") {
           if (input.id) await store.get(input.id);

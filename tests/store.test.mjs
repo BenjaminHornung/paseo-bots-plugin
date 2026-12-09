@@ -82,3 +82,28 @@ test("keeps a completed turn unread until that result is viewed", async (t) => {
   await store.recordResult("primary", "chat", false);
   assert.equal((await store.get("primary")).unread, undefined);
 });
+
+test("persists host-local Bot moves across reload, creation and deletion", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "paseo-bots-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { createStore } = await import("../server/store.ts");
+  const store = createStore(join(root, "local"));
+  const peer = createStore(join(root, "peer"));
+  const a = await store.create({ name: "A" });
+  const b = await store.create({ name: "B" });
+  const c = await store.create({ name: "C" });
+  const remote = await peer.create({ name: "Remote" });
+  const names = async (owner) => (await owner.list()).map(({ name }) => name);
+
+  await store.move(a.id, c.id, "after");
+  const reopened = createStore(join(root, "local"));
+  assert.deepEqual(await names(reopened), ["Ally", "B", "C", "A"]);
+  await reopened.move(a.id, c.id, "after");
+  assert.deepEqual(await names(reopened), ["Ally", "B", "C", "A"]);
+  await reopened.move(a.id, b.id, "before");
+  await assert.rejects(reopened.move(a.id, remote.id, "before"), /ASSISTANT_NOT_FOUND/);
+  await reopened.create({ name: "D" });
+  await reopened.remove(b.id);
+  assert.deepEqual(await names(reopened), ["Ally", "A", "C", "D"]);
+  assert.deepEqual(await names(peer), ["Ally", "Remote"]);
+});

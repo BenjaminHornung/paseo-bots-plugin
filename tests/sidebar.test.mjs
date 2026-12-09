@@ -79,7 +79,8 @@ const stubs = {
   },
   "react-native": { Platform: { OS: "web" }, useWindowDimensions: () => ({ width: 1440, height: 960 }),
     View: element("div"), Text: element("span"), ActivityIndicator: element("span"),
-    Animated: { View: element("div"), Value: class { interpolate() { return "0deg"; } } },
+    Animated: { View: element("div"), Value: class { interpolate() { return "0deg"; } }, ValueXY: class {} },
+    PanResponder: { create: () => ({ panHandlers: {} }) },
     Pressable: ({ onPress, ...props }) => {
     pressHandlers.set(props.accessibilityLabel, onPress);
     const style = typeof props.style === "function" ? props.style({pressed: false}) : props.style;

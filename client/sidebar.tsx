@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { useAgent, useComposers, useHosts, type AgentRef, type PluginComposer, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { Icon, Modal } from "@getpaseo/plugin/client/ui";
-import { AccessibilityInfo, ActivityIndicator, Animated, Easing, Platform, Pressable, Text, View, useWindowDimensions } from "react-native";
+import { AccessibilityInfo, ActivityIndicator, Animated, Easing, Platform, Pressable, Text, View, useWindowDimensions, type GestureResponderEvent } from "react-native";
 import { BOT_HOST_METADATA_KEY, BOT_METADATA_KEY, type Bot, type ReviewScope } from "../shared/bots";
 import { useAssistantChanges, useAssistantData, useAssistantList, type AssistantData } from "./data";
 import { clearSuspendedMailEvent, subscribeMailEventResume } from "./event-tasks";
 import { AssistantSettings } from "./settings";
+import { useBotGridDrag } from "./bot-grid-drag";
 import { BotShortcutHandlers, type ShortcutTarget } from "./bot-shortcuts";
 import { ModalDismiss, Muted, Portrait, Status, row, useUiMetrics, type Theme } from "./ui";
 
@@ -37,8 +38,9 @@ function useBotTiles(bots: Bot[] | undefined, hostId: string) {
   return { tiles: state.tiles, removeTile };
 }
 
-function AnimatedBotTile({ tile, width, reduceMotion, onExited, children }: {
-  tile: BotTile; width: number | "100%"; reduceMotion: boolean; onExited(key: string): void; children: ReactNode;
+function AnimatedBotTile({ tile, width, reduceMotion, onExited, tileRef, offset, children }: {
+  tile: BotTile; width: number | "100%"; reduceMotion: boolean; onExited(key: string): void;
+  tileRef: Ref<View>; offset?: Animated.ValueXY; children: ReactNode;
 }) {
   const { key, entering, leaving } = tile;
   const [progress] = useState(() => new Animated.Value(entering && !reduceMotion ? 0 : 1));
@@ -54,9 +56,11 @@ function AnimatedBotTile({ tile, width, reduceMotion, onExited, children }: {
     transition.start(({ finished }) => { if (finished && leaving) onExited(key); });
     return () => transition.stop();
   }, [progress, leaving, key, onExited, reduceMotion]);
-  return <Animated.View pointerEvents={leaving ? "none" : "auto"} accessibilityElementsHidden={leaving}
+  return <Animated.View ref={tileRef} pointerEvents={leaving ? "none" : "auto"} accessibilityElementsHidden={leaving}
     importantForAccessibility={leaving ? "no-hide-descendants" : "auto"} aria-hidden={leaving}
-    style={{ width, opacity: progress, transform: [{ scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) }] }}>
+    style={{ width, opacity: progress, zIndex: offset ? 1 : undefined,
+      transform: [...(offset?.getTranslateTransform() ?? []),
+        { scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) }] }}>
     {children}
   </Animated.View>;
 }
@@ -136,24 +140,76 @@ function BotPortrait({ bot, hostId, theme, t, backdrop, pendingReview }: {
   </View>;
 }
 
-function NavigationTile({ theme, label, active, icon, onPress, settingsLabel, onSettings, touchLayout, unavailable, leaving, accessibilityLabel }: {
+function AndroidBotPortraitPress({ children, onPress, onLongPress, onRelease, setPressed }: {
+  children: ReactNode; onPress(): void; onLongPress(event: GestureResponderEvent): void;
+  onRelease(): void; setPressed(pressed: boolean): void;
+}) {
+  const press = useRef<{ x: number; y: number; timer: ReturnType<typeof setTimeout>; tap: boolean; release(): void } | null>(null);
+  const clearPress = useCallback(() => {
+    const current = press.current;
+    if (!current) return;
+    press.current = null;
+    clearTimeout(current.timer);
+    setPressed(false);
+    current.release();
+    return current;
+  }, [setPressed]);
+  useEffect(() => () => { clearPress(); }, [clearPress]);
+
+  return <View collapsable={false}
+    onStartShouldSetResponder={() => true}
+    onResponderGrant={(event) => {
+      event.persist();
+      const { pageX: x, pageY: y } = event.nativeEvent;
+      const timer = setTimeout(() => {
+        if (!press.current) return;
+        press.current.tap = false;
+        onLongPress(event);
+      }, 500);
+      press.current = { x, y, timer, tap: true, release: onRelease };
+      setPressed(true);
+      // Android's native sidebar gesture can claim the first move before a JS responder sees it.
+      return true;
+    }}
+    onResponderMove={({ nativeEvent }) => {
+      const current = press.current;
+      if (!current?.tap || Math.hypot(nativeEvent.pageX - current.x, nativeEvent.pageY - current.y) <= 10) return;
+      clearTimeout(current.timer);
+      current.tap = false;
+      setPressed(false);
+    }}
+    onResponderRelease={() => { if (clearPress()?.tap) onPress(); }}
+    onResponderTerminate={clearPress}>
+    {children}
+  </View>;
+}
+
+function NavigationTile({ theme, label, active, icon, onPress, settingsLabel, onSettings, touchLayout, unavailable, leaving, accessibilityLabel,
+  onLongPress, onPressOut, dropTarget, dragging }: {
   theme: Theme; label: string; active: boolean; icon(backdrop: string): ReactNode; onPress(): void;
   settingsLabel: string; onSettings(): void; touchLayout: boolean; unavailable: boolean; leaving: boolean; accessibilityLabel?: string;
+  onLongPress?: (event: GestureResponderEvent) => void; onPressOut(): void; dropTarget: boolean; dragging: boolean;
 }) {
   const [hovered, setHovered] = useState(false);
+  const [portraitPressed, setPortraitPressed] = useState(false);
   const { fontFamily, fontSize, target } = useUiMetrics();
-  const backgroundColor = active || hovered ? theme.colors.surface1 : "transparent";
+  const backgroundColor = active || hovered || dragging || dropTarget ? theme.colors.surface1 : "transparent";
   const disabled = unavailable || leaving;
+  const portrait = icon(backgroundColor === "transparent" ? theme.colors.surface0 : backgroundColor);
+  const androidDrag = Platform.OS === "android" && onLongPress;
   return <View onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}
     style={{ borderRadius: 8, backgroundColor, opacity: unavailable ? 0.45 : 1 }}>
     <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? label} aria-selected={active}
-      disabled={disabled} onPress={onPress} style={({ pressed }) => ({
+      disabled={disabled} onPress={onPress} onLongPress={androidDrag ? undefined : onLongPress} onPressOut={onPressOut} style={({ pressed }) => ({
         minHeight: Math.max(target, 50), borderRadius: 8, borderWidth: 1,
-        borderColor: active ? theme.colors.border : "transparent", paddingHorizontal: 4, paddingVertical: 2,
+        borderColor: dropTarget ? theme.colors.accent : active ? theme.colors.border : "transparent", paddingHorizontal: 4, paddingVertical: 2,
         alignItems: "center", justifyContent: "center",
-        backgroundColor: pressed ? theme.colors.surface2 : "transparent",
+        backgroundColor: pressed || portraitPressed ? theme.colors.surface2 : "transparent",
       })}>
-      {icon(backgroundColor === "transparent" ? theme.colors.surface0 : backgroundColor)}
+      {androidDrag
+        ? <AndroidBotPortraitPress onPress={onPress} onLongPress={androidDrag} onRelease={onPressOut}
+          setPressed={setPortraitPressed}>{portrait}</AndroidBotPortraitPress>
+        : portrait}
       <Text numberOfLines={1} style={{ alignSelf: "stretch", textAlign: "center", color: theme.colors.foreground, fontFamily,
         fontSize: Math.round(fontSize * 12 / 14),
         fontWeight: active ? "600" : "400" }}>{label}</Text>
@@ -257,6 +313,32 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
     });
   }
 
+  const moving = useRef(false);
+  function canDrop(source: string, target: string) {
+    if (source === target) return false;
+    const from = tiles.find(({ key }) => key === source);
+    const to = tiles.find(({ key }) => key === target);
+    return Boolean(from && to && !from.leaving && !to.leaving &&
+      (from.bot.hostId ?? host.id) === (to.bot.hostId ?? host.id) &&
+      !isUnavailable(from.bot) && !isUnavailable(to.bot));
+  }
+
+  function moveBot(source: string, target: string) {
+    if (moving.current) return;
+    const from = tiles.findIndex(({ key }) => key === source);
+    const to = tiles.findIndex(({ key }) => key === target);
+    const bot = tiles[from].bot;
+    moving.current = true;
+    data.setError("");
+    void data.call({ op: "move", id: bot.id, targetId: tiles[to].bot.id,
+      position: from < to ? "after" : "before", hostId: bot.hostId ?? host.id })
+      .then(() => refetch({ throwOnError: true }))
+      .catch((error) => data.setError(data.label(error)))
+      .finally(() => { moving.current = false; });
+  }
+
+  const drag = useBotGridDrag(JSON.stringify([gridWidth, fontSize, target, tiles.map(({ key }) => key)]), canDrop, moveBot);
+
   function selectBot(target: ShortcutTarget) {
     if (typeof target === "number") {
       const tile = tiles[target - 1];
@@ -295,12 +377,16 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
         <ActivityIndicator size={14} color={theme.colors.foregroundMuted} />
         <Muted theme={theme}>{t("loading")}</Muted>
       </View>}
-      <View testID="paseo-bots-grid" onLayout={({ nativeEvent }) => setGridWidth(nativeEvent.layout.width)}
+      <View ref={drag.grid} collapsable={false} testID="paseo-bots-grid" {...drag.panHandlers}
+        onLayout={({ nativeEvent }) => setGridWidth(nativeEvent.layout.width)}
         style={{ marginHorizontal: 8, flexDirection: "row", flexWrap: "wrap", columnGap: BOT_COLUMN_GAP, rowGap: 4 }}>
         {tiles.map((tile) => {
           const { bot } = tile;
           const unavailable = isUnavailable(bot);
-          return <AnimatedBotTile key={tile.key} {...{ tile, reduceMotion }} width={tileWidth} onExited={removeTile}>
+          return <AnimatedBotTile key={tile.key} {...{ tile, reduceMotion }} width={tileWidth}
+            offset={drag.source === tile.key ? drag.offset : undefined}
+            tileRef={(view) => { if (view) drag.tiles.set(tile.key, view); else drag.tiles.delete(tile.key); }}
+            onExited={removeTile}>
           <NavigationTile {...{ theme }} label={bot.name} leaving={tile.leaving} unavailable={unavailable}
             accessibilityLabel={unavailable ? bot.name + " · " + t("offline") : undefined}
             icon={(backdrop) => <BotPortrait {...{ bot, theme, t, backdrop }} hostId={bot.hostId ?? host.id}
@@ -309,7 +395,12 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
             onPress={() => openBot(bot)}
             settingsLabel={bot.name + " · " + t("settings")}
             onSettings={() => setSettings({ id: bot.id, hostId: bot.hostId, title: t("settings") })}
-            touchLayout={touchLayout} />
+            touchLayout={touchLayout}
+            dragging={drag.source === tile.key}
+            dropTarget={drag.target === tile.key}
+            onLongPress={tiles.some(({ key }) => canDrop(tile.key, key))
+              ? (event) => { if (!moving.current) drag.arm(tile.key, event); } : undefined}
+            onPressOut={drag.disarm} />
           </AnimatedBotTile>;
         })}
       </View>
