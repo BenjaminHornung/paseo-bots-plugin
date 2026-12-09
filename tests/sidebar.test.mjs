@@ -118,7 +118,8 @@ test("registers the assistant list in the default sidebar", () => {
   });
   contribute(client);
   assert.deepEqual(registered, [["addSidebarHeaderItem", "assistants"], ["addSettingsScreen", "approvals"],
-    ["addScreen", "open-chat"], ["addTimelineRenderer", "bot-schedule-result"], ["addTimelineRenderer", "bot-mail-card"], ["addTimelineRenderer", "bot-change-review"], ["addAttachmentSource", "bot-delegation"], ["addComposerItem", "bot-delegation"], ["addTimelineRenderer", "bot-delegation-started"], ["addTimelineTransformer", "bot-delegation-receipt"], ["addTimelineTransformer", "mail-connection-card"]]);
+    ["addScreen", "open-chat"], ["addWorkspacePanel", "triage-report"], ["addWorkspacePanel", "triage-analysis"],
+    ["addTimelineRenderer", "bot-schedule-result"], ["addTimelineRenderer", "bot-mail-card"], ["addTimelineRenderer", "bot-change-review"], ["addAttachmentSource", "bot-delegation"], ["addComposerItem", "bot-delegation"], ["addTimelineRenderer", "bot-delegation-started"], ["addTimelineTransformer", "bot-delegation-receipt"], ["addTimelineTransformer", "mail-connection-card"]]);
 });
 
 test("registers and disposes native shortcut actions and editable bindings", () => {

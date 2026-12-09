@@ -22,7 +22,7 @@ import { createEventWorker } from "./server/event-worker";
 import { readEventResultText, shortEventError } from "./server/event-results";
 import { BOT_HOST_METADATA_KEY, BOT_METADATA_KEY, assistantChanges, assistantRpc, botCreate, botEdit,
   memForgetInput, memLsInput, memOverviewInput, memReadInput, memSearchInput, memUpsertInput,
-  REVIEW_KIND, scheduleAgentDefaults, reviewChanges, reviewRpc, skillAction, skillId, taskAction, eventTaskActions, type Bot, type HubBindingPreview, type ChangeTarget, type ReviewDraft, type ReviewRow, type ReviewScope, type Skill, type SkillManagementChange, type TaskAgent, type TaskChange, type TaskPermissions } from "./shared/bots";
+  REVIEW_KIND, isQuietTriageResult, scheduleAgentDefaults, reviewChanges, reviewRpc, skillAction, skillId, taskAction, eventTaskActions, type Bot, type HubBindingPreview, type ChangeTarget, type ReviewDraft, type ReviewRow, type ReviewScope, type Skill, type SkillManagementChange, type TaskAgent, type TaskChange, type TaskPermissions } from "./shared/bots";
 import { listAgentOptions, preferredAgentConfig, resolveBotConfig, selectAgentConfig, validateTaskAgent } from "./server/agent-config";
 import { createMemoryStore } from "./server/memory";
 import { EXTRACTOR_METADATA_KEY, extractTurnMemories } from "./server/memory-extractor";
@@ -31,6 +31,9 @@ import { botImportErrors, createBotImports } from "./server/bot-import";
 import { createSkills } from "./server/skills";
 import { applyTaskChange, editTask, expiredBotScheduleRegistration, finishedScheduleRuns, localDaemon, moveTasks, prepareNewBotSchedule, previewTaskChange, removeTasks,
   TaskRunFailedError, updateTaskPermissions, validateTaskMode } from "./server/schedules";
+
+import { triageReport } from "./shared/triage-report";
+import { readTriageReport } from "./server/triage-report";
 import { appendScheduleReport, createScheduleReportStore, readScheduleReportText, restoreScheduleTimeline, type ScheduleReport } from "./server/schedule-reports";
 import { createReviews, reviewName, type ReviewInput } from "./server/reviews";
 import { BotCreationTaskError } from "./server/bot-creation";
@@ -2438,7 +2441,7 @@ export default function contribute(server: PluginServerContext) {
             console.warn("Could not read scheduled report", run.id, error);
             return null;
           });
-          if (text === null) continue;
+          if (text === null || isQuietTriageResult(run.scheduleId, "completed", text)) continue;
           recovered.push({ id, agentId: agent.id, at, data: { name: run.name, state: "completed",
             text,
             botId, scheduleId: run.scheduleId, startedAt: run.startedAt, runAgentId: run.agentId } });
@@ -2516,6 +2519,7 @@ export default function contribute(server: PluginServerContext) {
       const bot = (await store.list()).find((item) => item.id === run.botId);
       const agentId = event?.agentId ?? bot?.agentId;
       if (!bot || !agentId) return;
+      if (isQuietTriageResult(run.scheduleId, state, text)) return;
       const timeline = paseo.agents.ref(agentId).timeline;
       const reports = await reportStore;
       const saved = await reports.read(bot.id);
@@ -2550,6 +2554,11 @@ export default function contribute(server: PluginServerContext) {
 
   // The official daemon restricts plugin timeline writes to the plugin's own
   // RPC/lifecycle session. Accept only IDs of already-persisted terminal runs.
+  server.handle(triageReport, async (input) => {
+    const reportRoot = join(await dataPath, "triage-reports");
+    return readTriageReport(reportRoot, input).catch(() => null);
+  });
+
   server.handle(eventReportRpc, async ({ id }, { paseo }) => {
     const run = await (await eventTasks).run(id);
     if (!run || run.phase !== "finished") return {};

@@ -1,11 +1,13 @@
 import { MailRow, mailDeliveryLabel } from "./mail-settings";
 import { useQuery } from "@tanstack/react-query";
-import { useHosts, usePaseo, useTranslation, type PluginClientContext, type PluginTimelineItemProps } from "@getpaseo/plugin/client";
-import { Markdown, Modal } from "@getpaseo/plugin/client/ui";
-import { useRef, useState } from "react";
+import { useHosts, usePaseo, useRpc, useTranslation, type PluginClientContext, type PluginTimelineItemProps, type PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
+import * as pluginUi from "@getpaseo/plugin/client/ui";
+import { Markdown, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
+import { useRef, useState, type ComponentType } from "react";
 import { Linking, View } from "react-native";
 import type { z } from "zod";
-import type { scheduledResult } from "../shared/bots";
+import { isQuietTriageResult, type scheduledResult } from "../shared/bots";
+import { triageReport, triageReportLinks } from "../shared/triage-report";
 import { useAssistantData } from "./data";
 import { EventTaskEditor, useEventTasks } from "./event-tasks";
 import { SchedulePermissionSettings } from "./schedule-agent";
@@ -15,11 +17,13 @@ import { Button, CardTitle, Message, ModalLoading, ModalDismiss, ModalText, UiMe
 
 type Props = PluginTimelineItemProps<z.infer<typeof scheduledResult>> & {
   openScreen: PluginClientContext["openScreen"];
+  workspaceLayout?: PluginClientContext["workspaceLayout"];
 };
 
 export function ScheduledResult(props: Props) {
   const { item: { data }, theme, layout } = props;
   const { t } = useTranslation(messages);
+  if (isQuietTriageResult(data.scheduleId, data.state, data.text)) return null;
   return <UiMetrics compact={layout.compact || layout.platform !== "web"}>
     {data.state === "completed" && data.hubUrl && !data.eventTaskId ? <Card style={{ gap: 8, paddingVertical: 8 }}>
       <CardTitle theme={theme} icon="CircleCheck" tone={theme.colors.statusSuccess}>{data.name || t("scheduleResult")}</CardTitle>
@@ -29,7 +33,7 @@ export function ScheduledResult(props: Props) {
   </UiMetrics>;
 }
 
-function ScheduleNotice({ item: { data }, theme, layout, host, openScreen }: Props) {
+function ScheduleNotice({ item: { data }, agentId, theme, layout, host, openScreen, workspaceLayout }: Props) {
   const { t, locale } = useTranslation(messages);
   const { inset } = useUiMetrics();
   const paseo = usePaseo();
@@ -81,7 +85,8 @@ function ScheduleNotice({ item: { data }, theme, layout, host, openScreen }: Pro
     : detail === "MCP_RUN_FAILED" ? t("mcpRunFailed") : detail;
   const reason = data.eventConfigUnavailable ? t("eventConfigUnavailable")
     : completed ? "" : diagnostic || (permission && !(eventTaskId && permissionStopped) ? t("schedulePermissionAction") : "");
-  const markdown = completed && data.text.trim() ? data.text : "";
+  const triage = scheduleId && completed ? triageReportLinks(data.text) : undefined;
+  const markdown = completed ? (triage?.text ?? data.text).trim() : "";
   const leadingDivider = /^(?:[ \t]*\r?\n)*---[ \t]*\r?\n[ \t]*\r?\n(?=[\s\S]*\S)/.exec(markdown);
   const body = leadingDivider ? markdown.slice(leadingDivider[0].length) : markdown;
   const state = completed ? "scheduleRunSucceeded"
@@ -143,6 +148,7 @@ function ScheduleNotice({ item: { data }, theme, layout, host, openScreen }: Pro
         {(button || openMail) && <View testID={eventTestID && eventTestID + "-action"}
           style={{ ...wrapRow, gap: 8, maxWidth: "100%", alignSelf: "flex-end", marginStart: "auto" }}>{openMail}{button}</View>}
       </View>}
+      {triage?.links.length ? <TriageReportActions {...{ agentId, theme, host, openScreen, workspaceLayout }} links={triage.links} /> : null}
       {data.hubUrl && <HubActivity theme={theme} url={data.hubUrl} label={t("hubRunLink")} />}
     </Card>
     {mailOpen && <Modal open title={t("mailViewOriginal")} onOpenChange={setMailOpen}>
@@ -176,6 +182,109 @@ function ScheduleNotice({ item: { data }, theme, layout, host, openScreen }: Pro
       </Modal.Content>
     </Modal>}
   </>;
+}
+
+function TriageReportActions({ links, agentId, theme, host, openScreen, workspaceLayout }: Pick<Props, "agentId" | "theme" | "host" | "openScreen" | "workspaceLayout"> & {
+  links: ReturnType<typeof triageReportLinks>["links"];
+}) {
+  const { t } = useTranslation(messages);
+  const { inset } = useUiMetrics();
+  const paseo = usePaseo();
+  const [selected, setSelected] = useState<(typeof links)[number]>();
+  const readReport = useRpc(triageReport);
+  const report = useTriageReport(host.id, selected);
+
+  async function openInExplorer(target: { panelId: string; params: Record<string, string> }) {
+    if (!workspaceLayout) return false;
+    try {
+      const agent = paseo.agents.ref(agentId);
+      const workspaceId = agent.workspaceId ?? (await agent.refresh())?.agent.workspaceId;
+      if (!workspaceId) return false;
+      const layout = workspaceLayout(workspaceId);
+      const placement = { type: "explorer" } as const;
+      const opened = layout.open(target, { placement });
+      if (!layout.get().panes.some((pane) => pane.kind === "explorer" && pane.id === opened.paneId)) {
+        layout.move(opened.tabId, placement);
+      }
+      layout.explorer.show();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function openReport(link: (typeof links)[number]) {
+    if (workspaceLayout) {
+      const { day, file, agentId } = link;
+      const saved = await readReport({ day, file, agentId }).catch(() => null);
+      if (saved && await openInExplorer({ panelId: "paseo/file", params: { path: saved.path } })) return;
+      if (await openInExplorer({ panelId: "triage-report", params: { day, file, agentId } })) return;
+    }
+    setSelected(link);
+  }
+
+  async function openAnalysis(link: (typeof links)[number]) {
+    if (!AgentChat || !await openInExplorer({ panelId: "triage-analysis", params: { agentId: link.agentId } })) {
+      openScreen({ screenId: "open-chat", params: { agentId: link.agentId, serverId: host.id } });
+    }
+  }
+  return <>
+    <View style={{ marginTop: 10, gap: 6 }}>
+      {links.map((link) => <View key={link.day + "/" + link.file} style={{ ...wrapRow, gap: 6 }}>
+        <ModalText theme={theme}>{link.label}</ModalText>
+        <Button theme={theme} label={t("triageViewReport")} icon="FileText" onPress={() => void openReport(link)} />
+        <Button theme={theme} label={t("triageOpenAnalysis")} icon="ArrowUpRight"
+          onPress={() => void openAnalysis(link)} />
+      </View>)}
+    </View>
+    {selected && <Modal open title={report.data?.title || t("triageViewReport")} onOpenChange={(open) => {
+      if (!open) setSelected(undefined);
+    }}>
+      <Modal.Content contentContainerStyle={{ paddingHorizontal: inset, paddingVertical: 20 }}>
+        <TriageReportBody {...{ theme, report }} />
+      </Modal.Content>
+    </Modal>}
+  </>;
+}
+
+type TriageReportParams = Pick<ReturnType<typeof triageReportLinks>["links"][number], "day" | "file" | "agentId">;
+
+function useTriageReport(hostId: string, selected?: TriageReportParams) {
+  const read = useRpc(triageReport);
+  return useQuery({
+    queryKey: ["triage-report", hostId, selected?.day, selected?.file, selected?.agentId],
+    retry: false, gcTime: 0,
+    queryFn: selected ? () => read({ day: selected.day, file: selected.file, agentId: selected.agentId }) : undefined,
+    enabled: !!selected,
+  });
+}
+
+function TriageReportBody({ theme, report }: { theme: Props["theme"]; report: ReturnType<typeof useTriageReport> }) {
+  const { t } = useTranslation(messages);
+  if (report.isPending) return <ModalLoading theme={theme} label={t("loading")} />;
+  if (!report.data) return <Message theme={theme} text={t("triageReportUnavailable")} />;
+  return <Markdown>{report.data.text}</Markdown>;
+}
+
+export function TriageReportPanel({ params, host, theme }: PluginWorkspacePanelProps) {
+  const parsed = triageReport.input.safeParse(params);
+  const report = useTriageReport(host.id, parsed.data);
+  if (!parsed.success) return null;
+  return <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16 }}>
+    <TriageReportBody {...{ theme, report }} />
+  </ScrollView>;
+}
+
+const { AgentChat } = pluginUi as typeof pluginUi & {
+  AgentChat?: ComponentType<{ agentId: string; hostId: string }>;
+};
+
+export function TriageAnalysisPanel({ params, host }: PluginWorkspacePanelProps) {
+  const parsed = triageReport.input.pick({ agentId: true }).safeParse(params);
+  if (!AgentChat || !parsed.success) return null;
+  return <View style={{ flex: 1, minHeight: 0 }}>
+    <AgentChat key={parsed.data.agentId} agentId={parsed.data.agentId} hostId={host.id} />
+  </View>;
 }
 
 function HubActivity({ theme, url, label }: { theme: Props["theme"]; url: string; label: string }) {

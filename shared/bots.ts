@@ -103,6 +103,10 @@ export const scheduledResult = z.object({
   runAgentId: id.optional(), botId: botId.optional(), scheduleId: id.optional(), eventTaskId: z.uuid().optional(), mailSendStatuses: z.array(mailStatus).optional(), mailForwardExpected: z.literal(true).optional(), mailSnapshotId: z.uuid().optional(), eventConfigUnavailable: z.literal(true).optional(),
 });
 export const SCHEDULE_RESULT_KIND = "bot-schedule-result";
+
+export function isQuietTriageResult(scheduleId: string | undefined, state: string, text: string) {
+  return Boolean(scheduleId) && state === "completed" && text.trim() === "TRIAGE_NO_ACTION";
+}
 const task = z.object({
   id, name: z.string().nullable(), prompt: z.string(), cron: z.string(),
   timezone: z.string(), everyMs: z.number().optional(), status: z.string(), nextRunAt: z.string().nullable(), agent: taskAgent.optional(),

@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import type { PaseoAgentTimelineHandle } from "@getpaseo/client";
 import type { z } from "zod";
-import { SCHEDULE_RESULT_KIND, type scheduledResult } from "../shared/bots.ts";
+import { isQuietTriageResult, SCHEDULE_RESULT_KIND, type scheduledResult } from "../shared/bots.ts";
 import { readJson, writeJson } from "./json-file.ts";
 
 type ReportTimeline = Pick<PaseoAgentTimelineHandle, "append" | "refetch">;
@@ -26,7 +26,9 @@ export function appendScheduleReport(timeline: ReportTimeline, report: ScheduleR
 }
 
 export async function restoreScheduleTimeline(timeline: ReportTimeline, reports: ScheduleReport[]) {
-  const missing = new Map(reports.map((report) => [report.id, report]));
+  const missing = new Map(reports
+    .filter(({ data }) => !isQuietTriageResult(data.scheduleId, data.state, data.text))
+    .map((report) => [report.id, report]));
   if (!missing.size) return;
   let page = await timeline.refetch({ direction: "tail", projection: "canonical" });
   for (;;) {

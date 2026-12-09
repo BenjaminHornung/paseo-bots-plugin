@@ -13,7 +13,8 @@ import { installReviews } from "./client/reviews";
 import { resumeMailEventEditor } from "./client/event-tasks";
 import { BotPluginSettings } from "./client/approval-settings";
 import { REVIEW_KIND, reviewRow, scheduledResult, SCHEDULE_RESULT_KIND } from "./shared/bots";
-import { ScheduledResult } from "./client/schedule-result";
+import { ScheduledResult, TriageAnalysisPanel, TriageReportPanel } from "./client/schedule-result";
+import { triageReport } from "./shared/triage-report";
 import { BOT_DELEGATION_ATTACHMENT, botDelegationSearch, DELEGATION_STARTED_KIND, delegationStarted } from "./shared/delegation";
 import { CompactDelegationComposer, DelegationComposerItem, DelegationStarted } from "./client/delegation";
 import { delegationTimeline } from "./client/delegation-timeline";
@@ -70,9 +71,22 @@ export default function contribute(client: PluginClientContext) {
     id: "approvals", title: messages.message("pluginSettings"), icon: "ClipboardCheck", Component: Settings,
   });
   const removeNavigation = client.addScreen({ id: "open-chat", title: messages.message("assistants"), Component: OpenChat });
+  const triageReportPanel = {
+    id: "triage-report", title: messages.message("triageViewReport"), icon: "FileText",
+    locations: ["explorer"] as const, params: triageReport.input,
+    Component: (props: import("@getpaseo/plugin/client").PluginWorkspacePanelProps) =>
+      <QueryClientProvider client={cache}><TriageReportPanel {...props} /></QueryClientProvider>,
+  };
+  const triageAnalysisPanel = {
+    id: "triage-analysis", title: messages.message("triageOpenAnalysis"), icon: "MessagesSquare",
+    locations: ["explorer"] as const, params: triageReport.input.pick({ agentId: true }),
+    Component: TriageAnalysisPanel,
+  };
+  const removeTriageReport = client.addWorkspacePanel(triageReportPanel);
+  const removeTriageAnalysis = client.addWorkspacePanel(triageAnalysisPanel);
   const removeResult = client.addTimelineRenderer({
     kind: SCHEDULE_RESULT_KIND, version: 1, schema: scheduledResult,
-    Component: (props) => <QueryClientProvider client={cache}><ScheduledResult {...props} openScreen={client.openScreen} /></QueryClientProvider>,
+    Component: (props) => <QueryClientProvider client={cache}><ScheduledResult {...props} openScreen={client.openScreen} workspaceLayout={client.workspaceLayout} /></QueryClientProvider>,
   });
   const removeMail = client.addTimelineRenderer({
     kind: MAIL_CARD_KIND, version: 1, schema: mailCard,
@@ -95,5 +109,5 @@ export default function contribute(client: PluginClientContext) {
   });
   const removeDelegationTimeline = client.addTimelineTransformer?.(delegationTimeline);
   const removeMailTimeline = client.addTimelineTransformer?.(mailConnectionTimeline);
-  return () => { disposed = true; removeSettingsNavigation?.(); removeShortcuts?.(); removeMailTimeline?.(); removeDelegationTimeline?.(); removeDelegationStarted(); removeDelegation?.(); removeDelegationSource?.(); reviews.dispose(); removeReview(); removeMail(); removeSidebar(); removeSettings(); removeNavigation(); removeResult(); disconnect(); };
+  return () => { disposed = true; removeSettingsNavigation?.(); removeShortcuts?.(); removeMailTimeline?.(); removeDelegationTimeline?.(); removeDelegationStarted(); removeDelegation?.(); removeDelegationSource?.(); reviews.dispose(); removeReview(); removeMail(); removeSidebar(); removeSettings(); removeNavigation(); removeResult(); removeTriageReport(); removeTriageAnalysis(); disconnect(); };
 }
