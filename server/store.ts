@@ -79,16 +79,6 @@ export function createStore(root: string, seedOnRead = true) {
       await save(seedDefault ? defaultBots() : []);
     }),
     list: () => serialized(async () => (await read()).map(publicAssistant)),
-    move: (id: string, targetId: string, position: "before" | "after") => mutate((bots) => {
-      const from = bots.indexOf(find(bots, id));
-      const target = bots.indexOf(find(bots, targetId));
-      if (from === target) return false;
-      const to = target + (position === "after" ? 1 : 0) - (from < target ? 1 : 0);
-      if (from === to) return false;
-      const [bot] = bots.splice(from, 1);
-      bots.splice(to, 0, bot);
-      return true;
-    }),
     get: (id: string) => serialized(async () => publicAssistant(find(await read(), id))),
     readMcp: (id: string) => serialized(async () => find(await read(), id).privateMcp ?? { revision: 0, servers: [] }),
     writeMcp: (id: string, revision: number, config: McpConfig) => mutate((bots) => {

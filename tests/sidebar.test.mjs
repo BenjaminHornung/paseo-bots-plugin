@@ -285,6 +285,7 @@ test("a Bot row requests native chat navigation by agent reference", async () =>
 });
 
 test("Bot shortcuts use sidebar positions, the focused host, and the row's open path", async () => {
+  await loadModule(resolve(import.meta.dirname, "../client/data")).sidebarOrder.load();
   const key = ["assistants", "list"];
   const remote = { ...fixture, name: "Remote Ally", hostId: "remote" };
   const disconnected = { ...fixture, id: "disconnected", name: "Disconnected", hostId: "disconnected" };

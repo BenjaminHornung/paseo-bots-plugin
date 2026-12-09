@@ -49,6 +49,39 @@ function subscribeToFocus(update: () => void) {
   };
 }
 
+const agentTabPrefix = "workspace-tab-agent_";
+
+// The sidebar's composer hook only sees the installation host. For Web navigation,
+// resolve a remote chat from the selected Agent tab of the current workspace.
+export function readFocusedAgentKey() {
+  const document = globalThis.document;
+  const route = globalThis.location?.pathname?.match(/^\/h\/([\w-]+)\/workspace\/([\w-]+)(?:\/|$)/);
+  if (!document || !route) return;
+  const [, hostId, workspaceId] = route;
+  const workspace = document.querySelector(`[data-testid="workspace-deck-entry-${hostId}:${workspaceId}"]`);
+  const pane = document.activeElement?.closest('[data-testid^="workspace-pane-"]');
+  const scope = pane && workspace?.contains(pane) ? pane : workspace;
+  const tabs = scope?.querySelectorAll('[data-testid^="workspace-tab-"][aria-selected="true"]');
+  const tabId = tabs?.length === 1 ? tabs[0].getAttribute("data-testid") : null;
+  if (tabId?.startsWith(agentTabPrefix)) return JSON.stringify([hostId, tabId.slice(agentTabPrefix.length)]);
+}
+
+export function subscribeToAgentFocus(update: () => void) {
+  const disconnect = subscribeToFocus(update);
+  const document = globalThis.document;
+  if (!document) return disconnect;
+  const observer = document.body && typeof MutationObserver !== "undefined" ? new MutationObserver(update) : undefined;
+  observer?.observe(document.body, {
+    childList: true, subtree: true, attributes: true, attributeFilter: ["aria-selected"],
+  });
+  globalThis.addEventListener?.("popstate", update);
+  return () => {
+    disconnect();
+    observer?.disconnect();
+    globalThis.removeEventListener?.("popstate", update);
+  };
+}
+
 function ShortcutHandler({ action, run, enabled }: { action: string; run(): void; enabled: boolean }) {
   useActionHandler?.(action, run, { enabled });
   return null;

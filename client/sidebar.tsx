@@ -1,23 +1,25 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
 import { useAgent, useComposers, useHosts, type AgentRef, type PluginComposer, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { Icon, Modal } from "@getpaseo/plugin/client/ui";
 import { AccessibilityInfo, ActivityIndicator, Animated, Easing, Platform, Pressable, Text, View, useWindowDimensions, type GestureResponderEvent } from "react-native";
 import { BOT_HOST_METADATA_KEY, BOT_METADATA_KEY, type Bot, type ReviewScope } from "../shared/bots";
-import { useAssistantChanges, useAssistantData, useAssistantList, type AssistantData } from "./data";
+import { sidebarOrder, useAssistantChanges, useAssistantData, useAssistantList, useSidebarOrder, type AssistantData } from "./data";
+import { botOrderKey, sortSidebarBots } from "./sidebar-order";
 import { clearSuspendedMailEvent, subscribeMailEventResume } from "./event-tasks";
 import { AssistantSettings } from "./settings";
 import { useBotGridDrag } from "./bot-grid-drag";
-import { BotShortcutHandlers, type ShortcutTarget } from "./bot-shortcuts";
+import { BotShortcutHandlers, readFocusedAgentKey, subscribeToAgentFocus, type ShortcutTarget } from "./bot-shortcuts";
 import { ModalDismiss, Muted, Portrait, Status, row, useUiMetrics, type Theme } from "./ui";
 
 const BOT_COLUMN_GAP = 6;
 const MIN_BOT_TILE_WIDTH = 80;
+const BOT_DRAG_HOLD_MS = 250;
 
 type BotTile = { key: string; bot: Bot; entering: boolean; leaving: boolean };
 
 function useBotTiles(bots: Bot[] | undefined, hostId: string) {
   const visibleTiles = () => bots?.map((bot) => ({
-    key: `${bot.hostId ?? hostId}:${bot.id}`, bot, entering: false, leaving: false,
+    key: botOrderKey(bot, hostId), bot, entering: false, leaving: false,
   })) ?? [];
   const [state, setState] = useState(() => ({ bots, tiles: visibleTiles() }));
   if (bots !== state.bots) {
@@ -178,7 +180,7 @@ function AndroidBotPortraitPress({ children, onPress, onLongPress, onRelease, se
         if (!press.current) return;
         press.current.tap = false;
         onLongPress(event);
-      }, 500);
+      }, BOT_DRAG_HOLD_MS);
       press.current = { x, y, timer, tap: true, release: onRelease };
       setPressed(true);
       // Android's native sidebar gesture can claim the first move before a JS responder sees it.
@@ -213,7 +215,8 @@ function NavigationTile({ theme, label, active, icon, onPress, settingsLabel, on
   return <View onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}
     style={{ borderRadius: 8, backgroundColor, opacity: unavailable ? 0.45 : 1 }}>
     <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? label} aria-selected={active}
-      disabled={disabled} onPress={onPress} onLongPress={androidDrag ? undefined : onLongPress} onPressOut={onPressOut} style={({ pressed }) => ({
+      disabled={disabled} onPress={onPress} delayLongPress={BOT_DRAG_HOLD_MS}
+      onLongPress={androidDrag ? undefined : onLongPress} onPressOut={onPressOut} style={({ pressed }) => ({
         minHeight: Math.max(target, 50), borderRadius: 8, borderWidth: 1,
         borderColor: active ? theme.colors.border : "transparent", paddingHorizontal: 4, paddingVertical: 2,
         alignItems: "center", justifyContent: "center",
@@ -255,6 +258,7 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
   const { t } = data;
   const { fontFamily, fontSize, target, inset } = useUiMetrics();
   const [focusedComposer] = useComposers({ focused: true });
+  const focusedAgentKey = useSyncExternalStore(subscribeToAgentFocus, readFocusedAgentKey, () => undefined);
   const activeBotId = focusedComposer?.agent.metadata[BOT_METADATA_KEY];
   const activeHostId = focusedComposer?.agent.metadata[BOT_HOST_METADATA_KEY] ?? host.id;
   const latestOpen = useRef(0);
@@ -283,8 +287,17 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
     lastHostStatuses.current = hostStatuses;
     void refetch();
   }, [hostStatuses, refetch]);
-  const bots = botList.data?.bots ?? [];
-  const { tiles, removeTile } = useBotTiles(botList.data?.bots, host.id);
+  const order = useSidebarOrder();
+  const listedBots = botList.data?.bots;
+  const orderedBots = useMemo(() => listedBots && sortSidebarBots(listedBots, host.id, order.keys),
+    [listedBots, host.id, order.keys]);
+  useEffect(() => {
+    if (order.ready && orderedBots?.length) {
+      void sidebarOrder.remember(orderedBots.map((bot) => botOrderKey(bot, host.id))).catch(() => {});
+    }
+  }, [host.id, order.ready, orderedBots]);
+  const bots = orderedBots ?? [];
+  const { tiles, removeTile } = useBotTiles(orderedBots, host.id);
   const reachable = new Set(botList.data?.reachableHostIds ?? [host.id]);
   const registered = new Set(botList.data?.registeredHostIds ?? [host.id]);
   const settingsBot = settings?.id ? bots.find((bot) => bot.id === settings.id && bot.hostId === settings.hostId) : undefined;
@@ -294,7 +307,10 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
     browser.matchMedia?.("(hover: none) and (pointer: coarse)").matches === true;
   const columns = Math.max(1, Math.floor((gridWidth + BOT_COLUMN_GAP) / (MIN_BOT_TILE_WIDTH + BOT_COLUMN_GAP)));
   const tileWidth = gridWidth ? Math.floor((gridWidth - (columns - 1) * BOT_COLUMN_GAP) / columns) : "100%";
-  const activeBot = bots.find((bot) => bot.id === activeBotId && (bot.hostId ?? host.id) === activeHostId);
+  const findBotByAgent = (key: string | undefined) => key ? bots.find((bot) =>
+    bot.agentId && JSON.stringify([bot.hostId ?? host.id, bot.agentId]) === key) : undefined;
+  const activeBot = findBotByAgent(focusedAgentKey) ??
+    bots.find((bot) => bot.id === activeBotId && (bot.hostId ?? host.id) === activeHostId);
   const unreadAgentId = activeBot?.unread?.agentId ?? activeBot?.agentId;
   const pendingReviewBots = new Set<string>();
   if (reviewScopes) {
@@ -328,26 +344,19 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
 
   const moving = useRef(false);
   function canDrop(source: string, target: string) {
-    if (source === target) return false;
+    if (!order.ready || source === target) return false;
     const from = tiles.find(({ key }) => key === source);
     const to = tiles.find(({ key }) => key === target);
     return Boolean(from && to && !from.leaving && !to.leaving &&
-      (from.bot.hostId ?? host.id) === (to.bot.hostId ?? host.id) &&
       !isUnavailable(from.bot) && !isUnavailable(to.bot));
   }
 
   async function moveBot(source: string, target: string) {
     if (moving.current) return false;
-    const from = tiles.findIndex(({ key }) => key === source);
-    const to = tiles.findIndex(({ key }) => key === target);
-    const bot = tiles[from].bot;
     moving.current = true;
     data.setError("");
     try {
-      await data.call({ op: "move", id: bot.id, targetId: tiles[to].bot.id,
-        position: from < to ? "after" : "before", hostId: bot.hostId ?? host.id });
-      const { data: updated } = await refetch({ throwOnError: true });
-      return Boolean(updated?.bots?.some((item, index) => item.id !== bots[index]?.id || item.hostId !== bots[index]?.hostId));
+      return await sidebarOrder.move(tiles.filter((tile) => !tile.leaving).map(({ key }) => key), source, target);
     } catch (error) {
       data.setError(data.label(error));
       return false;
@@ -366,18 +375,19 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
       return;
     }
     const direction = target === "next" ? 1 : -1;
-    const activeIndex = activeBot ? bots.indexOf(activeBot) : direction === 1 ? -1 : 0;
+    const current = findBotByAgent(readFocusedAgentKey()) || activeBot;
+    const activeIndex = current ? bots.indexOf(current) : direction === 1 ? -1 : 0;
     for (let offset = 1; offset <= bots.length; offset++) {
       const bot = bots[(activeIndex + offset * direction + bots.length) % bots.length];
       if (!isUnavailable(bot)) {
-        if (bot !== activeBot) openBot(bot);
+        if (bot !== current) openBot(bot);
         return;
       }
     }
   }
 
   return <>
-    {shortcutsEnabled && layout.platform === "web" && !settings && !drag.source && bots.some((bot) => !isUnavailable(bot)) &&
+    {shortcutsEnabled && order.ready && layout.platform === "web" && !settings && !drag.source && bots.some((bot) => !isUnavailable(bot)) &&
       <BotShortcutHandlers canCycle={bots.some((bot) => bot !== activeBot && !isUnavailable(bot))} onSelect={selectBot} />}
     {!settings && focusedComposer && activeBot && unreadAgentId && activeBot.unread &&
       <AcknowledgeBotResult botId={activeBot.id} agentId={unreadAgentId} resultId={activeBot.unread.id}
