@@ -1,5 +1,5 @@
 // Adapted from React Native Reusables select.tsx at 7df9e76. See LICENSE.
-import { Fragment, useCallback, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type Ref } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type Ref } from "react";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { Platform, Pressable, View, type ViewStyle } from "react-native";
 
@@ -49,14 +49,13 @@ function SelectItem({ label, selected, disabled, onSelect, children, minHeight, 
 
 export type SelectProps<Value extends string> = {
   theme: Theme; label: string; value: Value; choices: readonly { value: Value; label: string; detail?: string; disabled?: boolean }[];
-  groupLabel?: string; separateLast?: boolean;
   onChange(value: Value): void; disabled?: boolean; expanded: boolean; onToggle(): void; onClose(): void;
   controlRef?: Ref<View>; descriptionId?: string; error?: string; fillHeight?: boolean;
   displayValue?: string; placeholder?: string;
 };
 
 export function Select<Value extends string>({ theme, label, value, choices, onChange, disabled, expanded, onToggle, onClose,
-  controlRef, descriptionId, error, fillHeight, displayValue, placeholder, groupLabel, separateLast,
+  controlRef, descriptionId, error, fillHeight, displayValue, placeholder,
 }: SelectProps<Value>) {
   const { target } = useUiMetrics();
   const anchor = useRef<View>(null);
@@ -93,15 +92,10 @@ export function Select<Value extends string>({ theme, label, value, choices, onC
       {line(valueLabel, showingPlaceholder)}
     </SelectTrigger>
     {visible && <SelectPopup anchor={anchor} id={popupId} label={label} theme={theme} onClose={onClose}
-      desiredHeight={Math.min(groupLabel ? 240 : 180, options.length * target + options.filter(({ detail }) => detail).length * 14 + (groupLabel ? 25 : 2))}>
+      desiredHeight={Math.min(180, options.length * target + options.filter(({ detail }) => detail).length * 14 + 2)}>
       <SelectViewport>
-        {groupLabel && <View style={{ paddingHorizontal: 8, paddingVertical: 4 }}>
-          <ModalText theme={theme} muted size="caption">{groupLabel}</ModalText>
-        </View>}
-        {options.map((item, index) => <Fragment key={item.value}>
-          {separateLast && index === options.length - 1 && <View aria-hidden
-            style={{ borderTopWidth: 1, borderTopColor: theme.colors.border }} />}
-          <SelectItem label={item.detail ? item.label + " · " + item.detail : item.label} selected={value === item.value} disabled={item.disabled}
+        {options.map((item) =>
+          <SelectItem key={item.value} label={item.detail ? item.label + " · " + item.detail : item.label} selected={value === item.value} disabled={item.disabled}
             minHeight={target + (item.detail ? 14 : 0)} activeColor={theme.colors.surface1} indicatorColor={theme.colors.accent}
             onSelect={() => {
               if (item.disabled) return;
@@ -113,8 +107,7 @@ export function Select<Value extends string>({ theme, label, value, choices, onC
               <ModalText theme={theme} numberOfLines={1}>{item.label}</ModalText>
               <ModalText theme={theme} muted size="caption" numberOfLines={1}>{item.detail}</ModalText>
             </SelectValue> : line(item.label)}
-          </SelectItem>
-        </Fragment>)}
+          </SelectItem>)}
       </SelectViewport>
     </SelectPopup>}
   </>;
@@ -122,7 +115,7 @@ export function Select<Value extends string>({ theme, label, value, choices, onC
 
 export function AgentModelSelect({ theme, labels, profiles, profileId, pending, unavailable, retry, prefillProfiles, onChange, children }: {
   theme: Theme;
-  labels: { field: string; manual: string; profiles: string };
+  labels: { field: string; manual: string };
   profiles: readonly { id: string; name: string }[];
   prefillProfiles?: boolean;
   profileId?: string; pending?: boolean; unavailable?: string; retry?: { label: string; run(): void };
@@ -136,7 +129,6 @@ export function AgentModelSelect({ theme, labels, profiles, profileId, pending, 
     <Select theme={theme} label={labels.field} value={profileId ? "profile:" + profileId : "manual"}
       choices={[...choices, { value: "manual", label: labels.manual }]}
       displayValue={profileId ? profile?.name ?? profileId : undefined}
-      groupLabel={choices.length ? labels.profiles : undefined} separateLast={choices.length > 0}
       error={unavailable} disabled={pending} expanded={expanded}
       onToggle={() => setExpanded((value) => !value)} onClose={() => setExpanded(false)}
       onChange={(value) => onChange(value === "manual" ? undefined : { profileId: value.slice("profile:".length) })} />

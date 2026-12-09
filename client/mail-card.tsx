@@ -276,7 +276,7 @@ function AgentFields({ theme, data, choice, setChoice, pending, runtime, attempt
   const { providers, options, provider, models, modes, thinking, model, modeId, thinkingOptionId } = runtime;
   const manual = "profileId" in choice ? {} : choice;
   return <AgentModelSelect theme={theme}
-    labels={{ field: t("agentModelConfig"), manual: t("agentManualModel"), profiles: t("agentProfileGroup") }}
+    labels={{ field: t("agentModelConfig"), manual: t("agentManualModel") }}
     profiles={runtime.profiles} profileId={runtime.reference?.profileId} pending={pending}
     unavailable={runtime.reference ? runtime.summaryError : runtime.profilesFailed ? t("botOptionsUnavailable") : undefined}
     retry={runtime.profilesFailed ? { label: t("retry"), run: () => void providers.refetch() } : undefined}

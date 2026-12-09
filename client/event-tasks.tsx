@@ -257,7 +257,7 @@ export function EventTaskEditor(props: Props & {
   }
 
   const agentFields = <AgentModelSelect theme={theme}
-      labels={{ field: t("agentModelConfig"), manual: t("agentManualModel"), profiles: t("agentProfileGroup") }}
+      labels={{ field: t("agentModelConfig"), manual: t("agentManualModel") }}
       profiles={runtime.profiles} profileId={runtime.reference?.profileId} pending={pending}
       unavailable={runtime.reference ? runtime.summaryError : runtime.profilesFailed ? t("botOptionsUnavailable") : undefined}
       retry={runtime.profilesFailed ? { label: t("retry"), run: () => void providers.refetch() } : undefined}

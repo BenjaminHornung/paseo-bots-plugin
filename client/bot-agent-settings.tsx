@@ -100,7 +100,7 @@ export function BotAgentSettings({ theme, data, id, hostId, config: selection, o
       modelChoices(models).find(({ value }) => value === config?.model)?.label)}
     summaryError={unavailable} compactSummary expanded={expanded}
     onToggle={() => { setExpanded(!expanded); setOpen(undefined); }}>
-      <AgentModelSelect theme={theme} labels={{ field: t("agentModelConfig"), manual: t("agentManualModel"), profiles: t("agentProfileGroup") }}
+      <AgentModelSelect theme={theme} labels={{ field: t("agentModelConfig"), manual: t("agentManualModel") }}
         profiles={profiles} profileId={reference?.profileId} pending={pending} unavailable={unavailable}
         onChange={(value) => {
           if (!reference) lastManual.current = config ?? null;

@@ -94,7 +94,7 @@ export function useScheduleAgent(initial: TaskAgent | undefined, defaults: TaskA
         onChange={() => {}} />
     </SettingsCard>
     <AgentModelSelect theme={theme}
-      labels={{ field: t("scheduleAgent"), manual: t("agentManualModel"), profiles: t("agentProfileGroup") }}
+      labels={{ field: t("scheduleAgent"), manual: t("agentManualModel") }}
       profiles={profiles} profileId={profileId} pending={pending} prefillProfiles onChange={prefill}>
       {requireModel && <Muted theme={theme}>{t("scheduleExplicitModelRequired")}</Muted>}
       <SettingsCard>
