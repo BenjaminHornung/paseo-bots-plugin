@@ -95,6 +95,7 @@ try {
           url       = $pr.url
           threadId  = $thread.id
           commentId = $comment.id
+          commentRef = "$($thread.id):$($comment.id)"
           author    = $comment.author.displayName
           created   = $comment.publishedDate
           content   = $content
