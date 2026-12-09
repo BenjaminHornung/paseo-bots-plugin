@@ -167,10 +167,10 @@ function ScheduleNotice({ item: { data }, theme, layout, host, openScreen }: Pro
       }}>
       <Modal.Content contentContainerStyle={{ paddingHorizontal: inset, paddingVertical: 20 }}>
         <ModalDismiss.Provider value={childDismiss}>
-          {repairEvent && "revision" in task
+          {"revision" in task && (repairEvent || "profileId" in task.agent)
             ? <EventTaskEditor {...{ task, hostId, theme }} data={assistant} id={botId}
               onClose={() => setSettingsOpen(false)} onConnect={() => setSettingsOpen(false)} />
-            : <SchedulePermissionSettings {...{ task, hostId, theme }} agent={task.agent} data={assistant} id={botId}
+            : "provider" in task.agent && <SchedulePermissionSettings {...{ task, hostId, theme }} agent={task.agent} data={assistant} id={botId}
               onClose={() => setSettingsOpen(false)} />}
         </ModalDismiss.Provider>
       </Modal.Content>

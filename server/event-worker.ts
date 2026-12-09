@@ -22,6 +22,7 @@ type Blocked = NonNullable<EventTask["blocked"]>;
 
 function unavailable(error: unknown): Blocked | undefined {
   switch ((error as Error)?.message) {
+    case "BOT_PROFILE_UNAVAILABLE": return "BOT_PROFILE_UNAVAILABLE";
     case "BOT_PROVIDER_UNAVAILABLE": return "BOT_PROVIDER_UNAVAILABLE";
     case "BOT_MODEL_UNAVAILABLE": return "BOT_MODEL_UNAVAILABLE";
     case "BOT_MODE_UNAVAILABLE": return "BOT_MODE_UNAVAILABLE";

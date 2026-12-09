@@ -117,12 +117,64 @@ test("provider-only drafts query provider controls with the host's default model
   const { listAgentOptions } = await import("../server/agent-config.ts");
   const providers = {
     listModels: async () => ({ models: [{ id: "first" }, { id: "preferred", isDefault: true }] }),
-    listModes: async () => ({ modes: [] }),
+    listModes: async () => assert.fail("model options must load independently of modes"),
     listControls: async ({ provider }) => {
       assert.equal(provider, "codex/preferred");
       return { controls: [{ type: "toggle", key: "fast" }], options: { fast: true, privateSetting: "internal" } };
     },
   };
-  const options = await listAgentOptions(providers, "/workspace", { provider: "codex" });
+  const options = await listAgentOptions({ providers }, "/workspace", { provider: "codex" });
   assert.deepEqual(options.options, { fast: true });
+});
+
+test("a saved Profile reference resolves the latest host settings on each event launch", async () => {
+  const { resolveAgentSelection } = await import("../server/agent-config.ts");
+  const saved = { profileId: "work" };
+  let profiles = [{ id: "work", name: "Work", provider: "pi", model: "first", options: { fast: false } }];
+  const paseo = {
+    config: { get: async () => ({ config: { agentProfiles: profiles } }) },
+    providers: {
+      listAvailable: async () => ({ providers: [{ provider: "pi", available: true }] }),
+      listModels: async () => ({ models: [{ id: "first" }, { id: "second" }] }),
+    },
+  };
+  assert.deepEqual(await resolveAgentSelection(paseo, "/workspace", saved, true), {
+    provider: "pi/first", options: { fast: false },
+  });
+  profiles = [{ id: "work", name: "Renamed", provider: "pi", model: "second", modeId: "custom" }];
+  assert.deepEqual(await resolveAgentSelection(paseo, "/workspace", saved, true), {
+    provider: "pi/second", modeId: "custom",
+  });
+  profiles = [{ id: "work", name: "Renamed", provider: "pi" }];
+  await assert.rejects(resolveAgentSelection(paseo, "/workspace", saved, true), /BOT_MODEL_UNAVAILABLE/);
+  profiles = [];
+  await assert.rejects(resolveAgentSelection(paseo, "/workspace", saved, true), /BOT_PROFILE_UNAVAILABLE/);
+});
+
+test("configuration inputs reject a reference mixed with manual settings", async () => {
+  const { botAgentConfig, taskAction } = await import("../shared/bots.ts");
+  const { eventAgent } = await import("../shared/agent-selection.ts");
+  const manual = { provider: "codex", model: "existing", modeId: "full-access" };
+  for (const schema of [botAgentConfig, eventAgent]) {
+    assert.deepEqual(schema.parse(manual), manual);
+    assert.equal(schema.safeParse({ ...manual, profileId: "work" }).success, false);
+  }
+  const task = { action: "save", cron: "0 9 * * 1", timezone: "UTC", prompt: "Report" };
+  assert.equal(taskAction.safeParse({ ...task, agent: { ...manual, inherit: true } }).success, false);
+});
+
+test("the host Profile catalog carries the model fields used to prefill a schedule", async () => {
+  const { listAgentOptions } = await import("../server/agent-config.ts");
+  const { assistantRpc } = await import("../shared/bots.ts");
+  const paseo = {
+    config: { get: async () => ({ config: { agentProfiles: [{
+      id: "review", name: "Review", provider: "codex", model: "example", thinkingOptionId: "high",
+      modeId: "full-access", options: { fast: true },
+    }] } }) },
+    providers: { listAvailable: async () => ({ providers: [{ provider: "codex", available: true }] }) },
+  };
+  const agentOptions = await listAgentOptions(paseo, "/workspace");
+  assert.deepEqual(assistantRpc.output.parse({ agentOptions }).agentOptions.profiles, [{
+    id: "review", name: "Review", provider: "codex", model: "example", thinkingOptionId: "high",
+  }]);
 });

@@ -1,5 +1,5 @@
-import type { PaseoAgent, PaseoAgentConfig, PaseoProviderActions } from "@getpaseo/client";
-import type { BotAgentConfig, TaskAgent } from "../shared/bots";
+import type { PaseoAgent, PaseoAgentConfig, PaseoApi, PaseoProviderActions } from "@getpaseo/client";
+import type { BotAgentConfig, ManualBotAgent, TaskAgent } from "../shared/bots";
 
 export type PreferredAgentConfig = {
   provider: string;
@@ -94,11 +94,15 @@ async function validateModel(
 }
 
 export async function validateTaskAgent(providers: ProviderCatalog, candidate: TaskAgent, cwd: string) {
+  const catalog = await providers.listAvailable();
+  if (catalog.error || !catalog.providers.some(({ provider, available }) => provider === candidate.provider && available)) {
+    throw new Error("TASK_AGENT_UNAVAILABLE");
+  }
   if (!candidate.model && !candidate.thinkingOptionId) return;
   await validateModel(providers, cwd, candidate, false).catch(() => { throw new Error("TASK_AGENT_UNAVAILABLE"); });
 }
 
-export async function resolveBotConfig(providers: BotCatalog, cwd: string, saved: BotAgentConfig, retryCatalogErrors = false) {
+export async function resolveBotConfig(providers: BotCatalog, cwd: string, saved: ManualBotAgent, retryCatalogErrors = false) {
   const catalog = await providers.listAvailable();
   if (catalog.error) throw new Error("BOT_AGENT_UNAVAILABLE");
   if (!catalog.providers.some((item) => item.available && item.provider === saved.provider)) {
@@ -106,13 +110,6 @@ export async function resolveBotConfig(providers: BotCatalog, cwd: string, saved
   }
   const model = await validateModel(providers, cwd, saved, true, retryCatalogErrors ? "BOT_AGENT_UNAVAILABLE" : undefined);
   const { modeId, thinkingOptionId, options } = saved;
-  if (modeId) {
-    const result = await providers.listModes?.(saved.provider, { cwd });
-    if (retryCatalogErrors && result?.error) throw new Error("BOT_AGENT_UNAVAILABLE");
-    if (!result || result.error || !result.modes?.some((mode) => mode.id === modeId)) {
-      throw new Error("BOT_MODE_UNAVAILABLE");
-    }
-  }
   const config: PaseoAgentConfig = { provider: `${saved.provider}/${model!.id}` };
   if (modeId) config.modeId = modeId;
   if (thinkingOptionId) config.thinkingOptionId = thinkingOptionId;
@@ -128,20 +125,42 @@ export async function resolveBotConfig(providers: BotCatalog, cwd: string, saved
   return config;
 }
 
-export async function listAgentOptions(providers: PaseoProviderActions, cwd: string, draft?: BotAgentConfig) {
+export async function resolveAgentSelection(paseo: Pick<PaseoApi, "config" | "providers">, cwd: string,
+  saved: BotAgentConfig, event = false, retryCatalogErrors = false): Promise<PaseoAgentConfig> {
+  if (!("profileId" in saved)) return resolveBotConfig(paseo.providers, cwd, saved, retryCatalogErrors);
+  const { config } = await paseo.config.get().catch(() => { throw new Error("BOT_AGENT_UNAVAILABLE"); });
+  const profile = config.agentProfiles?.find(({ id }) => id === saved.profileId);
+  if (!profile) throw new Error("BOT_PROFILE_UNAVAILABLE");
+  if (event && !profile.model) throw new Error("BOT_MODEL_UNAVAILABLE");
+  const { provider, model, thinkingOptionId, modeId, featureValues, options } = profile;
+  const resolved = await resolveBotConfig(paseo.providers, cwd,
+    { provider, model, thinkingOptionId, modeId }, retryCatalogErrors);
+  const settings = { ...featureValues, ...options };
+  if (Object.keys(settings).length) resolved.options = settings;
+  return resolved;
+}
+
+export async function listAgentOptions(paseo: Pick<PaseoApi, "config" | "providers">, cwd: string, draft?: ManualBotAgent) {
+  const { providers } = paseo;
   if (!draft) {
-    const result = await providers.listAvailable();
+    const [result, settings] = await Promise.all([
+      providers.listAvailable(), paseo.config.get().catch(() => undefined),
+    ]);
     if (result.error) throw new Error("BOT_AGENT_UNAVAILABLE");
-    return { providers: result.providers.filter((item) => item.available).map((item) => item.provider) };
+    return { providers: [...result.providers.filter(({ available }) => available), ...result.providers.filter(({ available }) => !available)]
+        .map(({ provider }) => provider),
+      profiles: (settings?.config.agentProfiles ?? []).map(({ id, name, provider, model, thinkingOptionId }) => ({ id, name, provider, model, thinkingOptionId })),
+      profilesUnavailable: !settings };
   }
   const { provider, model, modeId, thinkingOptionId, options } = draft;
-  const [models, modes] = await Promise.all([
-    providers.listModels(provider, { cwd }), providers.listModes(provider, { cwd }),
-  ]);
-  if (models.error || modes.error) throw new Error("BOT_AGENT_UNAVAILABLE");
-  const selectable = models.models?.filter((item) => item.isSelectable !== false) ?? [];
+  const models = await providers.listModels(provider, { cwd });
+  if (models.error) throw new Error("BOT_AGENT_UNAVAILABLE");
+  const selectable = (models.models ?? []).filter((item) => item.isSelectable !== false).map((item) => {
+    const source = item.metadata?.sourceLabel ?? item.metadata?.source ?? item.metadata?.provider;
+    return { ...item, source: typeof source === "string" && source ? source : item.id };
+  });
   const selected = model || (selectable.find((item) => item.isDefault) ?? selectable[0])?.id;
-  if (!selected) return { models: selectable, modes: modes.modes ?? [], controls: [] };
+  if (!selected) return { models: selectable, controls: [] };
   const controls = await providers.listControls({
     provider: `${provider}/${selected}`, cwd, modeId, thinkingOptionId, providerOptions: options,
   }).catch(() => null);
@@ -149,6 +168,6 @@ export async function listAgentOptions(providers: PaseoProviderActions, cwd: str
     const value = controls?.options?.[key];
     return typeof value === "boolean" || typeof value === "string" ? [[key, value]] : [];
   }));
-  return { models: selectable, modes: modes.modes ?? [],
+  return { models: selectable,
     ...(controls && !controls.error && { controls: controls.controls ?? [], options: publicOptions }) };
 }

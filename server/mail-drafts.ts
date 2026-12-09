@@ -4,6 +4,8 @@ import type { MailDraft } from "../shared/mail.ts";
 import { readJson, writeJson } from "./json-file.ts";
 import { createSerialQueue } from "./serial-queue.ts";
 
+export type MailActivation = { id: string; taskId: string; line: string };
+
 type Entry = { id: string; botId: string; agentId: string; draft: MailDraft };
 
 export function createMailDrafts(root: string) {
@@ -19,6 +21,19 @@ export function createMailDrafts(root: string) {
     async get(botId: string, agentId: string, id: string) {
       return get(await read(), botId, agentId, id).draft;
     },
+    publishActivations: (botId: string, agentId: string, publish: (pending: MailActivation[]) => Promise<void>) => queue(async () => {
+      const entries = await read();
+      const confirmed = entries.filter((entry) => entry.botId === botId && entry.agentId === agentId && !entry.draft.activationPublished);
+      const pending = confirmed.flatMap(({ id, draft }) => draft.taskId && !draft.cancelled
+        ? [{ id, taskId: draft.taskId, line: draft.activeLabel ?? "" }]
+        : []);
+      if (!pending.length) return;
+      await publish(pending);
+      for (const { draft } of confirmed) {
+        if (draft.taskId && !draft.cancelled) draft.activationPublished = true;
+      }
+      await writeJson(file, entries, { flush: true });
+    }),
     save: (botId: string, agentId: string, draft: MailDraft) => queue(async () => {
       const entries = await read();
       const existing = entries.find((item) => item.botId === botId && item.agentId === agentId &&

@@ -53,7 +53,7 @@ function WebPopup({ anchor, id, label, theme, desiredHeight, onClose, children }
     }
     reposition();
     panel.showPopover();
-    const options = () => Array.from(panel.querySelectorAll<HTMLElement>('[role="option"]'));
+    const options = () => Array.from(panel.querySelectorAll<HTMLElement>('[role="option"]:not([aria-disabled="true"]):not([disabled])'));
     function focusOption(option?: HTMLElement) {
       if (!option) return;
       option.focus({ preventScroll: true });

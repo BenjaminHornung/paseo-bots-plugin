@@ -14,6 +14,7 @@ import { messages } from "./strings";
 import { ActionBar, Disclosure, Button, ErrorDescription, Message, ModalLoading, ModalText, Portrait, ReviewControlReveal, Status, row, wrapRow, useUiMetrics, type Theme } from "./ui";
 import { describeInvalidControl, reviewFocus } from "./web";
 
+type ProfileNames = ReadonlyMap<string, string>;
 type TextFor = ReturnType<typeof useTranslation<typeof messages.resources.en>>["t"];
 const titles = {
   "bot.create": "reviewCreateBot", "bot.edit": "reviewEditBot",
@@ -80,27 +81,27 @@ export function usesReviewDialog(draft: ReviewDraft) {
   }
 }
 
-export function DialogReviewContent({ draft, theme, t }: { draft: ReviewDraft; theme: Theme; t: TextFor }) {
+export function DialogReviewContent({ draft, theme, t, profileNames }: { draft: ReviewDraft; theme: Theme; t: TextFor; profileNames: ProfileNames }) {
   switch (draft.kind) {
     case "mcp.change": return <McpReviewContent {...{ draft, theme, t }} />;
-    case "bot.edit": return <BotChanges {...{ draft, theme, t }} />;
+    case "bot.edit": return <BotChanges {...{ draft, theme, t, profileNames }} />;
     case "skill.edit": return <SkillContent {...{ draft, theme, t }} />;
     case "skill.manage": return <SkillManagement {...{ draft, theme, t }} />;
     case "task.change": return <TaskChangeContent {...{ draft, theme, t }} />;
-    case "event-task.change": return <EventTaskReviewContent {...{ draft, theme, t }} />;
+    case "event-task.change": return <EventTaskReviewContent {...{ draft, theme, t, profileNames }} />;
     default: return null;
   }
 }
 
-function EventTaskReviewContent({ draft, theme, t }: {
-  draft: Extract<ReviewDraft, { kind: "event-task.change" }>; theme: Theme; t: TextFor;
+function EventTaskReviewContent({ draft, theme, t, profileNames }: {
+  draft: Extract<ReviewDraft, { kind: "event-task.change" }>; theme: Theme; t: TextFor; profileNames: ProfileNames;
 }) {
   const [width, setWidth] = useState(0);
   const narrow = width > 0 && width < 396;
   const config = draft.after ?? draft.before;
   if (!config) return null;
   const { trigger, agent, prompt } = config;
-  const model = [agent.provider, agent.model, agent.thinkingOptionId].filter(Boolean).join(" · ");
+  const model = profileAgentText(agent, t, profileNames);
   if (draft.action === "edit" && draft.before && draft.after) {
     const { trigger: previous, agent: previousAgent, prompt: previousPrompt } = draft.before;
     return <>
@@ -109,8 +110,8 @@ function EventTaskReviewContent({ draft, theme, t }: {
         [t("eventType"), t(eventLabel[previous.event]), t(eventLabel[trigger.event])],
         [t("eventRepository"), previous.source === "github" ? previous.repository : undefined,
           trigger.source === "github" ? trigger.repository : undefined],
-        [t("scheduleModel"), [previousAgent.provider, previousAgent.model, previousAgent.thinkingOptionId].filter(Boolean).join(" · "), model],
-        [t("reviewPermissionMode"), previousAgent.modeId, agent.modeId],
+        [t("scheduleModel"), profileAgentText(previousAgent, t, profileNames), model],
+        [t("reviewPermissionMode"), "modeId" in previousAgent ? previousAgent.modeId : undefined, "modeId" in agent ? agent.modeId : undefined],
         [t("eventPrompt"), previousPrompt, prompt],
       ]} />
       <ModalText theme={theme} muted size="caption">{t("eventAutoRunHint")}</ModalText>
@@ -136,7 +137,7 @@ function EventTaskReviewContent({ draft, theme, t }: {
           <ModalText theme={theme}>{model}</ModalText>
         </EventReadField>
         <EventReadField theme={theme} label={t("reviewPermissionMode")} column={!narrow}>
-          <ModalText theme={theme}>{agent.modeId}</ModalText>
+          <ModalText theme={theme}>{"modeId" in agent ? agent.modeId : undefined}</ModalText>
         </EventReadField>
       </EventFieldRow>
       <EventReadField theme={theme} label={t("eventPrompt")}><Markdown>{prompt}</Markdown></EventReadField>
@@ -221,13 +222,14 @@ function McpReviewContent({ draft, theme, t }: { draft: McpReview; theme: Theme;
   </View>;
 }
 
-function profileAgentText(config: Profile["agentConfig"], t: TextFor) {
-  const options = Object.entries(config?.options ?? {}).sort(([left], [right]) => left.localeCompare(right));
-  return [agentConfigSummary(config, t("hostDefault")), ...options.map(([key, value]) =>
+function profileAgentText(config: Profile["agentConfig"], t: TextFor, profileNames: ProfileNames) {
+  const options = Object.entries((config && "options" in config ? config.options : undefined) ?? {}).sort(([left], [right]) => left.localeCompare(right));
+  const profileName = config && "profileId" in config ? profileNames.get(config.profileId) : undefined;
+  return [agentConfigSummary(config, t("hostDefault"), undefined, profileName), ...options.map(([key, value]) =>
     `${key} · ${typeof value === "boolean" ? t(value ? "enabled" : "disabled") : value}`)].join("\n");
 }
 
-function BotChanges({ draft, theme, t }: { draft: Extract<ReviewDraft, { kind: "bot.edit" }>; theme: Theme; t: TextFor }) {
+function BotChanges({ draft, theme, t, profileNames }: { draft: Extract<ReviewDraft, { kind: "bot.edit" }>; theme: Theme; t: TextFor; profileNames: ProfileNames }) {
   const { before, after } = draft;
   const portraitChanged = before.portrait !== after.portrait || before.color !== after.color;
   const portrait = (profile: Profile) => <View style={row}>
@@ -238,7 +240,7 @@ function BotChanges({ draft, theme, t }: { draft: Extract<ReviewDraft, { kind: "
       [t("name"), before.name, after.name],
       [t("instructions"), before.role, after.role],
       [t("delegationNote"), before.delegationNote, after.delegationNote],
-      [t("botAdvanced"), profileAgentText(before.agentConfig, t), profileAgentText(after.agentConfig, t)],
+      [t("botAdvanced"), profileAgentText(before.agentConfig, t, profileNames), profileAgentText(after.agentConfig, t, profileNames)],
     ]} />
     {portraitChanged && <ReviewDiffCard theme={theme} title={t("avatar")} preview={portrait(after)}>
       <Comparison {...{ theme, t }} before={portrait(before)} after={portrait(after)} />
@@ -392,7 +394,7 @@ function CreationTask({ task, theme, t, created, selected, busy, onSelect, onRet
 
 export function ReviewPanel({ draft, theme, t, error, changed, loading, disabled, pending, onResolve, onRetry,
   selectedTasks, retryingTask, onTaskSelection, onRetryTask, profileFields, compact, onExpand,
-  profileExpanded, onProfileToggle, taskIssue, memoryEnabled, onMemoryEnabledChange }: {
+  profileExpanded, onProfileToggle, taskIssue, memoryEnabled, onMemoryEnabledChange, profileNames }: {
   draft?: ReviewDraft; theme: Theme; t: TextFor; error: string; changed?: boolean; loading: boolean; disabled: boolean;
   pending: "confirm" | "discard" | "retry" | null;
   selectedTasks: number[]; retryingTask?: number; profileFields?: ReactNode; compact: boolean;
@@ -401,7 +403,7 @@ export function ReviewPanel({ draft, theme, t, error, changed, loading, disabled
   taskIssue?: { index?: number; reason: ReturnType<typeof assistantErrorKey> };
   onTaskSelection(index: number, selected: boolean): void; onRetryTask(index: number): void;
   onResolve(op: "confirm" | "discard"): void; onRetry?(): void;
-  memoryEnabled: boolean; onMemoryEnabledChange(value: boolean): void;
+  memoryEnabled: boolean; onMemoryEnabledChange(value: boolean): void; profileNames: ProfileNames;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [skillsExpanded, setSkillsExpanded] = useState(false);
@@ -529,7 +531,7 @@ export function ReviewPanel({ draft, theme, t, error, changed, loading, disabled
             <Markdown>{draft.trigger.prompt}</Markdown>
           </Field>}
         </Disclosure>}
-      {draft.kind === "event-task.change" && <EventTaskReviewContent {...{ draft, theme, t }} />}
+      {draft.kind === "event-task.change" && <EventTaskReviewContent {...{ draft, theme, t, profileNames }} />}
       {draft.kind === "task.change" && <>
         <View style={{ ...row, flexWrap: "wrap", gap: 12, alignItems: "flex-start" }}>
           {!expanded && timing && <Field theme={theme} label={t("reviewCadence")}><ModalText theme={theme}>{timing}</ModalText></Field>}
