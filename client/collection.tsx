@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "rea
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { Icon, SettingsCard, SettingsSelect, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import { Linking, Platform, Pressable, View, type TextInput } from "react-native";
-import { MEMORY_CATEGORIES, scheduleAgentDefaults, skillId, type BotAgentConfig, type Memory, type MemoryCategory, type Skill, type Task } from "../shared/bots";
+import { MEMORY_CATEGORIES, skillId, type BotAgentConfig, type Memory, type MemoryCategory, type Skill, type Task } from "../shared/bots";
 import { assistantErrorKey, type AssistantData, type AssistantResult } from "./data";
 import { categoryMessageKey, countMemoryFilters, filterMemories, isMemoryExpired, MEMORY_FILTER_ORDER, parseTagInput, type MemoryFilter } from "./memory-filter";
 import type { EventTask } from "../shared/event-tasks";
@@ -593,8 +593,7 @@ function TaskEditor({ theme, id, data, item, defaults, hostId, days, onClose, on
   const promptInput = useRef<TextInput>(null);
   const timingInput = useRef<TextInput>(null);
   const daysInput = useRef<View>(null);
-  const { configuration, fields: agentFields } = useScheduleAgent(item?.agent, scheduleAgentDefaults(defaults),
-    independent, data, theme, id, hostId, !item && !!defaults && "profileId" in defaults);
+  const { configuration, fields: agentFields } = useScheduleAgent(item?.agent, defaults, independent, data, theme, id, hostId);
   const { t, change, pending } = data;
   const { target } = useUiMetrics();
   const timezone = item?.timezone ?? (Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");

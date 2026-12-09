@@ -3,7 +3,7 @@ import { SettingsCard, SettingsRow } from "@getpaseo/plugin/client/ui";
 import { View } from "react-native";
 import { agentChoices, modelChoices, modelThinking, providerLabel, useAgentModes, useAgentOptions, useAgentProviders } from "./agent-options";
 import type { EventTask } from "../shared/event-tasks";
-import type { Task, TaskAgent } from "../shared/bots";
+import { scheduleAgentDefaults, type BotAgentConfig, type Task, type TaskAgent } from "../shared/bots";
 import { isUnattendedMode } from "../shared/task-permissions";
 import type { AssistantData } from "./data";
 import { AgentModelSelect, Select, type SelectProps } from "./rnr/select";
@@ -54,13 +54,18 @@ export function SchedulePermissionSettings({ task, agent, id, hostId, data, them
   </View>;
 }
 
-export function useScheduleAgent(initial: TaskAgent | undefined, defaults: TaskAgent | undefined, enabled: boolean,
-  data: AssistantData, theme: Theme, id: string, hostId: string | undefined, requireModel: boolean) {
+export function useScheduleAgent(initial: TaskAgent | undefined, defaults: BotAgentConfig | null | undefined, enabled: boolean,
+  data: AssistantData, theme: Theme, id: string, hostId: string | undefined) {
   const { t, pending } = data;
-  const [choice, setChoice] = useState<Partial<TaskAgent>>(initial ?? defaults ?? {});
-  const [profileId, setProfileId] = useState<string>();
+  const [edited, setEdited] = useState<{ agent: Partial<TaskAgent>; profileId?: string }>();
   const providers = useAgentProviders(data, enabled, hostId, id);
-  const profiles = (providers.data?.profiles ?? []).filter(({ provider }) => !!provider);
+  const profiles = (providers.data?.profiles ?? []).flatMap(({ id, name, provider, model, thinkingOptionId }) =>
+    provider ? [{ id, name, agent: { provider, model, thinkingOptionId } }] : []);
+  const defaultProfileId = !initial && defaults && "profileId" in defaults ? defaults.profileId : undefined;
+  const defaultProfile = profiles.find(({ id }) => id === defaultProfileId);
+  const requireModel = Boolean(defaultProfileId);
+  const choice: Partial<TaskAgent> = edited?.agent ?? initial ?? defaultProfile?.agent ?? scheduleAgentDefaults(defaults) ?? {};
+  const profileId = edited ? edited.profileId : defaultProfile?.id;
   const providerOptions = (providers.data?.providers ?? []).map((provider) => ({ value: provider, label: providerLabel(provider) }));
   const provider = choice.provider ?? (requireModel ? "" : providerOptions[0]?.value ?? "");
   const options = useAgentOptions(data, enabled, provider ? { provider } : undefined, hostId, id);
@@ -77,41 +82,33 @@ export function useScheduleAgent(initial: TaskAgent | undefined, defaults: TaskA
     : undefined;
 
   function prefill(reference: { profileId: string } | undefined) {
-    setProfileId(reference?.profileId);
     const profile = profiles.find(({ id }) => id === reference?.profileId);
-    if (profile?.provider) {
-      setChoice({ provider: profile.provider, model: profile.model, thinkingOptionId: profile.thinkingOptionId,
-        modeId: profile.provider === provider ? modeId : undefined });
-    }
+    setEdited(profile
+      ? { profileId: profile.id, agent: { ...profile.agent, modeId: profile.agent.provider === provider ? modeId : undefined } }
+      : { agent: choice });
   }
 
   const fields = !enabled ? null : <View style={{ gap: 12 }}>
     <Muted theme={theme}>{t("scheduleProfilePrefillHint")}</Muted>
-    <SettingsCard>
-      <ScheduleSelect theme={theme} label={t("agentModelConfig")} value="separate" disabled={pending}
-        choices={[{ value: "inherit", label: t("scheduleInheritModel"), detail: t("scheduleReferenceUnsupported"), disabled: true },
-          { value: "separate", label: t("scheduleOwnModel") }]}
-        onChange={() => {}} />
-    </SettingsCard>
     <AgentModelSelect theme={theme}
-      labels={{ field: t("scheduleAgent"), manual: t("agentManualModel") }}
+      labels={{ field: t("agentModelConfig"), manual: t("agentManualModel") }}
       profiles={profiles} profileId={profileId} pending={pending} prefillProfiles onChange={prefill}>
-      {requireModel && <Muted theme={theme}>{t("scheduleExplicitModelRequired")}</Muted>}
+      {requireModel && !configuration && <Muted theme={theme}>{t("scheduleExplicitModelRequired")}</Muted>}
       <SettingsCard>
         <ScheduleSelect theme={theme} label={t("botProvider")} value={provider} choices={providerOptions}
           placeholder={t("eventProviderRequired")} displayValue={provider ? providerLabel(provider) : undefined}
-          disabled={pending || !providerOptions.length} onChange={(provider) => { setProfileId(undefined); setChoice({ provider }); }} />
+          disabled={pending || !providerOptions.length} onChange={(provider) => setEdited({ agent: { provider } })} />
         <ScheduleSelect theme={theme} label={t("scheduleModel")} value={selectedModel ?? ""} disabled={pending || !models.length}
           placeholder={requireModel ? t("eventSelectModel") : undefined}
           choices={requireModel ? modelChoices(models) : [defaultOption, ...modelChoices(models)]}
-          onChange={(model) => { setProfileId(undefined); setChoice((current) => ({ ...current, model, thinkingOptionId: undefined })); }} />
+          onChange={(model) => setEdited({ agent: { ...choice, model, thinkingOptionId: undefined } })} />
         {thinking.length > 0 && <ScheduleSelect theme={theme} label={t("scheduleThinking")} value={choice.thinkingOptionId ?? ""} disabled={pending}
           choices={[defaultOption, ...agentChoices(thinking)]}
-          onChange={(thinkingOptionId) => { setProfileId(undefined); setChoice((current) => ({ ...current, thinkingOptionId })); }} />}
+          onChange={(thinkingOptionId) => setEdited({ agent: { ...choice, thinkingOptionId } })} />}
         {(modes.length > 0 || modeId) && <ScheduleSelect theme={theme} label={t("schedulePermissions")} value={modeId ?? ""}
           choices={[{ value: "", label: t("agentModeDefault") }, ...agentChoices(modes)]} disabled={pending}
           hint={modes.find(({ id }) => id === modeId)?.description}
-          onChange={(modeId) => setChoice((current) => ({ ...current, modeId }))} />}
+          onChange={(modeId) => setEdited({ profileId, agent: { ...choice, modeId } })} />}
       </SettingsCard>
       <Muted theme={theme}>{t(isUnattendedMode(modeId) ? "scheduleUnattended" : "schedulePermissionHint")}</Muted>
     </AgentModelSelect>

@@ -25,19 +25,18 @@ function SelectViewport({ children }: { children: ComponentProps<typeof View>["c
   return Platform.OS === "web" ? children : <ScrollView keyboardShouldPersistTaps="handled">{children}</ScrollView>;
 }
 
-function SelectItem({ label, selected, disabled, onSelect, children, minHeight, activeColor, indicatorColor }: {
-  label: string; selected: boolean; disabled?: boolean; onSelect(): void; children: ComponentProps<typeof View>["children"];
+function SelectItem({ label, selected, onSelect, children, minHeight, activeColor, indicatorColor }: {
+  label: string; selected: boolean; onSelect(): void; children: ComponentProps<typeof View>["children"];
   minHeight: number; activeColor: string; indicatorColor: string;
 }) {
   const web = Platform.OS === "web";
   return <Pressable role={web ? "option" : "button"} tabIndex={web ? -1 : undefined}
-    accessibilityLabel={label} aria-selected={web ? selected : undefined} accessibilityState={{ selected, disabled }} disabled={disabled}
+    accessibilityLabel={label} aria-selected={web ? selected : undefined} accessibilityState={{ selected }}
     ref={web ? (node) => (node as unknown as HTMLElement | null)?.setAttribute("title", label) : undefined}
     onPress={onSelect}
     style={({ hovered, pressed, focused }: { hovered?: boolean; pressed: boolean; focused?: boolean }) => ({
       ...row, minHeight, paddingStart: 8, paddingEnd: 32,
-      backgroundColor: !disabled && (hovered || pressed || focused) ? activeColor : "transparent",
-      opacity: disabled ? 0.55 : 1,
+      backgroundColor: hovered || pressed || focused ? activeColor : "transparent",
       outlineOffset: web ? -2 : undefined,
     })}>
     {children}
@@ -48,7 +47,7 @@ function SelectItem({ label, selected, disabled, onSelect, children, minHeight, 
 }
 
 export type SelectProps<Value extends string> = {
-  theme: Theme; label: string; value: Value; choices: readonly { value: Value; label: string; detail?: string; disabled?: boolean }[];
+  theme: Theme; label: string; value: Value; choices: readonly { value: Value; label: string }[];
   onChange(value: Value): void; disabled?: boolean; expanded: boolean; onToggle(): void; onClose(): void;
   controlRef?: Ref<View>; descriptionId?: string; error?: string; fillHeight?: boolean;
   displayValue?: string; placeholder?: string;
@@ -92,21 +91,17 @@ export function Select<Value extends string>({ theme, label, value, choices, onC
       {line(valueLabel, showingPlaceholder)}
     </SelectTrigger>
     {visible && <SelectPopup anchor={anchor} id={popupId} label={label} theme={theme} onClose={onClose}
-      desiredHeight={Math.min(180, options.length * target + options.filter(({ detail }) => detail).length * 14 + 2)}>
+      desiredHeight={Math.min(180, options.length * target + 2)}>
       <SelectViewport>
         {options.map((item) =>
-          <SelectItem key={item.value} label={item.detail ? item.label + " · " + item.detail : item.label} selected={value === item.value} disabled={item.disabled}
-            minHeight={target + (item.detail ? 14 : 0)} activeColor={theme.colors.surface1} indicatorColor={theme.colors.accent}
+          <SelectItem key={item.value} label={item.label} selected={value === item.value}
+            minHeight={target} activeColor={theme.colors.surface1} indicatorColor={theme.colors.accent}
             onSelect={() => {
-              if (item.disabled) return;
               if (web) (anchor.current as unknown as HTMLElement)?.focus({ preventScroll: true });
               if (item.value !== value) onChange(item.value);
               onClose();
             }}>
-            {item.detail ? <SelectValue>
-              <ModalText theme={theme} numberOfLines={1}>{item.label}</ModalText>
-              <ModalText theme={theme} muted size="caption" numberOfLines={1}>{item.detail}</ModalText>
-            </SelectValue> : line(item.label)}
+            {line(item.label)}
           </SelectItem>)}
       </SelectViewport>
     </SelectPopup>}

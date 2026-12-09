@@ -134,7 +134,7 @@ export function BotAgentSettings({ theme, data, id, hostId, config: selection, o
         }} />
       </View>}
       {hint && <ModalText theme={theme} muted size="caption">{hint}</ModalText>}
-      <ModalText theme={theme} muted size="caption">{t(reference ? "botProfileScheduleHint" : "botScheduleDefaults")}</ModalText>
+      <ModalText theme={theme} muted size="caption">{t("botScheduleDefaults")}</ModalText>
       {issue && <ErrorDescription id={errorId} text={issue.text} />}
   </Disclosure>;
 }
