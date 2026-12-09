@@ -168,10 +168,10 @@ export function McpSettings({ theme, data, id, hostId, hasChat }: {
       <View style={{ flex: 1, minWidth: 160 }}>{state === "failed" || state === "unsupported"
         ? <Status theme={theme} text={t(statusKeys[state])} />
         : <Muted theme={theme}>{t(statusKeys[state])}</Muted>}</View>
-      {hasChat && (state === "pending" || state === "failed") && <Button theme={theme} label={t("mcpReopen")}
+      {hasChat && state !== "applied" && <Button theme={theme} label={t("mcpReopen")}
         outline busy={busy} onPress={() => void change({ action: "reopen" })} />}
     </View>}
-    {error && !(state === "failed" && error === "mcpReopenFailed") && <Status theme={theme} text={t(error)} />}
+    {error && error !== (state && statusKeys[state]) && <Status theme={theme} text={t(error)} />}
     <Muted theme={theme}>{t("mcpStandaloneScheduleNote")}</Muted>
   </View>;
 }

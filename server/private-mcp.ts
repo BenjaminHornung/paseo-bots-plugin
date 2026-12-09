@@ -74,8 +74,14 @@ export function matchesMcpScheduleRun(
 }
 
 
+export function isMcpUnsupported(text: string) {
+  // Paseo reports capability failures as text and names the contributing plugins.
+  const owners = /does not support MCP servers \(plugin ([^)]+)\)/.exec(text)?.[1];
+  return text.includes("MCP_PROVIDER_UNSUPPORTED") || (owners?.split(", ").includes("personal-assistants") ?? false);
+}
+
 export function sanitizeMcpDiagnostic(text: string, config: McpConfig) {
-  if (text.includes("MCP_PROVIDER_UNSUPPORTED")) return "MCP_PROVIDER_UNSUPPORTED";
+  if (isMcpUnsupported(text)) return "MCP_PROVIDER_UNSUPPORTED";
   if (config.servers.some(({ connection }) => {
     const values = connection.type === "http" ? [connection.url, URL.parse(connection.url)?.href]
       : [connection.command, ...connection.args];

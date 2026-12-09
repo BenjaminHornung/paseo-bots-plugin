@@ -16,9 +16,9 @@ New schedules use Paseo Heartbeats to start a separate Agent and return results 
 
 ## Private MCP servers
 
-In **Bot settings → MCP**, configure servers for an individual Bot. When an eligible Codex session opens, it can launch a local stdio executable on the Bot's host using the absolute path and arguments you provide, or connect to a configured Streamable HTTP endpoint. Remote endpoints require HTTPS. Plain HTTP is allowed on loopback. When Codex calls a tool, its inputs go to the configured server and the results can go to the provider.
+In **Bot settings → MCP**, configure servers for an individual Bot. Eligible sessions receive the configuration through Paseo's shared session API. The host and provider determine which connections the session supports. A session can launch a local stdio executable on the Bot's host or connect to a Streamable HTTP endpoint. Remote endpoints require HTTPS. Plain HTTP is allowed on loopback. Tool inputs go to the configured server and results can go to the provider.
 
-Enabled servers attach to the Bot's main chat, additional chats opened in that Bot's workspace, delegated runs, and local event-task runs. Ordinary workspace chats, Hub executions, and memory extraction sessions are outside that scope. On Paseo 0.17.5 and 0.19.1, standalone scheduled tasks start their new session before the Bot can verify the run's Agent ID, so private MCP is unavailable on that first open. Disable the Bot's private servers before using another provider for these sessions.
+Enabled servers attach to the Bot's main chat, verified additional chats in its workspace, delegated runs, and local event-task runs. Ordinary workspace chats, Hub executions, and memory extraction sessions are outside that scope. Private MCP is unavailable on the first open of a standalone scheduled run when Paseo starts the session before exposing the run's Agent ID.
 
 Only the Bot's main chat can propose adding, editing, or deleting a server. **Chat approvals → Require approval for MCP changes** is on by default. Review the proposed change in chat and confirm it to save. If you turn the setting off, changes requested in the main chat can save directly. Reopen the chat to apply saved changes to the running session.
 
