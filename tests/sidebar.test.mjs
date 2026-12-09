@@ -79,7 +79,8 @@ const stubs = {
   },
   "react-native": { Platform: { OS: "web" }, useWindowDimensions: () => ({ width: 1440, height: 960 }),
     View: element("div"), Text: element("span"), ActivityIndicator: element("span"),
-    Animated: { View: element("div"), Value: class { interpolate() { return "0deg"; } } },
+    Animated: { View: element("div"), Value: class { interpolate() { return "0deg"; } }, ValueXY: class {} },
+    PanResponder: { create: () => ({ panHandlers: {} }) },
     Pressable: ({ onPress, ...props }) => {
     pressHandlers.set(props.accessibilityLabel, onPress);
     const style = typeof props.style === "function" ? props.style({pressed: false}) : props.style;
@@ -284,6 +285,7 @@ test("a Bot row requests native chat navigation by agent reference", async () =>
 });
 
 test("Bot shortcuts use sidebar positions, the focused host, and the row's open path", async () => {
+  await loadModule(resolve(import.meta.dirname, "../client/data")).sidebarOrder.load();
   const key = ["assistants", "list"];
   const remote = { ...fixture, name: "Remote Ally", hostId: "remote" };
   const disconnected = { ...fixture, id: "disconnected", name: "Disconnected", hostId: "disconnected" };

@@ -1,22 +1,25 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
 import { useAgent, useComposers, useHosts, type AgentRef, type PluginComposer, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { Icon, Modal } from "@getpaseo/plugin/client/ui";
-import { AccessibilityInfo, ActivityIndicator, Animated, Easing, Platform, Pressable, Text, View, useWindowDimensions } from "react-native";
+import { AccessibilityInfo, ActivityIndicator, Animated, Easing, Platform, Pressable, Text, View, useWindowDimensions, type GestureResponderEvent } from "react-native";
 import { BOT_HOST_METADATA_KEY, BOT_METADATA_KEY, type Bot, type ReviewScope } from "../shared/bots";
-import { useAssistantChanges, useAssistantData, useAssistantList, type AssistantData } from "./data";
+import { sidebarOrder, useAssistantChanges, useAssistantData, useAssistantList, useSidebarOrder, type AssistantData } from "./data";
+import { botOrderKey, sortSidebarBots } from "./sidebar-order";
 import { clearSuspendedMailEvent, subscribeMailEventResume } from "./event-tasks";
 import { AssistantSettings } from "./settings";
-import { BotShortcutHandlers, type ShortcutTarget } from "./bot-shortcuts";
+import { useBotGridDrag } from "./bot-grid-drag";
+import { BotShortcutHandlers, readFocusedAgentKey, subscribeToAgentFocus, type ShortcutTarget } from "./bot-shortcuts";
 import { ModalDismiss, Muted, Portrait, Status, row, useUiMetrics, type Theme } from "./ui";
 
 const BOT_COLUMN_GAP = 6;
 const MIN_BOT_TILE_WIDTH = 80;
+const BOT_DRAG_HOLD_MS = 250;
 
 type BotTile = { key: string; bot: Bot; entering: boolean; leaving: boolean };
 
 function useBotTiles(bots: Bot[] | undefined, hostId: string) {
   const visibleTiles = () => bots?.map((bot) => ({
-    key: `${bot.hostId ?? hostId}:${bot.id}`, bot, entering: false, leaving: false,
+    key: botOrderKey(bot, hostId), bot, entering: false, leaving: false,
   })) ?? [];
   const [state, setState] = useState(() => ({ bots, tiles: visibleTiles() }));
   if (bots !== state.bots) {
@@ -37,11 +40,24 @@ function useBotTiles(bots: Bot[] | undefined, hostId: string) {
   return { tiles: state.tiles, removeTile };
 }
 
-function AnimatedBotTile({ tile, width, reduceMotion, onExited, children }: {
-  tile: BotTile; width: number | "100%"; reduceMotion: boolean; onExited(key: string): void; children: ReactNode;
+function AnimatedBotTile({ tile, width, reduceMotion, onExited, tileRef, offset, previewing, shiftX, shiftY, children }: {
+  tile: BotTile; width: number | "100%"; reduceMotion: boolean; onExited(key: string): void;
+  tileRef: Ref<View>; offset?: Animated.ValueXY; previewing: boolean; shiftX: number; shiftY: number; children: ReactNode;
 }) {
   const { key, entering, leaving } = tile;
   const [progress] = useState(() => new Animated.Value(entering && !reduceMotion ? 0 : 1));
+  const [shift] = useState(() => new Animated.ValueXY());
+  useLayoutEffect(() => {
+    const toValue = { x: shiftX, y: shiftY };
+    if (!previewing || reduceMotion) {
+      shift.setValue(toValue);
+      return;
+    }
+    const transition = Animated.timing(shift, { toValue, duration: 150, easing: Easing.out(Easing.quad),
+      useNativeDriver: Platform.OS !== "web", isInteraction: false });
+    transition.start();
+    return () => transition.stop();
+  }, [shift, shiftX, shiftY, previewing, reduceMotion]);
   useEffect(() => {
     const toValue = leaving ? 0 : 1;
     if (reduceMotion) {
@@ -54,9 +70,12 @@ function AnimatedBotTile({ tile, width, reduceMotion, onExited, children }: {
     transition.start(({ finished }) => { if (finished && leaving) onExited(key); });
     return () => transition.stop();
   }, [progress, leaving, key, onExited, reduceMotion]);
-  return <Animated.View pointerEvents={leaving ? "none" : "auto"} accessibilityElementsHidden={leaving}
+  const translation = offset ?? (previewing ? shift : undefined);
+  return <Animated.View ref={tileRef} pointerEvents={leaving ? "none" : "auto"} accessibilityElementsHidden={leaving}
     importantForAccessibility={leaving ? "no-hide-descendants" : "auto"} aria-hidden={leaving}
-    style={{ width, opacity: progress, transform: [{ scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) }] }}>
+    style={{ width, opacity: progress, zIndex: offset ? 1 : undefined,
+      transform: [...(translation?.getTranslateTransform() ?? []),
+        { scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) }] }}>
     {children}
   </Animated.View>;
 }
@@ -136,24 +155,77 @@ function BotPortrait({ bot, hostId, theme, t, backdrop, pendingReview }: {
   </View>;
 }
 
-function NavigationTile({ theme, label, active, icon, onPress, settingsLabel, onSettings, touchLayout, unavailable, leaving, accessibilityLabel }: {
+function AndroidBotPortraitPress({ children, onPress, onLongPress, onRelease, setPressed }: {
+  children: ReactNode; onPress(): void; onLongPress(event: GestureResponderEvent): void;
+  onRelease(): void; setPressed(pressed: boolean): void;
+}) {
+  const press = useRef<{ x: number; y: number; timer: ReturnType<typeof setTimeout>; tap: boolean; release(): void } | null>(null);
+  const clearPress = useCallback(() => {
+    const current = press.current;
+    if (!current) return;
+    press.current = null;
+    clearTimeout(current.timer);
+    setPressed(false);
+    current.release();
+    return current;
+  }, [setPressed]);
+  useEffect(() => () => { clearPress(); }, [clearPress]);
+
+  return <View collapsable={false}
+    onStartShouldSetResponder={() => true}
+    onResponderGrant={(event) => {
+      event.persist();
+      const { pageX: x, pageY: y } = event.nativeEvent;
+      const timer = setTimeout(() => {
+        if (!press.current) return;
+        press.current.tap = false;
+        onLongPress(event);
+      }, BOT_DRAG_HOLD_MS);
+      press.current = { x, y, timer, tap: true, release: onRelease };
+      setPressed(true);
+      // Android's native sidebar gesture can claim the first move before a JS responder sees it.
+      return true;
+    }}
+    onResponderMove={({ nativeEvent }) => {
+      const current = press.current;
+      if (!current?.tap || Math.hypot(nativeEvent.pageX - current.x, nativeEvent.pageY - current.y) <= 10) return;
+      clearTimeout(current.timer);
+      current.tap = false;
+      setPressed(false);
+    }}
+    onResponderRelease={() => { if (clearPress()?.tap) onPress(); }}
+    onResponderTerminate={clearPress}>
+    {children}
+  </View>;
+}
+
+function NavigationTile({ theme, label, active, icon, onPress, settingsLabel, onSettings, touchLayout, unavailable, leaving, accessibilityLabel,
+  onLongPress, onPressOut, dragging }: {
   theme: Theme; label: string; active: boolean; icon(backdrop: string): ReactNode; onPress(): void;
   settingsLabel: string; onSettings(): void; touchLayout: boolean; unavailable: boolean; leaving: boolean; accessibilityLabel?: string;
+  onLongPress?: (event: GestureResponderEvent) => void; onPressOut(): void; dragging: boolean;
 }) {
   const [hovered, setHovered] = useState(false);
+  const [portraitPressed, setPortraitPressed] = useState(false);
   const { fontFamily, fontSize, target } = useUiMetrics();
-  const backgroundColor = active || hovered ? theme.colors.surface1 : "transparent";
+  const backgroundColor = active || hovered || dragging ? theme.colors.surface1 : "transparent";
   const disabled = unavailable || leaving;
+  const portrait = icon(backgroundColor === "transparent" ? theme.colors.surface0 : backgroundColor);
+  const androidDrag = Platform.OS === "android" && onLongPress;
   return <View onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}
     style={{ borderRadius: 8, backgroundColor, opacity: unavailable ? 0.45 : 1 }}>
     <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? label} aria-selected={active}
-      disabled={disabled} onPress={onPress} style={({ pressed }) => ({
+      disabled={disabled} onPress={onPress} delayLongPress={BOT_DRAG_HOLD_MS}
+      onLongPress={androidDrag ? undefined : onLongPress} onPressOut={onPressOut} style={({ pressed }) => ({
         minHeight: Math.max(target, 50), borderRadius: 8, borderWidth: 1,
         borderColor: active ? theme.colors.border : "transparent", paddingHorizontal: 4, paddingVertical: 2,
         alignItems: "center", justifyContent: "center",
-        backgroundColor: pressed ? theme.colors.surface2 : "transparent",
+        backgroundColor: pressed || portraitPressed ? theme.colors.surface2 : "transparent",
       })}>
-      {icon(backgroundColor === "transparent" ? theme.colors.surface0 : backgroundColor)}
+      {androidDrag
+        ? <AndroidBotPortraitPress onPress={onPress} onLongPress={androidDrag} onRelease={onPressOut}
+          setPressed={setPortraitPressed}>{portrait}</AndroidBotPortraitPress>
+        : portrait}
       <Text numberOfLines={1} style={{ alignSelf: "stretch", textAlign: "center", color: theme.colors.foreground, fontFamily,
         fontSize: Math.round(fontSize * 12 / 14),
         fontWeight: active ? "600" : "400" }}>{label}</Text>
@@ -186,6 +258,7 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
   const { t } = data;
   const { fontFamily, fontSize, target, inset } = useUiMetrics();
   const [focusedComposer] = useComposers({ focused: true });
+  const focusedAgentKey = useSyncExternalStore(subscribeToAgentFocus, readFocusedAgentKey, () => undefined);
   const activeBotId = focusedComposer?.agent.metadata[BOT_METADATA_KEY];
   const activeHostId = focusedComposer?.agent.metadata[BOT_HOST_METADATA_KEY] ?? host.id;
   const latestOpen = useRef(0);
@@ -214,8 +287,17 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
     lastHostStatuses.current = hostStatuses;
     void refetch();
   }, [hostStatuses, refetch]);
-  const bots = botList.data?.bots ?? [];
-  const { tiles, removeTile } = useBotTiles(botList.data?.bots, host.id);
+  const order = useSidebarOrder();
+  const listedBots = botList.data?.bots;
+  const orderedBots = useMemo(() => listedBots && sortSidebarBots(listedBots, host.id, order.keys),
+    [listedBots, host.id, order.keys]);
+  useEffect(() => {
+    if (order.ready && orderedBots?.length) {
+      void sidebarOrder.remember(orderedBots.map((bot) => botOrderKey(bot, host.id))).catch(() => {});
+    }
+  }, [host.id, order.ready, orderedBots]);
+  const bots = orderedBots ?? [];
+  const { tiles, removeTile } = useBotTiles(orderedBots, host.id);
   const reachable = new Set(botList.data?.reachableHostIds ?? [host.id]);
   const registered = new Set(botList.data?.registeredHostIds ?? [host.id]);
   const settingsBot = settings?.id ? bots.find((bot) => bot.id === settings.id && bot.hostId === settings.hostId) : undefined;
@@ -225,7 +307,10 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
     browser.matchMedia?.("(hover: none) and (pointer: coarse)").matches === true;
   const columns = Math.max(1, Math.floor((gridWidth + BOT_COLUMN_GAP) / (MIN_BOT_TILE_WIDTH + BOT_COLUMN_GAP)));
   const tileWidth = gridWidth ? Math.floor((gridWidth - (columns - 1) * BOT_COLUMN_GAP) / columns) : "100%";
-  const activeBot = bots.find((bot) => bot.id === activeBotId && (bot.hostId ?? host.id) === activeHostId);
+  const findBotByAgent = (key: string | undefined) => key ? bots.find((bot) =>
+    bot.agentId && JSON.stringify([bot.hostId ?? host.id, bot.agentId]) === key) : undefined;
+  const activeBot = findBotByAgent(focusedAgentKey) ??
+    bots.find((bot) => bot.id === activeBotId && (bot.hostId ?? host.id) === activeHostId);
   const unreadAgentId = activeBot?.unread?.agentId ?? activeBot?.agentId;
   const pendingReviewBots = new Set<string>();
   if (reviewScopes) {
@@ -257,6 +342,32 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
     });
   }
 
+  const moving = useRef(false);
+  function canDrop(source: string, target: string) {
+    if (!order.ready || source === target) return false;
+    const from = tiles.find(({ key }) => key === source);
+    const to = tiles.find(({ key }) => key === target);
+    return Boolean(from && to && !from.leaving && !to.leaving &&
+      !isUnavailable(from.bot) && !isUnavailable(to.bot));
+  }
+
+  async function moveBot(source: string, target: string) {
+    if (moving.current) return false;
+    moving.current = true;
+    data.setError("");
+    try {
+      return await sidebarOrder.move(tiles.filter((tile) => !tile.leaving).map(({ key }) => key), source, target);
+    } catch (error) {
+      data.setError(data.label(error));
+      return false;
+    } finally {
+      moving.current = false;
+    }
+  }
+
+  const keys = tiles.map(({ key }) => key);
+  const drag = useBotGridDrag(keys, JSON.stringify([gridWidth, fontSize, target, keys]), canDrop, moveBot);
+
   function selectBot(target: ShortcutTarget) {
     if (typeof target === "number") {
       const tile = tiles[target - 1];
@@ -264,18 +375,19 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
       return;
     }
     const direction = target === "next" ? 1 : -1;
-    const activeIndex = activeBot ? bots.indexOf(activeBot) : direction === 1 ? -1 : 0;
+    const current = findBotByAgent(readFocusedAgentKey()) || activeBot;
+    const activeIndex = current ? bots.indexOf(current) : direction === 1 ? -1 : 0;
     for (let offset = 1; offset <= bots.length; offset++) {
       const bot = bots[(activeIndex + offset * direction + bots.length) % bots.length];
       if (!isUnavailable(bot)) {
-        if (bot !== activeBot) openBot(bot);
+        if (bot !== current) openBot(bot);
         return;
       }
     }
   }
 
   return <>
-    {shortcutsEnabled && layout.platform === "web" && !settings && bots.some((bot) => !isUnavailable(bot)) &&
+    {shortcutsEnabled && order.ready && layout.platform === "web" && !settings && !drag.source && bots.some((bot) => !isUnavailable(bot)) &&
       <BotShortcutHandlers canCycle={bots.some((bot) => bot !== activeBot && !isUnavailable(bot))} onSelect={selectBot} />}
     {!settings && focusedComposer && activeBot && unreadAgentId && activeBot.unread &&
       <AcknowledgeBotResult botId={activeBot.id} agentId={unreadAgentId} resultId={activeBot.unread.id}
@@ -295,12 +407,18 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
         <ActivityIndicator size={14} color={theme.colors.foregroundMuted} />
         <Muted theme={theme}>{t("loading")}</Muted>
       </View>}
-      <View testID="paseo-bots-grid" onLayout={({ nativeEvent }) => setGridWidth(nativeEvent.layout.width)}
+      <View ref={drag.grid} collapsable={false} testID="paseo-bots-grid" {...drag.panHandlers}
+        onLayout={({ nativeEvent }) => setGridWidth(nativeEvent.layout.width)}
         style={{ marginHorizontal: 8, flexDirection: "row", flexWrap: "wrap", columnGap: BOT_COLUMN_GAP, rowGap: 4 }}>
         {tiles.map((tile) => {
           const { bot } = tile;
           const unavailable = isUnavailable(bot);
-          return <AnimatedBotTile key={tile.key} {...{ tile, reduceMotion }} width={tileWidth} onExited={removeTile}>
+          const shift = drag.shifts.get(tile.key);
+          return <AnimatedBotTile key={tile.key} {...{ tile, reduceMotion }} width={tileWidth}
+            previewing={Boolean(drag.source)} shiftX={shift?.x ?? 0} shiftY={shift?.y ?? 0}
+            offset={drag.source === tile.key ? drag.offset : undefined}
+            tileRef={(view) => { if (view) drag.tiles.set(tile.key, view); else drag.tiles.delete(tile.key); }}
+            onExited={removeTile}>
           <NavigationTile {...{ theme }} label={bot.name} leaving={tile.leaving} unavailable={unavailable}
             accessibilityLabel={unavailable ? bot.name + " · " + t("offline") : undefined}
             icon={(backdrop) => <BotPortrait {...{ bot, theme, t, backdrop }} hostId={bot.hostId ?? host.id}
@@ -309,7 +427,11 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
             onPress={() => openBot(bot)}
             settingsLabel={bot.name + " · " + t("settings")}
             onSettings={() => setSettings({ id: bot.id, hostId: bot.hostId, title: t("settings") })}
-            touchLayout={touchLayout} />
+            touchLayout={touchLayout}
+            dragging={drag.source === tile.key}
+            onLongPress={tiles.some(({ key }) => canDrop(tile.key, key))
+              ? (event) => { if (!moving.current) drag.arm(tile.key, event); } : undefined}
+            onPressOut={drag.disarm} />
           </AnimatedBotTile>;
         })}
       </View>

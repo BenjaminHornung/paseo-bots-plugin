@@ -1,13 +1,16 @@
 import { useRpc, useSubscription, useTranslation, type PluginClientContext, type PluginHostSummary } from "@getpaseo/plugin/client";
 import { QueryClient, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { TurboModuleRegistry, type TurboModule } from "react-native";
 import type { z } from "zod";
 import { assistantChanges, assistantRpc, type ChangeTarget } from "../shared/bots";
 import { messages } from "./strings";
+import { createSidebarOrder } from "./sidebar-order";
 
 const listKey = ["assistants", "list"];
 const changeKey = ["assistants", "change"];
 const listStorageKey = "personal-assistants:list:v1";
+const orderStorageKey = "personal-assistants:sidebar-order:v1";
 const listSnapshot = assistantRpc.output.pick({ bots: true, registeredHostIds: true }).required();
 const storage = globalThis as typeof globalThis & {
   localStorage?: { getItem(key: string): string | null; setItem(key: string, value: string): void };
@@ -15,13 +18,62 @@ const storage = globalThis as typeof globalThis & {
 type ChangeInput = z.input<typeof assistantRpc.input>;
 type Invoke = (input: ChangeInput) => Promise<z.output<typeof assistantRpc.output>>;
 const runtimeKey = Symbol.for("personal-assistants.client.v1");
-const app = globalThis as typeof globalThis & { [runtimeKey]?: {
+const orderRuntimeKey = Symbol.for("personal-assistants.sidebar-order.v1");
+const app = globalThis as typeof globalThis & {
+  [orderRuntimeKey]?: ReturnType<typeof createSidebarOrder>; [runtimeKey]?: {
   sources: Map<string, Invoke>;
   cache: QueryClient;
 } };
 // Paseo evaluates a separate bundle for each host in the same app. Share the list
 // and the host-bound RPC callbacks when Paseo switches sidebar contributions.
 const { sources, cache: sharedCache } = app[runtimeKey] ??= { sources: new Map<string, Invoke>(), cache: createAssistantCache() };
+
+interface NativeOrderStorage extends TurboModule {
+  multiGet(keys: string[], callback: (errors?: unknown[], values?: [string, string | null][]) => void): void;
+  multiSet(values: [string, string][], callback: (errors?: unknown[]) => void): void;
+}
+
+// Native Paseo bundles AsyncStorage. Use its registered module without adding a second copy.
+const nativeOrderStorage = () => TurboModuleRegistry?.get<NativeOrderStorage>("RNCAsyncStorage");
+export const sidebarOrder = app[orderRuntimeKey] ??= createSidebarOrder({
+  async exclusive(work) {
+    const locks = storage.localStorage && globalThis.navigator?.locks;
+    return locks ? locks.request(orderStorageKey, work) : work();
+  },
+  async read() {
+    if (storage.localStorage) return storage.localStorage.getItem(orderStorageKey);
+    const native = nativeOrderStorage();
+    if (!native) return null;
+    return new Promise((resolve, reject) => native.multiGet([orderStorageKey], (errors, values) => {
+      if (errors?.length) reject(new Error("OPERATION_FAILED"));
+      else resolve(values?.[0]?.[1] ?? null);
+    }));
+  },
+  async write(value) {
+    if (storage.localStorage) {
+      storage.localStorage.setItem(orderStorageKey, value);
+      return;
+    }
+    const native = nativeOrderStorage();
+    if (!native) throw new Error("OPERATION_FAILED");
+    await new Promise<void>((resolve, reject) => native.multiSet([[orderStorageKey, value]], (errors) => {
+      if (errors?.length) reject(new Error("OPERATION_FAILED"));
+      else resolve();
+    }));
+  },
+});
+
+export function useSidebarOrder() {
+  useEffect(() => {
+    void sidebarOrder.load();
+    const synchronize = (event: StorageEvent) => {
+      if (event.key === orderStorageKey || event.key === null) void sidebarOrder.refresh().catch(() => {});
+    };
+    globalThis.addEventListener?.("storage", synchronize);
+    return () => globalThis.removeEventListener?.("storage", synchronize);
+  }, []);
+  return useSyncExternalStore(sidebarOrder.subscribe, sidebarOrder.get, sidebarOrder.get);
+}
 
 function createAssistantCache() {
   const cache = new QueryClient();
