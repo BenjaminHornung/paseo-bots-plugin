@@ -77,5 +77,9 @@ test("MCP failures never carry private connection details in Bot receipts", () =
   const config = prepareMcpChange({ revision: 0, servers: [] }, { action: "create", server: local }, "id").config;
   assert.equal(sanitizeMcpDiagnostic("MCP HTTP failed at http://127.0.0.1:4321/mcp", config), "MCP_RUN_FAILED");
   assert.equal(sanitizeMcpDiagnostic("Plugin open failed: MCP_PROVIDER_UNSUPPORTED", config), "MCP_PROVIDER_UNSUPPORTED");
+  assert.equal(sanitizeMcpDiagnostic("Provider 'future-provider' does not support MCP servers (plugin personal-assistants)", config),
+    "MCP_PROVIDER_UNSUPPORTED");
+  const unrelated = "Provider 'future-provider' does not support MCP servers (plugin unrelated)";
+  assert.equal(sanitizeMcpDiagnostic(unrelated, config), unrelated);
   assert.equal(sanitizeMcpDiagnostic("The provider timed out", config), "The provider timed out");
 });

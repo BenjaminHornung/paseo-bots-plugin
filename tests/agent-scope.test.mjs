@@ -183,6 +183,27 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
     }
     const active = await tryOpen(opened.agentId, metadata);
     assert.deepEqual(Object.values(active.mcpServers), [server.connection]);
+    for (const provider of ["pi", "future-provider"]) {
+      const candidate = await tryOpen(opened.agentId, metadata, { provider });
+      assert.deepEqual(Object.values(candidate.mcpServers), [server.connection]);
+      assert.ok(candidate.tools.some(({ name }) => name === "bot_mcp"));
+      const isolated = await tryOpen("another-bot-chat", {}, { provider });
+      assert.deepEqual(isolated.mcpServers, {});
+      assert.ok(!isolated.tools.some(({ name }) => name === "bot_mcp"));
+    }
+    for (const [snapshot, expected] of [
+      [{ status: "idle", activeTurn: null, capabilities: { supportsMcpServers: true } }, "pending"],
+      [{ status: "idle", activeTurn: null, capabilities: { supportsMcpServers: false } }, "unsupported"],
+      [{ status: "idle", activeTurn: null, capabilities: { supportsMcpServers: true, supportsHttpMcpServers: false } }, "unsupported"],
+      [{ status: "closed", activeTurn: null, capabilities: { supportsMcpServers: false } }, "pending"],
+      [{ status: "idle", capabilities: { supportsMcpServers: false } }, "pending"],
+    ]) {
+      const scoped = { ...paseo, agents: { ref: () => ({ refresh: async () => ({
+        agent: { provider: "future-provider", ...snapshot },
+      }) }) } };
+      const state = await rpc({ ...settings, change: { action: "list" } }, { paseo: scoped });
+      assert.equal(state.mcpStatus, expected);
+    }
     assert.ok(!JSON.stringify(active.appendSystemPrompt).includes(server.connection.url));
     const tool = active.tools.find(({ name }) => name === "bot_mcp");
     const agent = { id: opened.agentId, cwd, provider: "codex", workspaceId: workspace.id, metadata, background: false };
@@ -805,19 +826,23 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
     const agent = { id: "verified-tab", cwd: botCwd, workspaceId, metadata: tags, background: false };
     assert.equal((await tool.execute({ change: { action: "delete", id: server.id, version: server.version } },
       { agent, paseo })).text, "MCP_READ_ONLY");
+    let reopenReason = "refresh";
     const scoped = { ...paseo, agents: { ref: () => ({
       id: agent.id,
       refresh: async () => ({ agent }),
       reload: async () => {
-        const reloaded = request(agent.id, tags, { cwd: botCwd, workspaceId, provider: "codex", reason: "refresh" });
+        const reloaded = request(agent.id, tags, { cwd: botCwd, workspaceId, provider: "codex", reason: reopenReason });
         await open({ request: reloaded }, { paseo });
         assert.deepEqual(Object.values(reloaded.mcpServers), [server.connection]);
         return { agent };
       },
     }) } };
-    const state = await rpc({ op: "mcp", id: bot.id, change: { action: "reopen" } }, { paseo: scoped });
-    assert.equal(state.error, undefined);
-    assert.equal(state.mcpStatus, "applied");
+    for (const reason of ["refresh", "resume"]) {
+      reopenReason = reason;
+      const state = await rpc({ op: "mcp", id: bot.id, change: { action: "reopen" } }, { paseo: scoped });
+      assert.equal(state.error, undefined, reason);
+      assert.equal(state.mcpStatus, "applied");
+    }
 
     await hooks.get("agent.archive.after")({ agent, archivedAt: "2026-12-08T00:00:00.000Z" }, { paseo: {
       ...scoped, agents: { ...scoped.agents, list: async () => assert.fail("a restored main chat cannot be replaced") },
