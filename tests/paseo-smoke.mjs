@@ -2,6 +2,7 @@ import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { readFile, access, realpath } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { createPaseoApi } from "@getpaseo/client";
 import { createHostClient } from "@getpaseo/client/node";
 import { execCommand } from "@getpaseo/plugin/server";
@@ -22,6 +23,19 @@ const rpc = async (input) => {
 };
 const cleanup = [];
 const tag = "PASEO_TEST_" + randomUUID().slice(0, 8);
+const mainChatId = async (id) => (await rpc({ op: "get", id })).bot.agentId;
+
+async function expectSuccessor(botId, expectedId) {
+  const deadline = Date.now() + 5_000;
+  let actualId;
+  do {
+    actualId = await mainChatId(botId);
+    if (actualId === expectedId) return;
+    await delay(50);
+  } while (Date.now() < deadline);
+  assert.equal(actualId, expectedId, "archive must persist the successor before the next Bot open");
+}
+
 async function smokeRemoteProfiles(peerHome) {
   const host = await daemonStatus("--home", peerHome);
   const peer = createHostClient(host.listen, {
@@ -76,6 +90,46 @@ try {
   }
 }
 
+async function smokePrivateChatSuccession(paseo) {
+  const { bot } = await rpc({ op: "create", profile: { name: tag + " private MCP", agentConfig: { provider: "codex" } } });
+  cleanup.push(bot.id);
+  const mcp = (change) => rpc({ op: "mcp", id: bot.id, change });
+  await mcp({ action: "create", server: { name: "Disabled fixture", enabled: false,
+    connection: { type: "http", url: "http://127.0.0.1:1/mcp" } } });
+  const openChat = async () => (await rpc({ op: "open", id: bot.id })).agent.id;
+  const main = paseo.agents.ref(await openChat());
+  const { agent } = await main.refresh();
+  const workspace = paseo.workspaces.ref(agent.workspaceId);
+  const config = { provider: `codex/${agent.model}` };
+  const first = await workspace.agents.create({ config, title: tag + " verified tab" });
+  const second = await workspace.agents.create({ config, title: tag + " verified fallback" });
+
+  await main.archive();
+  await expectSuccessor(bot.id, first.id);
+  assert.equal(await openChat(), first.id);
+
+  const unverified = await workspace.agents.create({ config, title: tag + " unverified tab" });
+  const legacyTask = await client.scheduleCreate({
+    name: tag + " legacy target", prompt: "Check the test fixture.",
+    cadence: { type: "cron", expression: "12 4 * * 1", timezone: "Asia/Shanghai" },
+    target: { type: "agent", agentId: first.id },
+  });
+  assert.ok(legacyTask.schedule, legacyTask.error);
+  assert.equal((await client.schedulePause({ id: legacyTask.schedule.id })).error, null);
+  await client.deleteAgent(first.id);
+  assert.equal(await openChat(), second.id, "opening a stale binding must reuse an already verified tab");
+  assert.equal(await openChat(), second.id);
+  const movedTask = (await client.scheduleList()).schedules.find(({ name, target }) =>
+    name === legacyTask.schedule.name && target.type === "agent" && target.agentId === second.id);
+  assert.equal(movedTask?.status, "paused", "an eligible task must move with a recovered binding");
+  await client.scheduleDelete({ id: movedTask.id });
+  await second.archive();
+  const fresh = await openChat();
+  assert.ok(![main.id, first.id, second.id, unverified.id].includes(fresh), "strict chat must not promote an unverified tab");
+  assert.equal(await openChat(), fresh);
+  console.log("PASS 私有 MCP 接任已验证会话，失效引用恢复时迁移暂停任务，未验证会话不能接任");
+}
+
 async function smokeBasics() {
   const { bot } = await rpc({ op: "create", profile: { name: tag, role: "This is an integration test, only do the explicit requested actions." } });
   cleanup.push(bot.id);
@@ -119,9 +173,21 @@ async function smokeBasics() {
   const tabSnapshot = (await tabHandle.refresh())?.agent;
   assert.equal(tabSnapshot?.metadata?.["personal-assistants.bot-id"], bot.id);
 
-  await paseo.agents.ref(agent.id).archive();
+  const nativeWorkspace = paseo.workspaces.ref(snapshot.workspaceId);
+  const laterTab = await nativeWorkspace.agents.create({ config: tabConfig, title: tag + " later tab" });
+  const extraTab = await nativeWorkspace.agents.create({ config: tabConfig, title: tag + " non-main tab" });
+  const main = paseo.agents.ref(agent.id);
+  await main.reload();
+  await extraTab.archive();
+  assert.equal(await mainChatId(bot.id), main.id);
+  await main.archive();
+  await expectSuccessor(bot.id, tabHandle.id);
+  await main.archive();
   agent = (await rpc({ op: "open", id: bot.id })).agent;
-  assert.equal(agent.id, tabHandle.id, "open must reuse an active tab in the background workspace");
+  assert.equal(agent.id, tabHandle.id, "open must reuse the first native tab by creation time");
+  assert.equal((await rpc({ op: "open", id: bot.id })).agent.id, tabHandle.id);
+  await laterTab.archive();
+  assert.equal(await mainChatId(bot.id), tabHandle.id);
 
   if (altModel) {
     await paseo.agents.ref(agent.id).archive();
@@ -132,7 +198,10 @@ async function smokeBasics() {
     assert.equal(replacementSnapshot?.model, altModel.id, "replacement session must keep the previous model");
   }
 
-  console.log("PASS 原生 Agent 创建、同工作区新标签页复用、模型继承及重复打开");
+  console.log("PASS 归档主会话立即按原生标签顺序接任，重复归档和打开保持同一主会话");
+  console.log("PASS 重载运行资源或归档非主会话保留主会话，无候选时创建并继承模型");
+
+  await smokePrivateChatSuccession(paseo);
 
   const scheduledAgent = { provider: "codex", modeId: "auto" };
   if (process.argv.includes("--conversation")) {

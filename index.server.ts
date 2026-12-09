@@ -235,6 +235,14 @@ export default function contribute(server: PluginServerContext) {
 
   type McpIdentity = AgentIdentity & { provider?: string };
 
+  function isVerifiedSecondaryChat(bot: Assistant, agent: Pick<AgentIdentity, "id" | "workspaceId">) {
+    return Boolean(agent.workspaceId && bot.mcpChatWorkspaceId === agent.workspaceId && bot.mcpSecondaryChats?.includes(agent.id));
+  }
+
+  async function canReuseMain(bot: Assistant, agent: AgentIdentity) {
+    return !bot.mcpMainUnverified || isVerifiedSecondaryChat(bot, agent) || (await (await ready).readMcp(bot.id)).revision === 0;
+  }
+
   async function mcpOwner(agent: McpIdentity, launchReason?: string) {
     if (trustedHubExecution(agent) || agent.metadata?.[unverifiedHubLaunch] === true ||
         agent.metadata?.[EXTRACTOR_METADATA_KEY] !== undefined) return;
@@ -280,10 +288,11 @@ export default function contribute(server: PluginServerContext) {
     if (bot) return { bot, writable: true };
     const workspaceId = agent.workspaceId;
     if (!workspaceId) return;
-    const secondary = bots.find((item) => !item.mcpMainUnverified && item.mcpChatWorkspaceId === workspaceId &&
+    const secondary = bots.find((item) => item.mcpChatWorkspaceId === workspaceId &&
       agent.cwd === store.workspace(item.id) && !item.history.includes(agent.id));
     if (!secondary) return;
-    if (secondary.mcpSecondaryChats?.includes(agent.id)) return { bot: secondary, writable: false };
+    if (isVerifiedSecondaryChat(secondary, agent)) return { bot: secondary, writable: false };
+    if (secondary.mcpMainUnverified) return;
     const admission = agent.metadata?.[mcpChatAdmission];
     if (launchReason !== "create" || typeof admission !== "string") return;
     const issued = mcpChatAdmissions.get(admission);
@@ -309,7 +318,7 @@ export default function contribute(server: PluginServerContext) {
     }
     request.mcpServers = { ...request.mcpServers, ...servers };
     request.tools.push(privateMcpTool);
-    if (owner.writable) {
+    if (owner.writable || owner.bot.agentId === request.agentId) {
       const session: McpSession = { botId: owner.bot.id, revision: config.revision, applied: false };
       if (request.reason === "refresh") {
         // Paseo also uses refresh when replaying a plugin hook on a live session.
@@ -577,11 +586,46 @@ export default function contribute(server: PluginServerContext) {
     }
   }
 
+  async function reuseBotChat(paseo: Paseo, bot: Assistant, cwd: string) {
+    const store = await ready;
+    const strictChat = (await store.readMcp(bot.id)).revision !== 0;
+    const projectRoot = join(await dataPath, "bots");
+    const candidates = (await listWorkspaceAgents(paseo, cwd))
+      .filter((agent) => agent.id !== bot.agentId && foregroundDelegationSource(agent) && isBotMember(store, bot, agent) &&
+        (!strictChat || (!hasDelegationMarkers(agent) && isVerifiedSecondaryChat(bot, agent))))
+      // Match the host's default order for auto-opened workspace tabs.
+      .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.id.localeCompare(b.id));
+    for (const candidate of candidates) {
+      const handle = paseo.agents.ref(candidate.id);
+      const active = (await handle.refresh())?.agent;
+      if (!active?.workspaceId || active.workspaceId !== candidate.workspaceId ||
+          !foregroundDelegationSource(active) || !isBotMember(store, bot, active)) continue;
+      if (strictChat && (!isVerifiedSecondaryChat(bot, active) || hasDelegationMarkers(active))) continue;
+      if (!isBotWorkspace(await paseo.workspaces.ref(active.workspaceId).refresh(), cwd, projectRoot)) continue;
+      if (hasDelegationMarkers(active)) {
+        const retired = await archivedDelegation(paseo, store, bot, active);
+        if (!retired) continue;
+        assertChatIdle(active);
+        await normalizeDelegationChat(handle, bot, retired);
+      } else if (active.metadata?.[BOT_METADATA_KEY] !== bot.id) {
+        await handle.setMetadata({ [BOT_METADATA_KEY]: bot.id }).catch(() => undefined);
+      }
+      const bind = async () => { await store.bind(bot.id, active.id, false); };
+      if (bot.agentId) {
+        const from = bot.agentId;
+        await withLocalDaemon((client) => moveTasks(client, from, active.id, bind));
+      } else {
+        await bind();
+      }
+      notify();
+      return handle;
+    }
+  }
+
   async function open(paseo: Paseo, bot: Assistant) {
     const store = await ready;
     const { cwd, existing, state, legacy, reusable, shared } = await chatState(paseo, bot);
-    const strictChat = (await store.readMcp(bot.id)).revision !== 0;
-    if (reusable && state && (hasDelegationMarkers(state) || !(strictChat && bot.mcpMainUnverified))) {
+    if (reusable && state && (hasDelegationMarkers(state) || await canReuseMain(bot, state))) {
       if (!bot.mcpMainUnverified && shared && bot.mcpChatWorkspaceId !== shared.id) {
         await store.bind(bot.id, reusable.id, true, shared.id);
       }
@@ -591,40 +635,14 @@ export default function contribute(server: PluginServerContext) {
       }
       return reusable;
     }
-    if (legacy && (legacy.activeTurn || legacy.status === "running" || legacy.status === "initializing")) {
+    if (legacy && !legacy.archivedAt && (legacy.activeTurn || legacy.status === "running" || legacy.status === "initializing")) {
       throw new Error("ASSISTANT_BUSY");
     }
-    if (!legacy && !strictChat) {
-      const candidates = await listWorkspaceAgents(paseo, cwd);
-      const ordered = candidates
-        .filter((agent) => !agent.archivedAt && isBotMember(store, bot, agent))
-        .sort((a, b) => (b.updatedAt ?? b.createdAt ?? "").localeCompare(a.updatedAt ?? a.createdAt ?? ""));
-      const projectRoot = join(await dataPath, "bots");
-      for (const active of ordered) {
-        if (!active.workspaceId || !isBotWorkspace(await paseo.workspaces.ref(active.workspaceId).refresh(), cwd, projectRoot)) continue;
-        const handle = paseo.agents.ref(active.id);
-        let retired;
-        if (hasDelegationMarkers(active)) {
-          const current = (await handle.refresh())?.agent;
-          if (!current || current.workspaceId !== active.workspaceId) continue;
-          retired = await archivedDelegation(paseo, store, bot, current);
-          if (!retired) continue;
-          assertChatIdle(current);
-        } else if (active.metadata?.[BOT_METADATA_KEY] !== bot.id) {
-          await handle.setMetadata({ [BOT_METADATA_KEY]: bot.id }).catch(() => undefined);
-        }
-        if (bot.agentId && bot.agentId !== active.id) {
-          const from = bot.agentId;
-          await withLocalDaemon((client) => moveTasks(client, from, active.id, async () => {
-            await store.bind(bot.id, active.id, false);
-            await clearReviewDrafts([from]);
-          }));
-        } else {
-          await store.bind(bot.id, active.id, false);
-        }
-        if (retired) await normalizeDelegationChat(handle, bot, retired);
-        notify();
-        return handle;
+    if (!legacy || legacy.archivedAt) {
+      const successor = await reuseBotChat(paseo, bot, cwd);
+      if (successor) {
+        if (bot.agentId) await clearReviewDrafts([bot.agentId]);
+        return successor;
       }
     }
     if (existing && legacy?.persistence && legacy.workspaceId && !legacy.archivedAt) {
@@ -1543,7 +1561,8 @@ export default function contribute(server: PluginServerContext) {
       try {
         const bot = await (await ready).get(input.id);
         const { reusable, state } = await chatState(paseo, bot);
-        if (reusable && state && !hasDelegationMarkers(state) && !repairingDelegationChats.has(reusable.id)) {
+        if (reusable && state && !hasDelegationMarkers(state) && !repairingDelegationChats.has(reusable.id) &&
+            await canReuseMain(bot, state)) {
           return openResult(paseo, bot.id, reusable);
         }
       } catch (error) {
@@ -1632,10 +1651,11 @@ export default function contribute(server: PluginServerContext) {
   }
 
   async function reopenMcpChat(paseo: Paseo, bot: Assistant) {
-    if (!bot.agentId || bot.mcpMainUnverified) throw new Error("MCP_CWD_UNVERIFIED");
+    if (!bot.agentId) throw new Error("MCP_CWD_UNVERIFIED");
     const agent = paseo.agents.ref(bot.agentId);
     const current = (await agent.refresh())?.agent;
     if (!current || current.archivedAt) throw new Error("AGENT_NOT_FOUND");
+    if (bot.mcpMainUnverified && !isVerifiedSecondaryChat(bot, current)) throw new Error("MCP_CWD_UNVERIFIED");
     if (current.activeTurn || ["running", "initializing"].includes(current.status)) throw new Error("ASSISTANT_BUSY");
     try {
       const { result, session } = await reloadBotChat(agent, bot.id);
@@ -2786,8 +2806,20 @@ export default function contribute(server: PluginServerContext) {
     }
   });
   server.addHook("agent.archive.after", async ({ agent }, { paseo }) => {
-    if (agent.metadata[BOT_METADATA_KEY] || reviewScopes.has(agent.id)) await serialized(() => clearReviewDrafts([agent.id]));
-    else await imports.clearAgent(agent.id);
+    const botWorkspace = agent.cwd.startsWith(join(await dataPath, "bots") + sep);
+    if (botWorkspace || agent.metadata[BOT_METADATA_KEY] || reviewScopes.has(agent.id)) {
+      await serialized(async () => {
+        const store = await ready;
+        const bot = (await store.list()).find((item) => item.agentId === agent.id && store.workspace(item.id) === agent.cwd);
+        if (bot || agent.metadata[BOT_METADATA_KEY] || reviewScopes.has(agent.id)) await clearReviewDrafts([agent.id]);
+        else await imports.clearAgent(agent.id);
+        if (bot && (await paseo.agents.ref(agent.id).refresh())?.agent?.archivedAt) {
+          await reuseBotChat(paseo, bot, agent.cwd);
+        }
+      });
+    } else {
+      await imports.clearAgent(agent.id);
+    }
     if (agent.metadata[DELEGATION_TASK_KEY]) {
       void delegations.then((tasks) => tasks.recover(paseo))
         .catch((error) => console.warn("Could not recover archived Bot delegation:", error));
