@@ -36,6 +36,22 @@ async function expectSuccessor(botId, expectedId) {
   assert.equal(actualId, expectedId, "archive must persist the successor before the next Bot open");
 }
 
+async function smokeMissingPeerPlugin() {
+  const host = (await createPaseoApi(client).hosts.list()).hosts.find(({ status }) => status === "online");
+  assert.ok(host, "Link an online peer without Paseo Bots before running this check");
+  const { serverId } = host;
+  for (const result of await Promise.all([rpc({ op: "list" }), rpc({ op: "list" })])) {
+    assert.ok(result.registeredHostIds.includes(serverId));
+    assert.ok(!result.reachableHostIds.includes(serverId));
+    assert.deepEqual(result.failedHosts, []);
+  }
+  const result = await rpc({ op: "list" });
+  assert.deepEqual(result.failedHosts, []);
+  assert.ok(result.bots.some(({ name, primary }) => name === "Ally" && primary),
+    "A peer without Paseo Bots must not prevent the fresh primary from creating its default Bot");
+  console.log("PASS A peer without Paseo Bots stays registered without failing list requests or blocking Ally");
+}
+
 async function smokeRemoteProfiles(peerHome) {
   const host = await daemonStatus("--home", peerHome);
   const peer = createHostClient(host.listen, {
@@ -79,7 +95,9 @@ async function smokeRemoteProfiles(peerHome) {
 
 try {
   await client.connect();
-  if (process.env.PASEO_BOTS_PEER_HOME) {
+  if (process.argv.includes("--missing-peer-plugin")) {
+    await smokeMissingPeerPlugin();
+  } else if (process.env.PASEO_BOTS_PEER_HOME) {
     await smokeRemoteProfiles(process.env.PASEO_BOTS_PEER_HOME);
   } else await smokeBasics();
 } finally {

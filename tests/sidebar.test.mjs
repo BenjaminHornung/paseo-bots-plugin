@@ -648,6 +648,19 @@ test("combines host snapshots consistently when the contribution switches hosts"
   calls.set("host", async () => { throw new Error("connection closed"); });
   const partial = await fetchAssistantList(calls, configuredHosts, officeResult);
   assert.deepEqual(partial.bots.map(({ name, offline }) => [name, offline]), [["Ally", true]]);
+  assert.deepEqual(partial.failedHosts, [{ id: "host", label: hostSummaries[0].label }]);
+});
+
+test("an online host without Paseo Bots is not reported as failed by the client", async () => {
+  const { fetchAssistantList } = loadModule(resolve(import.meta.dirname, "../client/data"));
+  const hosts = [...hostSummaries, { serverId: "no-bots", label: "No Bots", status: "online" }];
+  const calls = new Map([["host", async () => ({
+    bots: [fixture], registeredHostIds: ["host", "no-bots"], reachableHostIds: ["host"], failedHosts: [],
+  })]]);
+  const result = await fetchAssistantList(calls, hosts);
+  assert.deepEqual(result.registeredHostIds, ["host", "no-bots"]);
+  assert.deepEqual(result.reachableHostIds, ["host"]);
+  assert.deepEqual(result.failedHosts, []);
 });
 
 test("mailbox list shows connection faults and resumes the sync summary once ready", () => {

@@ -40,8 +40,8 @@ import { approvalSettings } from "./shared/approval-settings";
 import { globalContextSettings } from "./shared/global-context";
 import { createHubBindings, hubExecution, type HubExecution, type HubRun } from "./server/hub-bindings";
 import { listHubTriggers, readHubExecutionResult, readHubKey } from "./server/hub-triggers";
-import { mergeHostBots } from "./server/aggregate";
-import { invokeRemotePluginRpc } from "./server/hosts";
+import { createPeerBotList, mergeHostBots } from "./server/aggregate";
+import { invokeRemoteBotList, invokeRemotePluginRpc } from "./server/hosts";
 import { createHostCache } from "./server/host-cache";
 import { cleanLegacyBotMentions } from "./server/legacy-bot-mentions";
 import { createDelegations } from "./server/delegations";
@@ -1074,6 +1074,14 @@ export default function contribute(server: PluginServerContext) {
     return withLocalDaemon((origin) => invokeRemotePluginRpc(origin, hostId, assistantRpc.name, input));
   }
 
+  const peerBotList = createPeerBotList(async (hostId) => {
+    const result = await withLocalDaemon((origin) => invokeRemoteBotList(origin, hostId, assistantRpc.name));
+    if (!result.available) return null;
+    const { bots, error, initialized } = (result.output ?? {}) as { bots?: Bot[]; error?: string; initialized?: boolean };
+    if (!bots) throw new Error(error ?? "Missing remote Bot list");
+    return { bots, initialized };
+  });
+
   async function listLocalBots(paseo: Paseo) {
     legacyProjectCleanup ??= serializeWorkspaces(() => pruneLegacyBotProjects(paseo)).catch((error) => {
       legacyProjectCleanup = undefined;
@@ -1160,24 +1168,31 @@ export default function contribute(server: PluginServerContext) {
     const directory = await paseo.hosts.list();
     const selfId = directory.self.serverId;
     const cache = await hostCache;
+    peerBotList.retainOnlineHosts(new Set(directory.hosts.flatMap(({ serverId, status }) =>
+      serverId && status === "online" ? [serverId] : [])));
     const remote = await Promise.all(directory.hosts.map(async (host) => {
       const hostId = host.serverId;
       if (!hostId || hostId === selfId) return null;
       const hostLabel = host.label ?? hostId;
       const peer = { hostId, hostLabel, enabled: host.enabled };
+      let failed = host.status === "error";
+      let unavailable = false;
       if (host.status === "online") {
         try {
-          const result = await forwardToHost(hostId, { op: "list", local: true }) as { bots?: Bot[]; error?: string; initialized?: boolean };
-          if (!result.bots) throw new Error(result.error ?? "Missing remote Bot list");
-          await cache.put(hostId, result.bots).catch((error) => console.warn("Could not cache bots", hostId, error));
-          return { ...peer, bots: result.bots, reachable: true, failed: false, initialized: result.initialized };
+          const result = await peerBotList.get(hostId);
+          if (result) {
+            await cache.put(hostId, result.bots).catch((error) => console.warn("Could not cache bots", hostId, error));
+            return { ...peer, ...result, reachable: true, failed: false, unavailable: false };
+          }
+          unavailable = true;
         } catch (error) {
+          failed = true;
           console.warn("Could not list bots on host", hostId, error);
         }
       }
       const cached = await cache.get(hostId).catch((error) => console.warn("Could not read Bot cache", hostId, error));
       const bots = (cached?.bots ?? []).map((bot) => ({ ...bot, offline: true, running: false, waiting: false }));
-      return { ...peer, bots, reachable: false, failed: host.status === "online" || host.status === "error", initialized: undefined };
+      return { ...peer, bots, reachable: false, failed, unavailable, initialized: undefined };
     }));
     const entries = remote.filter((entry) => entry !== null);
     const registeredHostIds = [selfId, ...entries.map(({ hostId }) => hostId)];
@@ -1187,7 +1202,7 @@ export default function contribute(server: PluginServerContext) {
         await store.initialize(false);
       } else if (knownHostIds.every((hostId) => registeredHostIds.includes(hostId)) &&
         !directory.hosts.some((host) => host.enabled && !host.serverId) &&
-        entries.every((entry) => !entry.enabled ||
+        entries.every((entry) => !entry.enabled || entry.unavailable ||
           (entry.reachable && (entry.initialized !== false || selfId < entry.hostId)))) {
         // Uninitialized peers use server ID order to select a seeding host when they see each other.
         await store.initialize(true);
