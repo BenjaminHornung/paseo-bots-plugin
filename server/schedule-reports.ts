@@ -11,6 +11,7 @@ export type ScheduleReport = {
   agentId: string;
   at: string;
   data: z.infer<typeof scheduledResult>;
+  eventTargetUnavailable?: true;
 };
 
 export function createScheduleReportStore(root: string) {
@@ -25,9 +26,9 @@ export function appendScheduleReport(timeline: ReportTimeline, report: ScheduleR
   return timeline.append({ type: "plugin", kind: SCHEDULE_RESULT_KIND, version: 1, id: report.id, data: report.data });
 }
 
-export async function restoreScheduleTimeline(timeline: ReportTimeline, reports: ScheduleReport[]) {
+export async function missingScheduleReports(timeline: ReportTimeline, reports: ScheduleReport[]) {
   const missing = new Map(reports.map((report) => [report.id, report]));
-  if (!missing.size) return;
+  if (!missing.size) return [];
   let page = await timeline.refetch({ direction: "tail", projection: "canonical" });
   for (;;) {
     if (page.error) throw new Error(page.error);
@@ -37,7 +38,12 @@ export async function restoreScheduleTimeline(timeline: ReportTimeline, reports:
     if (!missing.size || !page.hasOlder || !page.startCursor) break;
     page = await timeline.refetch({ direction: "before", cursor: page.startCursor, projection: "canonical" });
   }
-  for (const report of [...missing.values()].sort((a, b) => a.at.localeCompare(b.at))) {
+  return [...missing.values()];
+}
+
+export async function restoreScheduleTimeline(timeline: ReportTimeline, reports: ScheduleReport[]) {
+  const missing = await missingScheduleReports(timeline, reports);
+  for (const report of missing.sort((a, b) => a.at.localeCompare(b.at))) {
     await appendScheduleReport(timeline, report);
   }
 }

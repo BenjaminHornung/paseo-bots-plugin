@@ -98,6 +98,12 @@ New standalone schedules start with the Bot’s provider, model, and thinking le
 
 Event settings and mail confirmation cards accept a host Profile or an individual provider and model. A Profile used by an event must specify a model. The worker resolves its current host settings before each fresh run. The Agent permission mode is optional even when the host lists available modes. Leave it at **Agent default** to let the Agent choose its default at launch. After confirmation, the chat shows a receipt with **View task** even when tool details are collapsed. Mail authorization, review settings, and confirmation cards follow their own rules.
 
+The Bot list shows an event as active while its run starts or executes. Once the worker saves the result, the run stops contributing to the Bot's running status. Other active runs still contribute.
+
+The worker retries delayed result delivery. If the original chat is archived or unavailable and the receipt is missing, the worker uses the Bot's current main chat. Until a main chat can receive the receipt, the worker retains the result. A retry uses the same receipt ID and keeps any receipt already present in the original timeline.
+
+To verify recovery, use an isolated Paseo host and a Bot with a second chat in its workspace. Archive the original chat while an event is pending. Check that the second chat becomes the main chat and receives one receipt. Check `assistants` with `{"op":"list","local":true}` while another event runs and again after both results are saved.
+
 ## 08 Private MCP
 
 | Feature | Problem it solves | Prompt for the Agent |

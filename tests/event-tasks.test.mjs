@@ -108,13 +108,15 @@ async function recoverEvent(t, result, item, text) {
   const controller = new AbortController();
   t.after(() => controller.abort());
   const receipts = [];
-  let online = false;
+  let delivery = "offline";
   const makeWorker = () => createEventWorker({
     tasks: createEventTasks(root), signal: controller.signal,
     withDaemon: (work) => work({ agents: { ref: () => ref } }),
     report: async (finished) => {
-      if (!online) throw new Error("Temporary delivery failure");
+      if (delivery === "offline") throw new Error("Temporary delivery failure");
+      if (delivery === "waiting") return false;
       receipts.push(await readEventResultText(finished, ref.timeline));
+      return true;
     },
     notify: () => {},
   });
@@ -125,7 +127,10 @@ async function recoverEvent(t, result, item, text) {
   assert.equal((await tasks.run(run.id)).result, result);
   await makeWorker()();
   assert.equal((await tasks.run(run.id)).phase, "finished");
-  online = true;
+  delivery = "waiting";
+  await makeWorker()();
+  assert.equal((await tasks.run(run.id)).phase, "finished");
+  delivery = "online";
   await makeWorker()();
   await makeWorker()();
   assert.deepEqual(receipts, [text]);
